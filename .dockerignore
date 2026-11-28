@@ -1,0 +1,19 @@
+# Ignore local heavy folders when sending Docker build context
+.git/
+.gitignore
+web-admin/node_modules/
+web-admin/dist/
+docs/
+monitoring/prometheus_data/
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite
+*.sqlite3
+.pytest_cache/
+.venv/
+venv/
+.vscode/
+.idea/
+logs/
+*.log

@@ -38,17 +38,26 @@ from services.common.contracts import (
     PaymentCompletedEventPayload,
 )
 try:
-    from tests.test_auth_service import TestAuthServiceArchitecture
+    if "test_auth_service" in sys.modules:
+        TestAuthServiceArchitecture = sys.modules["test_auth_service"].TestAuthServiceArchitecture
+    else:
+        from tests.test_auth_service import TestAuthServiceArchitecture
 except ImportError:
     TestAuthServiceArchitecture = None
 
 try:
-    from tests.test_domain_services import TestCoreDomainServices
+    if "test_domain_services" in sys.modules:
+        TestCoreDomainServices = sys.modules["test_domain_services"].TestCoreDomainServices
+    else:
+        from tests.test_domain_services import TestCoreDomainServices
 except ImportError:
     TestCoreDomainServices = None
 
 try:
-    from tests.test_integration_services import TestIntegrationServices
+    if "test_integration_services" in sys.modules:
+        TestIntegrationServices = sys.modules["test_integration_services"].TestIntegrationServices
+    else:
+        from tests.test_integration_services import TestIntegrationServices
 except ImportError:
     TestIntegrationServices = None
 from services.common.messaging.interfaces import DomainEvent, IEventHandler, IEventPublisher

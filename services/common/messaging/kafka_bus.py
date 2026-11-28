@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 
 from services.common.exceptions import ExternalServiceException
 from services.common.messaging.interfaces import DomainEvent, IEventHandler, IEventPublisher
+from services.common.observability.telemetry import record_kafka_event_published
 
 logger = logging.getLogger(__name__)
 
@@ -46,26 +47,43 @@ class KafkaEventBus(IEventPublisher):
         logger.info(f"[{self._service_name}] Registered event handler {handler.__class__.__name__} for topic '{topic}'")
 
     async def start(self) -> None:
-        """Connect strictly to real Apache Kafka broker and start consumer loop."""
+        """Connect strictly to real Apache Kafka broker with startup retry and start consumer loop."""
         if not self._enabled:
             logger.info(f"[{self._service_name}] Real Kafka disabled in settings.")
             return
 
         from aiokafka import AIOKafkaProducer
 
-        self._producer = AIOKafkaProducer(
-            bootstrap_servers=self._bootstrap_servers,
-            value_serializer=lambda v: json.dumps(v).encode("utf-8"),
-        )
-        try:
-            await asyncio.wait_for(self._producer.start(), timeout=8.0)
-            logger.info(f"[{self._service_name}] Connected real Kafka Producer to {self._bootstrap_servers}")
-        except Exception as exc:
+        last_exc: Optional[Exception] = None
+        for attempt in range(1, 7):
+            producer = AIOKafkaProducer(
+                bootstrap_servers=self._bootstrap_servers,
+                value_serializer=lambda v: json.dumps(v).encode("utf-8"),
+            )
+            try:
+                await asyncio.wait_for(producer.start(), timeout=8.0)
+                self._producer = producer
+                logger.info(
+                    f"[{self._service_name}] Connected real Kafka Producer to {self._bootstrap_servers} (attempt {attempt})"
+                )
+                break
+            except Exception as exc:
+                last_exc = exc
+                try:
+                    await producer.stop()
+                except Exception:
+                    pass
+                if attempt < 6:
+                    logger.warning(
+                        f"[{self._service_name}] Kafka broker at '{self._bootstrap_servers}' not ready yet (attempt {attempt}/6: {exc}); retrying in 2s..."
+                    )
+                    await asyncio.sleep(2.0)
+        else:
             self._producer = None
             raise ExternalServiceException(
                 "kafka",
-                f"Failed to connect to real Kafka broker at '{self._bootstrap_servers}': {exc}. Real Kafka container required!"
-            ) from exc
+                f"Failed to connect to real Kafka broker at '{self._bootstrap_servers}': {last_exc}. Real Kafka container required!",
+            ) from last_exc
 
         if self._handlers:
             self._consumer_task = asyncio.create_task(self._consume_loop())
@@ -99,6 +117,7 @@ class KafkaEventBus(IEventPublisher):
 
         try:
             await self._producer.send_and_wait(event.topic, event.model_dump())
+            record_kafka_event_published(event.topic)
             logger.info(f"[{self._service_name}] Published real Kafka event '{event.topic}' (id={event.event_id})")
             return True
         except Exception as exc:
@@ -123,7 +142,7 @@ class KafkaEventBus(IEventPublisher):
                     bootstrap_servers=self._bootstrap_servers,
                     group_id=f"{self._service_name}-group",
                     value_deserializer=lambda m: json.loads(m.decode("utf-8")),
-                    auto_offset_reset="latest",
+                    auto_offset_reset="earliest",
                 )
                 await asyncio.wait_for(self._consumer.start(), timeout=8.0)
                 logger.info(f"[{self._service_name}] Real Kafka Consumer listening on topics: {topics}")
@@ -146,6 +165,12 @@ class KafkaEventBus(IEventPublisher):
             except asyncio.CancelledError:
                 break
             except Exception as exc:
+                if self._consumer is not None:
+                    try:
+                        await self._consumer.stop()
+                    except Exception:
+                        pass
+                    self._consumer = None
                 logger.error(f"[{self._service_name}] Real Kafka consumer connection error ({exc}); retrying in 5s...")
                 await asyncio.sleep(5)
 

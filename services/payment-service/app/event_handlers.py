@@ -3,8 +3,9 @@
 import logging
 from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
 
+from services.common.exceptions import InsufficientBalanceException
 from services.common.messaging.interfaces import DomainEvent, IEventHandler, IEventPublisher
-from app.models import PaymentMethod, ReferenceType
+from app.models import PaymentMethod, ReferenceType, TransactionStatus
 from app.repositories import PaymentTransactionRepository, WalletRepository
 from app.schemas import ProcessPaymentRequest
 from app.service import PaymentApplicationService
@@ -33,25 +34,31 @@ class RideCompletedPaymentHandler(BasePaymentEventHandler):
 
     async def handle(self, event: DomainEvent) -> None:
         payload = event.payload or {}
-        ride_id = str(payload.get("ride_id") or payload.get("id") or "")
+        ride_id = str(payload.get("ride_id") or payload.get("id") or "").strip()
         user_id = str(
             payload.get("customer_id")
             or payload.get("passenger_id")
             or payload.get("user_id")
-            or "customer-001"
+            or ""
+        ).strip()
+        amount = float(
+            payload.get("final_price")
+            or payload.get("fare")
+            or payload.get("total_fare")
+            or payload.get("amount")
+            or 0.0
         )
-        amount = float(payload.get("fare") or payload.get("total_fare") or payload.get("amount") or 0.0)
         payment_method = str(payload.get("payment_method") or PaymentMethod.WALLET.value)
 
-        if not ride_id or amount <= 0:
-            logger.debug(f"[RideCompletedPaymentHandler] Skipping invalid ride event: {payload}")
+        if not ride_id or not user_id or amount <= 0:
+            logger.warning(f"[RideCompletedPaymentHandler] Skipping incomplete ride event: {payload}")
             return
 
         async with self._session_factory() as session:
             tx_repo = PaymentTransactionRepository(session)
             existing = await tx_repo.get_by_reference(ride_id, ReferenceType.RIDE.value)
-            if existing is not None:
-                logger.info(f"[RideCompletedPaymentHandler] Payment already recorded for ride={ride_id}")
+            if existing is not None and existing.status == TransactionStatus.SUCCESS.value:
+                logger.info(f"[RideCompletedPaymentHandler] Payment already settled for ride={ride_id}")
                 return
 
             wallet_repo = WalletRepository(session)
@@ -71,9 +78,9 @@ class RideCompletedPaymentHandler(BasePaymentEventHandler):
                         description=f"Auto-settlement for completed ride #{ride_id}",
                     )
                 )
-            except Exception as exc:
+            except InsufficientBalanceException as exc:
                 logger.warning(
-                    f"[RideCompletedPaymentHandler] Wallet settlement failed for ride={ride_id} ({exc}); falling back to cash settlement."
+                    f"[RideCompletedPaymentHandler] Insufficient wallet balance for ride={ride_id} ({exc}); falling back to cash settlement."
                 )
                 await service.process_payment(
                     ProcessPaymentRequest(
@@ -96,8 +103,8 @@ class OrderCompletedPaymentHandler(BasePaymentEventHandler):
 
     async def handle(self, event: DomainEvent) -> None:
         payload = event.payload or {}
-        order_id = str(payload.get("order_id") or payload.get("id") or "")
-        user_id = str(payload.get("customer_id") or payload.get("user_id") or "customer-001")
+        order_id = str(payload.get("order_id") or payload.get("id") or "").strip()
+        user_id = str(payload.get("customer_id") or payload.get("user_id") or "").strip()
         amount = float(
             payload.get("final_amount")
             or payload.get("total_amount")
@@ -106,15 +113,15 @@ class OrderCompletedPaymentHandler(BasePaymentEventHandler):
         )
         payment_method = str(payload.get("payment_method") or PaymentMethod.WALLET.value)
 
-        if not order_id or amount <= 0:
-            logger.debug(f"[OrderCompletedPaymentHandler] Skipping invalid order event: {payload}")
+        if not order_id or not user_id or amount <= 0:
+            logger.warning(f"[OrderCompletedPaymentHandler] Skipping incomplete order event: {payload}")
             return
 
         async with self._session_factory() as session:
             tx_repo = PaymentTransactionRepository(session)
             existing = await tx_repo.get_by_reference(order_id, ReferenceType.FOOD_ORDER.value)
-            if existing is not None:
-                logger.info(f"[OrderCompletedPaymentHandler] Payment already recorded for order={order_id}")
+            if existing is not None and existing.status == TransactionStatus.SUCCESS.value:
+                logger.info(f"[OrderCompletedPaymentHandler] Payment already settled for order={order_id}")
                 return
 
             wallet_repo = WalletRepository(session)
@@ -134,9 +141,9 @@ class OrderCompletedPaymentHandler(BasePaymentEventHandler):
                         description=f"Auto-settlement for completed food order #{order_id}",
                     )
                 )
-            except Exception as exc:
+            except InsufficientBalanceException as exc:
                 logger.warning(
-                    f"[OrderCompletedPaymentHandler] Wallet settlement failed for order={order_id} ({exc}); falling back to cash settlement."
+                    f"[OrderCompletedPaymentHandler] Insufficient wallet balance for order={order_id} ({exc}); falling back to cash settlement."
                 )
                 await service.process_payment(
                     ProcessPaymentRequest(

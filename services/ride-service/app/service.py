@@ -3,7 +3,7 @@
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.ai_assistant import RideAIAssistant
-from app.models import Ride
+from app.models import Ride, RideMessage
 from app.pricing_strategy import RidePricingFactory
 from app.repositories import RideRepository
 from app.schemas import (
@@ -48,12 +48,12 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         """Query map-service for route distance/duration with resilient Haversine fallback."""
         map_resp = await self._map_client.request(
             method="GET",
-            path="/api/maps/route",
+            path="/api/map/route",
             params={
-                "origin_lat": pickup_lat,
-                "origin_lng": pickup_lng,
-                "dest_lat": dropoff_lat,
-                "dest_lng": dropoff_lng,
+                "pickup_lat": pickup_lat,
+                "pickup_lng": pickup_lng,
+                "dropoff_lat": dropoff_lat,
+                "dropoff_lng": dropoff_lng,
             },
             raise_on_error=False,
         )
@@ -74,6 +74,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         promo_code: Optional[str],
         order_amount: float,
         customer_id: Optional[str] = None,
+        consume_voucher: bool = False,
     ) -> float:
         """Validate promo code via promo-service with deterministic local fallback."""
         if not promo_code or not promo_code.strip():
@@ -87,6 +88,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
                 "order_amount": order_amount,
                 "service_type": "ride",
                 "user_id": customer_id or "guest",
+                "consume_voucher": consume_voucher,
             },
             raise_on_error=False,
         )
@@ -122,7 +124,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             surge_multiplier=req.surge_multiplier,
         )
 
-        for v_type in ("motorbike", "car_4", "car_7"):
+        for v_type in ("motorbike", "car_4", "car_7", "luxury"):
             strategy = RidePricingFactory.create_strategy(
                 v_type,
                 surge_multiplier=req.surge_multiplier,
@@ -169,6 +171,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             req.promo_code,
             estimated_price,
             customer_id=customer_id,
+            consume_voucher=True,
         )
         final_price = max(0.0, round(estimated_price - discount_amount, 0))
 
@@ -189,8 +192,10 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             scheduled_at=req.scheduled_at,
             promo_code=req.promo_code.strip().upper() if req.promo_code else None,
             payment_method=req.payment_method,
-            current_lat=req.pickup_lat,
-            current_lng=req.pickup_lng,
+            current_lat=None,
+            current_lng=None,
+            customer_lat=req.pickup_lat,
+            customer_lng=req.pickup_lng,
         )
         saved = await self._repository.save(ride)
 
@@ -232,11 +237,25 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         """List rides in 'searching' state available for drivers to accept."""
         return await self._repository.list_searching_rides(vehicle_type=vehicle_type)
 
-    async def accept_ride(self, ride_id: str, driver_id: str) -> Ride:
-        """Driver accepts a searching ride; broadcasts WebSocket update and publishes 'ride.accepted'."""
-        ride = await self._repository.get_by_id_or_raise(ride_id)
-        ride.accept(driver_id=driver_id)
-        saved = await self._repository.save(ride)
+    async def accept_ride(
+        self,
+        ride_id: str,
+        driver_id: str,
+        driver_lat: Optional[float] = None,
+        driver_lng: Optional[float] = None,
+    ) -> Ride:
+        """Driver accepts a searching ride atomically; broadcasts WebSocket update and publishes 'ride.accepted'."""
+        if hasattr(self._repository, "atomic_accept"):
+            saved = await self._repository.atomic_accept(
+                ride_id=ride_id,
+                driver_id=driver_id,
+                driver_lat=driver_lat,
+                driver_lng=driver_lng,
+            )
+        else:
+            ride = await self._repository.get_by_id_or_raise(ride_id)
+            ride.accept(driver_id=driver_id, driver_lat=driver_lat, driver_lng=driver_lng)
+            saved = await self._repository.save(ride)
 
         event_payload = {
             "ride_id": saved.id,
@@ -244,6 +263,10 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             "driver_id": saved.driver_id,
             "status": saved.status,
             "verification_otp": saved.verification_otp,
+            "current_lat": saved.current_lat,
+            "current_lng": saved.current_lng,
+            "customer_lat": saved.customer_lat,
+            "customer_lng": saved.customer_lng,
         }
         await self.publish_domain_event(
             topic="ride.accepted",
@@ -295,6 +318,29 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             "longitude": saved.current_lng,
             "heading": heading,
             "speed_kmh": speed_kmh,
+        }
+        delivered = await self._ws_manager.broadcast_to_ride(saved.id, location_payload)
+        location_payload["ws_clients_notified"] = delivered
+        return location_payload
+
+    async def update_customer_location(
+        self,
+        ride_id: str,
+        latitude: float,
+        longitude: float,
+    ) -> Dict[str, Any]:
+        """Update customer live GPS coordinates and stream to connected WebSocket clients."""
+        ride = await self._repository.get_by_id_or_raise(ride_id)
+        ride.update_customer_location(latitude=latitude, longitude=longitude)
+        saved = await self._repository.save(ride)
+
+        location_payload = {
+            "event": "ride.customer_location_updated",
+            "ride_id": saved.id,
+            "customer_id": saved.customer_id,
+            "status": saved.status,
+            "latitude": saved.customer_lat,
+            "longitude": saved.customer_lng,
         }
         delivered = await self._ws_manager.broadcast_to_ride(saved.id, location_payload)
         location_payload["ws_clients_notified"] = delivered
@@ -371,3 +417,47 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             duration_minutes=duration_minutes,
             surge_multiplier=surge_multiplier,
         )
+
+    async def list_ride_messages(self, ride_id: str) -> List[RideMessage]:
+        """Return chronological chat history for a ride."""
+        await self.get_ride(ride_id)
+        return await self._repository.list_messages(ride_id=ride_id)
+
+    async def send_ride_message(
+        self,
+        ride_id: str,
+        sender_id: str,
+        sender_role: str,
+        sender_name: str,
+        content: str,
+    ) -> RideMessage:
+        """Persist a chat message and broadcast it live over the ride WebSocket room."""
+        await self.get_ride(ride_id)
+        clean_content = (content or "").strip()
+        msg = RideMessage(
+            ride_id=ride_id,
+            sender_id=sender_id,
+            sender_role=sender_role,
+            sender_name=(sender_name or "Người dùng").strip()[:120],
+            content=clean_content[:1000],
+        )
+        saved = await self._repository.add_message(msg)
+        msg_payload = {
+            "id": saved.id,
+            "ride_id": saved.ride_id,
+            "sender_id": saved.sender_id,
+            "sender_role": saved.sender_role,
+            "sender_name": saved.sender_name,
+            "content": saved.content,
+            "created_at": saved.created_at.isoformat() if saved.created_at else None,
+        }
+        await self._ws_manager.broadcast_to_ride(
+            ride_id=ride_id,
+            payload={"event": "ride.chat_message", "ride_id": ride_id, "message": msg_payload},
+        )
+        await self.publish_domain_event(
+            topic="ride.chat_message",
+            source_service="ride-service",
+            payload=msg_payload,
+        )
+        return saved

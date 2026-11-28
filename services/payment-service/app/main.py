@@ -49,6 +49,8 @@ observability = ObservabilityManager(
 async def seed_demo_wallets() -> None:
     """Seed demo customer wallets with 500,000 VND on startup."""
     demo_users = [
+        "demo-customer-001",
+        "usr-customer-001",
         "customer-001",
         "user-customer-1",
         "demo-customer",

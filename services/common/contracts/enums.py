@@ -20,6 +20,7 @@ class VehicleType(str, Enum):
     MOTORBIKE = "motorbike"
     CAR_4 = "car_4"
     CAR_7 = "car_7"
+    LUXURY = "luxury"
 
 
 class RideStatus(str, Enum):

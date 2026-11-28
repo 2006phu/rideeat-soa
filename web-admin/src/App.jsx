@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, useScroll, useMotionValueEvent } from 'motion/react';
 import ClickSpark from './components/ClickSpark.jsx';
 import MotionSwitch from './components/MotionSwitch.jsx';
-import FlyingButton from './components/FlyingButton.jsx';
 import WebGLRadar from './components/Radar.jsx';
 import SketchyThemeSwitch from './components/SketchyThemeSwitch.jsx';
 import Loader from './components/Loader.jsx';
@@ -203,11 +202,12 @@ const RIDE_STATE_LABELS = {
   COMPLETED: '6. Hoàn thành'
 };
 
-const FOOD_STATES = ['PENDING', 'CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'];
+const FOOD_STATES = ['CONFIRMED', 'PREPARING', 'READY', 'DELIVERING', 'DELIVERED'];
 const FOOD_STATE_LABELS = {
-  PENDING: 'Chờ xác nhận',
-  CONFIRMED: 'Quán đã nhận',
-  PREPARING: 'Đang nấu món',
+  PENDING: 'Chờ quán nhận',
+  CONFIRMED: 'Đã gửi tới quán',
+  PREPARING: 'Bếp đang nấu',
+  READY: 'Chờ tài xế nhận',
   DELIVERING: 'Tài xế đang giao',
   DELIVERED: 'Đã giao xong'
 };
@@ -221,7 +221,7 @@ const DEMO_ACCOUNTS = {
     name: 'Nguyễn Văn A',
     email: 'customer@rideeat.vn',
     defaultTab: 'HOME',
-    allowedTabs: ['HOME', 'RIDE', 'FOOD', 'WALLET', 'PROMO', 'RATING']
+    allowedTabs: ['HOME', 'RIDE', 'FOOD', 'CART', 'WALLET', 'PROMO', 'RATING']
   },
   DRIVER: {
     id: 'drv-partner-001',
@@ -256,7 +256,7 @@ const DEMO_ACCOUNTS = {
     name: 'Quản trị viên RideEat',
     email: 'admin@rideeat.vn',
     defaultTab: 'ADMIN',
-    allowedTabs: ['ADMIN', 'HOME', 'RIDE', 'FOOD', 'WALLET', 'PROMO', 'RATING']
+    allowedTabs: ['ADMIN', 'HOME', 'RIDE', 'FOOD', 'CART', 'WALLET', 'PROMO', 'RATING']
   }
 };
 
@@ -395,21 +395,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('HOME');
   const [foodCategoryFilter, setFoodCategoryFilter] = useState('ALL');
 
-  // Environment Mode State: Live Real-Time (Thực tế) vs. Simulation (Giả lập)
-  const [isSimulationMode, setIsSimulationMode] = useState(() => {
-    try {
-      return localStorage.getItem('RIDEEAT_ENV_MODE') === 'SIMULATION';
-    } catch (_) {
-      return false; // Default: Live Real-Time Mode
-    }
-  });
-
-  const handleToggleEnvMode = (simMode) => {
-    setIsSimulationMode(simMode);
-    try {
-      localStorage.setItem('RIDEEAT_ENV_MODE', simMode ? 'SIMULATION' : 'LIVE');
-    } catch (_) {}
-  };
+  // Chạy cố định luồng Thực tế
+  const isSimulationMode = false;
 
   // Dynamic Custom Locations (from GPS, Address Search Autocomplete, and Map Click)
   const [customLocations, setCustomLocations] = useState([]);
@@ -482,6 +469,11 @@ export default function App() {
   const [fareEstimates, setFareEstimates] = useState([]);
   const [activeRide, setActiveRide] = useState(null);
   const [rideStage, setRideStage] = useState('IDLE'); // IDLE | SEARCHING | ARRIVING | ARRIVED | IN_PROGRESS | COMPLETED
+  const [rideBookingStep, setRideBookingStep] = useState('LOCATION'); // 'LOCATION' | 'VEHICLE' | 'TRACKING'
+  const [customerRides, setCustomerRides] = useState([]);
+  const [focusedCustomerRideId, setFocusedCustomerRideId] = useState(null);
+  const [ridesPopoverOpen, setRidesPopoverOpen] = useState(false);
+  const [ratingTargetRide, setRatingTargetRide] = useState(null);
   const [searchProgress, setSearchProgress] = useState(0);
   const [nearbyRadarDrivers, setNearbyRadarDrivers] = useState([]);
   const [approachPolyline, setApproachPolyline] = useState([]);
@@ -500,11 +492,15 @@ export default function App() {
   const mapContainerRef = useRef(null);
   const leafletMapRef = useRef(null);
   const leafletLayerGroupRef = useRef(null);
+  const customerMapViewportKeyRef = useRef('');
+  const customerMapUserInteractedRef = useRef(false);
 
   // Driver Map Refs (GrabDriver Live GPS HUD)
   const driverMapContainerRef = useRef(null);
   const driverLeafletMapRef = useRef(null);
   const driverLayerGroupRef = useRef(null);
+  const driverMapViewportKeyRef = useRef('');
+  const driverMapUserInteractedRef = useRef(false);
 
   // Motion Scroll Hide / Reveal Header State
   const { scrollY } = useScroll();
@@ -613,8 +609,11 @@ export default function App() {
   const [deliveryWeight, setDeliveryWeight] = useState('< 3kg');
   const [deliveryHandDelivery, setDeliveryHandDelivery] = useState(true);
   const [deliveryNotes, setDeliveryNotes] = useState('Giao tận tay, gọi trước khi tới');
-  const [scheduleDate, setScheduleDate] = useState('Hôm nay');
-  const [scheduleTime, setScheduleTime] = useState('08:30');
+  const [scheduleDate, setScheduleDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [scheduleTime, setScheduleTime] = useState(() => {
+    const dt = new Date(Date.now() + 30 * 60000);
+    return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+  });
   const [scheduleNotes, setScheduleNotes] = useState('Đón tại sảnh chính');
     const [merchantAddress, setMerchantAddress] = useState('84 Đặng Văn Ngữ, Phú Nhuận, TP.HCM');
   const [merchantCuisine, setMerchantCuisine] = useState('RICE');
@@ -629,9 +628,38 @@ export default function App() {
   const [driverTodayIncome, setDriverTodayIncome] = useState(185000);
   const [driverCompletedRidesCount, setDriverCompletedRidesCount] = useState(4);
   const [incomingRideOffer, setIncomingRideOffer] = useState(null);
-  const [offerCountdown, setOfferCountdown] = useState(15);
+  const [incomingFoodOffer, setIncomingFoodOffer] = useState(null);
+  const [activeFoodDelivery, setActiveFoodDelivery] = useState(null);
   const [otpInput, setOtpInput] = useState('');
   const [otpVerifyMessage, setOtpVerifyMessage] = useState('');
+  const declinedFoodIdsRef = useRef(new Set());
+  const activeFoodDeliveryRef = useRef(null);
+  activeFoodDeliveryRef.current = activeFoodDelivery;
+  const merchantOrdersRef = useRef([]);
+
+  // Driver Real GPS & Cross-Device Docker Sync States
+  const [driverGpsCoord, setDriverGpsCoord] = useState(null); // { lat, lng, accuracy, updatedAt }
+  const [driverGpsStatus, setDriverGpsStatus] = useState('IDLE'); // IDLE | LOCATING | ACTIVE | DENIED | UNSUPPORTED
+  const [driverGpsError, setDriverGpsError] = useState('');
+  const [driverGpsAccuracy, setDriverGpsAccuracy] = useState(null);
+  const [liveDriverCoord, setLiveDriverCoord] = useState(null); // Customer tracks real driver GPS over WS/API
+  const driverWatchIdRef = useRef(null);
+  const lastDriverLocationSyncRef = useRef(0);
+  const prevDriverGpsRef = useRef(null);
+  const declinedRideIdsRef = useRef(new Set());
+  const rideWsRef = useRef(null);
+  const customerRideWsMapRef = useRef(new Map());
+  const customerRidesRef = useRef(customerRides);
+  customerRidesRef.current = customerRides;
+  const focusedCustomerRideIdRef = useRef(focusedCustomerRideId);
+  focusedCustomerRideIdRef.current = focusedCustomerRideId;
+  const ridesPopoverRef = useRef(null);
+  const promptedRatingRideIdsRef = useRef(new Set());
+  const loadedRidesUserIdRef = useRef(null);
+  const driverGpsCoordRef = useRef(driverGpsCoord);
+  driverGpsCoordRef.current = driverGpsCoord;
+  const currentUserRoleRef = useRef(currentUser?.role);
+  currentUserRoleRef.current = currentUser?.role;
 
   // Merchant Operational States (GrabMerchant Mode)
   const [merchantOnline, setMerchantOnline] = useState(true);
@@ -650,6 +678,201 @@ export default function App() {
   currentUserRef.current = currentUser;
   const driverSoundEnabledRef = useRef(driverSoundEnabled);
   driverSoundEnabledRef.current = driverSoundEnabled;
+
+  const focusedCustomerRide = customerRides.find((r) => r.ride_id === focusedCustomerRideId) || null;
+  const ongoingCustomerRides = customerRides.filter((r) => r.stage !== 'COMPLETED' && r.stage !== 'CANCELLED');
+
+  const getRideStageMeta = (stage) => {
+    switch (stage) {
+      case 'SEARCHING':
+        return { label: 'Đang tìm xe', color: '#2563eb', bg: '#eff6ff' };
+      case 'ARRIVING':
+        return { label: 'Xe đang đến', color: '#d97706', bg: '#fffbeb' };
+      case 'ARRIVED':
+        return { label: 'Xe đã đến', color: '#059669', bg: '#ecfdf5' };
+      case 'IN_PROGRESS':
+        return { label: 'Đang di chuyển', color: '#00b14f', bg: '#dcfce7' };
+      case 'COMPLETED':
+        return { label: 'Hoàn thành', color: '#0f766e', bg: '#ccfbf1' };
+      default:
+        return { label: 'Chờ xử lý', color: '#475569', bg: '#f1f5f9' };
+    }
+  };
+
+  // Restore customer multi-rides on user login/refresh & close sockets on role change
+  useEffect(() => {
+    const uid = currentUser?.id;
+    const role = currentUser?.role;
+    if (!uid || role === 'DRIVER' || role === 'RESTAURANT') {
+      loadedRidesUserIdRef.current = null;
+      customerRideWsMapRef.current.forEach((ws) => {
+        try { ws?.close(); } catch (_) {}
+      });
+      customerRideWsMapRef.current.clear();
+      setCustomerRides([]);
+      setFocusedCustomerRideId(null);
+      setRidesPopoverOpen(false);
+      return;
+    }
+
+    let restored = [];
+    try {
+      const raw = localStorage.getItem(`RIDEEAT_CUSTOMER_RIDES_${uid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const cutoff = Date.now() - 12 * 60 * 60 * 1000;
+          restored = parsed.filter(
+            (r) => r && r.ride_id && r.stage !== 'CANCELLED' && (!r.createdAt || r.createdAt >= cutoff)
+          );
+        }
+      }
+    } catch (_) {}
+    loadedRidesUserIdRef.current = uid;
+    setCustomerRides(restored);
+    setFocusedCustomerRideId(null);
+    setRidesPopoverOpen(false);
+  }, [currentUser?.id, currentUser?.role]);
+
+  // Persist customer multi-rides per user
+  useEffect(() => {
+    const uid = currentUser?.id;
+    const role = currentUser?.role;
+    if (!uid || role === 'DRIVER' || role === 'RESTAURANT') return;
+    if (loadedRidesUserIdRef.current !== uid) return;
+    try {
+      localStorage.setItem(`RIDEEAT_CUSTOMER_RIDES_${uid}`, JSON.stringify(customerRides));
+    } catch (_) {}
+  }, [customerRides, currentUser?.id, currentUser?.role]);
+
+  // Close header rides popover on outside click
+  useEffect(() => {
+    if (!ridesPopoverOpen) return;
+    const handleOutsideClick = (e) => {
+      if (ridesPopoverRef.current && !ridesPopoverRef.current.contains(e.target)) {
+        setRidesPopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [ridesPopoverOpen]);
+
+  // Customer <-> Driver Live Ride Chat States & Helpers
+  const [chatModalRide, setChatModalRide] = useState(null);
+  const [rideChatsMap, setRideChatsMap] = useState({});
+  const [unreadChatMap, setUnreadChatMap] = useState({});
+  const [chatDraft, setChatDraft] = useState('');
+  const [chatSending, setChatSending] = useState(false);
+  const chatModalRideRef = useRef(chatModalRide);
+  chatModalRideRef.current = chatModalRide;
+  const driverRideWsRef = useRef(null);
+  const chatListEndRef = useRef(null);
+  const [customerLiveGps, setCustomerLiveGps] = useState(null);
+  const customerWatchIdRef = useRef(null);
+  const lastCustomerLocationSyncRef = useRef(0);
+  const ongoingCustomerRidesRef = useRef([]);
+  ongoingCustomerRidesRef.current = ongoingCustomerRides;
+
+  const appendRideChatMessage = (rideId, msg) => {
+    if (!rideId || !msg || !msg.content) return;
+    const normalized = {
+      id: msg.id || `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      ride_id: msg.ride_id || rideId,
+      sender_id: msg.sender_id || '',
+      sender_role: String(msg.sender_role || 'CUSTOMER').toUpperCase(),
+      sender_name: msg.sender_name || 'Người dùng',
+      content: msg.content,
+      created_at: msg.created_at || new Date().toISOString()
+    };
+
+    let wasAdded = false;
+    setRideChatsMap((prev) => {
+      const existing = prev[rideId] || [];
+      if (existing.some((m) => m.id === normalized.id)) return prev;
+      wasAdded = true;
+      return { ...prev, [rideId]: [...existing, normalized] };
+    });
+
+    const myRole = String(currentUserRoleRef.current || 'CUSTOMER').toUpperCase();
+    const myId = currentUserRef.current?.id || '';
+    const isFromSelf =
+      (myId && normalized.sender_id === myId && normalized.sender_role === myRole) ||
+      (normalized.sender_role === myRole && myRole !== 'ADMIN');
+    if (wasAdded && !isFromSelf && chatModalRideRef.current?.rideId !== rideId) {
+      setUnreadChatMap((prev) => ({ ...prev, [rideId]: (prev[rideId] || 0) + 1 }));
+      playSoundChime('DRIVER');
+    }
+  };
+
+  const handleOpenRideChat = async (rideCtx) => {
+    if (!rideCtx?.rideId) return;
+    setChatModalRide(rideCtx);
+    setChatDraft('');
+    setUnreadChatMap((prev) => ({ ...prev, [rideCtx.rideId]: 0 }));
+    try {
+      const res = await apiRegistry.ride.getRideMessages(rideCtx.rideId);
+      const list = Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [];
+      if (list.length > 0) {
+        setRideChatsMap((prev) => {
+          const cur = prev[rideCtx.rideId] || [];
+          const seen = new Set(cur.map((m) => m.id));
+          const merged = [...cur];
+          list.forEach((m) => {
+            if (m && !seen.has(m.id)) {
+              seen.add(m.id);
+              merged.push(m);
+            }
+          });
+          return { ...prev, [rideCtx.rideId]: merged };
+        });
+      }
+    } catch (_) {}
+  };
+
+  const handleSendRideChat = async (customText = null) => {
+    if (!chatModalRide?.rideId || chatSending) return;
+    const text = String(customText ?? chatDraft).trim();
+    if (!text) return;
+
+    if (customText === null) setChatDraft('');
+    setChatSending(true);
+    try {
+      const myRole = String(currentUser?.role || 'CUSTOMER').toUpperCase();
+      const sent = await apiRegistry.ride.sendRideMessage(chatModalRide.rideId, {
+        content: text,
+        senderName: currentUser?.name || (myRole === 'DRIVER' ? 'Tài xế RideEat' : 'Khách hàng'),
+        senderRole: myRole,
+        senderId: currentUser?.id || 'user'
+      });
+      const msgObj = {
+        id: sent?.id || `msg-${Date.now()}`,
+        ride_id: chatModalRide.rideId,
+        sender_id: sent?.sender_id || currentUser?.id || 'user',
+        sender_role: sent?.sender_role || myRole,
+        sender_name: sent?.sender_name || currentUser?.name || 'Bạn',
+        content: sent?.content || text,
+        created_at: sent?.created_at || new Date().toISOString()
+      };
+      appendRideChatMessage(chatModalRide.rideId, msgObj);
+      soaEventBus.publish('RIDE_CHAT_MESSAGE', {
+        rideId: chatModalRide.rideId,
+        message: msgObj
+      });
+    } catch (err) {
+      alert(`Không gửi được tin nhắn: ${err?.message || 'Vui lòng thử lại.'}`);
+      if (customText === null) setChatDraft(text);
+    } finally {
+      setChatSending(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!chatModalRide?.rideId) return;
+    const t = setTimeout(() => {
+      chatListEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [chatModalRide?.rideId, (rideChatsMap[chatModalRide?.rideId] || []).length]);
   const merchantSoundEnabledRef = useRef(merchantSoundEnabled);
   merchantSoundEnabledRef.current = merchantSoundEnabled;
   const isSimulationModeRef = useRef(isSimulationMode);
@@ -690,43 +913,91 @@ export default function App() {
       total: 80000
     }
   ]);
+  merchantOrdersRef.current = merchantOrders;
 
-  // Driver Incoming Ride Countdown Timer
-  useEffect(() => {
-    if (!incomingRideOffer) return;
-    if (offerCountdown <= 0) {
-      setIncomingRideOffer(null);
-      return;
-    }
-    const timer = setInterval(() => {
-      setOfferCountdown((prev) => {
-        if (prev <= 1) {
-          setIncomingRideOffer(null);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [incomingRideOffer, offerCountdown]);
+  // Keep incoming ride offer open until driver explicitly accepts or declines (no auto-cancel countdown)
 
-  // Driver Accept Ride Offer
-  const handleAcceptRideOffer = () => {
+  // Driver Accept Ride Offer (Atomic Backend Accept + Approach Polyline + Real GPS Sync)
+  const handleAcceptRideOffer = async () => {
     if (!incomingRideOffer) return;
     const offer = incomingRideOffer;
+    let acceptResp = null;
+
+    if (offer.fromBackend && !String(offer.rideId || '').startsWith('RIDE-')) {
+      try {
+        acceptResp = await apiRegistry.ride.acceptRide(offer.rideId, currentUser?.id, driverGpsCoordRef.current);
+      } catch (err) {
+        setIncomingRideOffer(null);
+        declinedRideIdsRef.current.add(offer.rideId);
+        alert(`⚠️ Không thể nhận cuốc xe: ${err?.message || 'Cuốc xe đã có tài xế khác nhận hoặc bị hủy.'}`);
+        return;
+      }
+    }
+
     setIncomingRideOffer(null);
     const assignedDriver = {
+      id: currentUser?.id || 'demo-driver-001',
       name: currentUser?.name || 'Trần Minh Tài',
       plate: currentUser?.licensePlate || '59-X3 888.99',
       vehicle: currentUser?.vehicleType || 'Honda SH 150i ABS',
       rating: 4.98
     };
+    const pickupPoint = {
+      lat: offer.pickupLat || 10.7726,
+      lng: offer.pickupLng || 106.698
+    };
+    const dropoffPoint = {
+      lat: offer.dropoffLat || 10.795,
+      lng: offer.dropoffLng || 106.7218
+    };
+    const driverOrigin = driverGpsCoordRef.current
+      ? { lat: driverGpsCoordRef.current.lat, lng: driverGpsCoordRef.current.lng }
+      : { lat: pickupPoint.lat + 0.0028, lng: pickupPoint.lng + 0.002 };
+
+    // Push driver's real GPS immediately upon accepting so customer sees driver's live pin right away
+    if (offer.fromBackend && driverGpsCoordRef.current) {
+      lastDriverLocationSyncRef.current = Date.now();
+      apiRegistry.ride
+        .updateRideLocation(offer.rideId, {
+          latitude: driverGpsCoordRef.current.lat,
+          longitude: driverGpsCoordRef.current.lng,
+          heading: driverBearing || 0,
+          speedKmh: 0
+        })
+        .catch(() => {});
+    }
+
+    // Calculate approach route from driver's current GPS to pickup + trip route
+    apiRegistry.map
+      .calculateApproachRoute(driverOrigin, pickupPoint, offer.vehicleCode || 'BIKE')
+      .then((res) => {
+        if (res?.polyline?.length) {
+          setApproachPolyline(res.polyline);
+          setApproachStep(0);
+        }
+      })
+      .catch(() => {});
+
+    apiRegistry.map
+      .calculateRoute(pickupPoint, dropoffPoint, offer.vehicleCode || 'BIKE')
+      .then((res) => {
+        if (res?.polyline?.length) setRouteInfo(res);
+      })
+      .catch(() => {});
+
     setActiveRide({
       ride_id: offer.rideId,
       pickupName: offer.pickupName,
       dropoffName: offer.dropoffName,
+      pickupLat: pickupPoint.lat,
+      pickupLng: pickupPoint.lng,
+      customerLat: acceptResp?.customer_lat ?? offer.customerLat ?? pickupPoint.lat,
+      customerLng: acceptResp?.customer_lng ?? offer.customerLng ?? pickupPoint.lng,
+      dropoffLat: dropoffPoint.lat,
+      dropoffLng: dropoffPoint.lng,
       fare: offer.fare,
       state: 'ARRIVING',
+      fromBackend: Boolean(offer.fromBackend),
       otp_code: offer.otpCode || Math.floor(1000 + Math.random() * 9000).toString(),
       customerName: offer.customerName,
       customerPhone: offer.customerPhone,
@@ -739,15 +1010,20 @@ export default function App() {
     if (driverSoundEnabled) {
       playSoundChime('DRIVER');
     }
-    // Broadcast real-time driver acceptance to customer tab
+    // Broadcast real-time driver acceptance + live coordinate to local tabs as well
     soaEventBus.publish('RIDE_ACCEPTED', {
       rideId: offer.rideId,
       driver: assignedDriver,
+      driverLat: driverOrigin.lat,
+      driverLng: driverOrigin.lng,
       otpCode: offer.otpCode
     });
   };
 
   const handleDeclineRideOffer = () => {
+    if (incomingRideOffer?.rideId) {
+      declinedRideIdsRef.current.add(incomingRideOffer.rideId);
+    }
     setIncomingRideOffer(null);
   };
 
@@ -767,16 +1043,16 @@ export default function App() {
       customerName: 'Nguyễn Văn A',
       customerPhone: '0901***888',
       vehicleCode: currentUser?.vehicleType || 'BIKE',
-      paymentMethod: 'WALLET'
+      paymentMethod: 'WALLET',
+      fromBackend: false
     });
-    setOfferCountdown(15);
     if (driverSoundEnabled) {
       playSoundChime('DRIVER');
     }
   };
 
-  // Driver Step-by-Step Dispatch Workflow
-  const handleDriverAdvanceTrip = () => {
+  // Driver Step-by-Step Dispatch Workflow (Syncs to Backend ride-service when in Live Docker Mode)
+  const handleDriverAdvanceTrip = async () => {
     if (!activeRide) return;
     if (activeRide.state === 'ARRIVING') {
       setActiveRide((prev) => ({ ...prev, state: 'ARRIVED' }));
@@ -786,18 +1062,30 @@ export default function App() {
         stage: 'ARRIVED'
       });
     } else if (activeRide.state === 'ARRIVED') {
-      if (otpInput.trim() === activeRide.otp_code || otpInput.trim() === '1234' || !otpInput.trim()) {
-        setActiveRide((prev) => ({ ...prev, state: 'IN_PROGRESS' }));
-        setRideStage('IN_PROGRESS');
-        setOtpVerifyMessage('✅ Đón khách thành công! Đang di chuyển theo lộ trình.');
-        soaEventBus.publish('RIDE_STAGE_CHANGED', {
-          rideId: activeRide.ride_id,
-          stage: 'IN_PROGRESS'
-        });
-      } else {
-        setOtpVerifyMessage('❌ Mã OTP không khớp. Vui lòng kiểm tra lại.');
+      if (activeRide.fromBackend || !isSimulationMode) {
+        try {
+          await apiRegistry.ride.startRide(activeRide.ride_id, null);
+        } catch (err) {
+          setOtpVerifyMessage(`❌ ${err?.message || 'Không thể bắt đầu chuyến đi. Vui lòng thử lại.'}`);
+          return;
+        }
       }
+      setActiveRide((prev) => ({ ...prev, state: 'IN_PROGRESS' }));
+      setRideStage('IN_PROGRESS');
+      setOtpVerifyMessage('✅ Đón khách thành công! Đang di chuyển theo lộ trình.');
+      soaEventBus.publish('RIDE_STAGE_CHANGED', {
+        rideId: activeRide.ride_id,
+        stage: 'IN_PROGRESS'
+      });
     } else if (activeRide.state === 'IN_PROGRESS') {
+      if (activeRide.fromBackend || !isSimulationMode) {
+        try {
+          await apiRegistry.ride.completeRide(activeRide.ride_id);
+        } catch (err) {
+          alert(`⚠️ Lỗi hoàn thành chuyến trên máy chủ: ${err?.message || 'Vui lòng thử lại'}`);
+          return;
+        }
+      }
       const earned = activeRide.fare || 32000;
       setActiveRide((prev) => ({ ...prev, state: 'COMPLETED' }));
       setRideStage('COMPLETED');
@@ -847,13 +1135,17 @@ export default function App() {
     const total = sampleItems.reduce((s, i) => s + i.price * i.qty, 0);
     const newOrder = {
       orderId: `ORD-${Date.now().toString().slice(-5)}`,
+      restaurantName: currentUser?.name || 'Phở Thìn Bờ Hồ - Chi Nhánh Q.1',
+      restaurantAddress: currentUser?.address || '120 Nguyễn Thị Minh Khai, Quận 1, TP.HCM',
+      deliveryAddress: 'Vinhomes Landmark 81, Bình Thạnh, TP.HCM',
       customerName: 'Hoàng Anh Tuấn',
       customerPhone: '0938***777',
       orderTime: 'Vừa xong',
       status: 'CONFIRMED',
       prepMinutes: 12,
+      deliveryFee: 15000,
       pickupPin: Math.floor(1000 + Math.random() * 9000).toString(),
-      shipper: { name: 'Trần Minh Tài', phone: '0988***456', plate: '59-X3 888.99' },
+      shipper: null,
       items: sampleItems,
       total
     };
@@ -864,12 +1156,26 @@ export default function App() {
     }
   };
 
-  // Merchant Kanban State Transition
-  const handleUpdateOrderStatus = (orderId, nextStatus) => {
+  // Merchant Kanban State Transition (Triggers Backend + Broadcasts to Customer & Driver)
+  const handleUpdateOrderStatus = async (orderId, nextStatus) => {
+    const targetOrder = merchantOrdersRef.current.find((o) => o.orderId === orderId);
+
+    if (targetOrder?.fromBackend || !isSimulationMode) {
+      try {
+        if (nextStatus === 'PREPARING') {
+          await apiRegistry.food.confirmOrder(orderId);
+        } else if (nextStatus === 'READY') {
+          await apiRegistry.food.prepareOrder(orderId);
+        }
+      } catch (err) {
+        console.warn('Backend food order transition notice:', err?.message || err);
+      }
+    }
+
     setMerchantOrders((prev) =>
       prev.map((o) => {
         if (o.orderId === orderId) {
-          if (nextStatus === 'DELIVERED') {
+          if (nextStatus === 'DELIVERED' && o.status !== 'DELIVERED') {
             setMerchantCompletedOrdersCount((c) => c + 1);
             setWalletBalance((wb) => wb + o.total);
             const txn = {
@@ -889,11 +1195,126 @@ export default function App() {
       })
     );
 
-    // Broadcast real-time status update to customer tab
+    // When Merchant marks READY -> Broadcast Food Delivery Offer to Driver Portal
+    if (nextStatus === 'READY' && targetOrder) {
+      soaEventBus.publish('FOOD_DELIVERY_REQUESTED', {
+        orderId,
+        restaurantName: targetOrder.restaurantName || currentUser?.name || 'Phở Thìn Bờ Hồ - Chi Nhánh Q.1',
+        restaurantAddress: targetOrder.restaurantAddress || currentUser?.address || '120 Nguyễn Thị Minh Khai, Quận 1, TP.HCM',
+        customerName: targetOrder.customerName || 'Khách hàng RideEat',
+        customerPhone: targetOrder.customerPhone || '0908***123',
+        deliveryAddress: targetOrder.deliveryAddress || 'Chợ Bến Thành, Quận 1, TP.HCM',
+        items: targetOrder.items || [],
+        total: targetOrder.total || 0,
+        deliveryFee: targetOrder.deliveryFee || 15000,
+        pickupPin: targetOrder.pickupPin || '5812',
+        fromBackend: Boolean(targetOrder.fromBackend)
+      });
+    }
+
+    // Broadcast real-time status update to customer & driver tabs
     soaEventBus.publish('FOOD_ORDER_STATE_CHANGED', {
       orderId,
       nextStatus
     });
+  };
+
+  // Driver Food Delivery Handlers (3-Role GrabFood Workflow)
+  const handleAcceptFoodOffer = async () => {
+    if (!incomingFoodOffer) return;
+    const offer = incomingFoodOffer;
+
+    if (offer.fromBackend || !isSimulationMode) {
+      try {
+        await apiRegistry.food.acceptFoodDelivery(offer.orderId, currentUser?.id);
+      } catch (err) {
+        setIncomingFoodOffer(null);
+        declinedFoodIdsRef.current.add(offer.orderId);
+        alert(`⚠️ Không thể nhận đơn giao món: ${err?.message || 'Đơn đã có tài xế khác nhận.'}`);
+        return;
+      }
+    }
+
+    const assignedShipper = {
+      id: currentUser?.id || 'drv-partner-001',
+      name: currentUser?.name || 'Trần Minh Tài',
+      phone: currentUser?.phone || '0988***456',
+      plate: currentUser?.licensePlate || '59-X3 888.99'
+    };
+
+    setIncomingFoodOffer(null);
+    setActiveFoodDelivery({
+      ...offer,
+      state: 'DELIVERING',
+      pickedUp: false,
+      driver: assignedShipper
+    });
+    if (driverSoundEnabled) {
+      playSoundChime('DRIVER');
+    }
+    soaEventBus.publish('FOOD_ORDER_STATE_CHANGED', {
+      orderId: offer.orderId,
+      nextStatus: 'DELIVERING',
+      shipper: assignedShipper
+    });
+  };
+
+  const handleDeclineFoodOffer = () => {
+    if (incomingFoodOffer?.orderId) {
+      declinedFoodIdsRef.current.add(incomingFoodOffer.orderId);
+    }
+    setIncomingFoodOffer(null);
+  };
+
+  const handlePickupFoodDelivery = () => {
+    if (!activeFoodDelivery) return;
+    setActiveFoodDelivery((prev) => (prev ? { ...prev, pickedUp: true } : prev));
+    if (driverSoundEnabled) {
+      playSoundChime('DRIVER');
+    }
+  };
+
+  const handleCompleteFoodDelivery = async () => {
+    if (!activeFoodDelivery) return;
+    const order = activeFoodDelivery;
+
+    if (order.fromBackend || !isSimulationMode) {
+      try {
+        await apiRegistry.food.completeFoodDelivery(order.orderId);
+      } catch (err) {
+        alert(`⚠️ Lỗi hoàn thành giao món trên máy chủ: ${err?.message || 'Vui lòng thử lại.'}`);
+        return;
+      }
+    }
+
+    const deliveryIncome = order.deliveryFee || 15000;
+    setActiveFoodDelivery((prev) => (prev ? { ...prev, state: 'DELIVERED', pickedUp: true } : prev));
+    setDriverTodayIncome((prev) => prev + deliveryIncome);
+    setDriverCompletedRidesCount((prev) => prev + 1);
+    setWalletBalance((prev) => prev + deliveryIncome);
+    const txn = {
+      transaction_id: `TXN-${Date.now().toString().slice(-6)}`,
+      invoice_number: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+      amount: deliveryIncome,
+      type: 'CREDIT',
+      method: 'WALLET',
+      description: `Thù lao giao đơn GrabFood #${order.orderId}`,
+      timestamp: new Date().toLocaleTimeString('vi-VN')
+    };
+    setTransactions((prev) => [txn, ...prev]);
+
+    if (driverSoundEnabled) {
+      playSoundChime('DRIVER');
+    }
+    soaEventBus.publish('FOOD_ORDER_STATE_CHANGED', {
+      orderId: order.orderId,
+      nextStatus: 'DELIVERED',
+      shipper: order.driver
+    });
+
+    setTimeout(() => {
+      setActiveFoodDelivery(null);
+    }, 3500);
   };
 
   // Merchant Stock Toggle
@@ -1067,10 +1488,22 @@ export default function App() {
     const preset = DEMO_ACCOUNTS[matchedRole] || DEMO_ACCOUNTS.CUSTOMER;
 
     if (authMode === 'REGISTER') {
+      const regRes = await apiRegistry.auth.register({
+        email: loginEmail.trim(),
+        phone: registerPhone.trim(),
+        fullName:
+          selectedPresetRole === 'RESTAURANT'
+            ? merchantStoreName.trim() || 'Chủ quán mới'
+            : registerName.trim() || (selectedPresetRole === 'DRIVER' ? 'Tài xế mới' : 'Khách hàng mới'),
+        password: loginPassword,
+        role: selectedPresetRole
+      });
+      const registeredId = regRes?.user?.id;
+
       if (selectedPresetRole === 'DRIVER') {
         const userObj = {
           ...DEMO_ACCOUNTS.DRIVER,
-          id: `drv-${Date.now().toString().slice(-6)}`,
+          id: registeredId || `drv-${Date.now().toString().slice(-6)}`,
           email: loginEmail.trim(),
           name: registerName.trim() || 'Tài xế mới',
           phone: registerPhone.trim(),
@@ -1130,7 +1563,7 @@ export default function App() {
 
         const userObj = {
           ...DEMO_ACCOUNTS.RESTAURANT,
-          id: `rst-${Date.now().toString().slice(-6)}`,
+          id: registeredId || `rst-${Date.now().toString().slice(-6)}`,
           email: loginEmail.trim(),
           name: merchantStoreName.trim() || 'Chủ quán mới',
           address: merchantAddress.trim(),
@@ -1149,11 +1582,11 @@ export default function App() {
       // CUSTOMER Registration
       const userObj = {
         ...DEMO_ACCOUNTS.CUSTOMER,
-        id: `usr-${Date.now().toString().slice(-6)}`,
+        id: registeredId || `usr-${Date.now().toString().slice(-6)}`,
         email: loginEmail.trim(),
         name: registerName.trim() || 'Khách hàng mới',
         phone: registerPhone.trim(),
-        allowedTabs: ['HOME', 'RIDE', 'FOOD', 'WALLET', 'PROMO', 'RATING'],
+        allowedTabs: ['HOME', 'RIDE', 'FOOD', 'CART', 'WALLET', 'PROMO', 'RATING'],
         defaultTab: 'HOME',
         authProvider: 'Customer Registration'
       };
@@ -1168,9 +1601,10 @@ export default function App() {
 
     const userObj = {
       ...preset,
+      id: res?.user?.id || preset.id,
       email: loginEmail.trim(),
       name: displayName,
-      authProvider: 'JWT'
+      authProvider: res?._mode === 'LIVE_BACKEND' ? 'JWT (Docker)' : 'JWT'
     };
     setCurrentUser(userObj);
     setActiveTab(userObj.defaultTab);
@@ -1178,22 +1612,32 @@ export default function App() {
 
   const handleGoogleSignIn = async () => {
     setFirebaseError('');
+    if (selectedPresetRole === 'ADMIN' || loginEmail.trim().toLowerCase().includes('admin')) {
+      setFirebaseError('Quản trị viên (Admin) không được phép đăng nhập qua Google. Vui lòng nhập Email & Mật khẩu quản trị.');
+      return;
+    }
     setFirebaseLoading(true);
     try {
       const googleUser = await signInWithGooglePopup();
       const preset = DEMO_ACCOUNTS[selectedPresetRole] || DEMO_ACCOUNTS.CUSTOMER;
 
-      // Backend Token Exchange (Step 2 & Step 4 OOP Standard)
-      await apiRegistry.auth.googleOAuthExchange({
+      // Backend Token Exchange (Verify Firebase ID Token & issue RideEat JWT)
+      const authRes = await apiRegistry.auth.googleOAuthExchange({
         idToken: googleUser.idToken,
         role: selectedPresetRole
       });
 
+      const resolvedRole = String(authRes?.user?.role || preset.role || 'CUSTOMER').toUpperCase();
+      if (resolvedRole === 'ADMIN') {
+        setFirebaseError('Tài khoản Quản trị viên (Admin) chỉ được đăng nhập bằng Email & Mật khẩu.');
+        return;
+      }
+
       const userObj = {
         ...preset,
-        id: googleUser.uid,
-        email: googleUser.email,
-        name: googleUser.displayName,
+        id: authRes?.user?.id || googleUser.uid,
+        email: authRes?.user?.email || googleUser.email,
+        name: authRes?.user?.full_name || googleUser.displayName,
         photoURL: googleUser.photoURL,
         authProvider: 'Google OAuth2 (Backend Exchange)'
       };
@@ -1201,11 +1645,18 @@ export default function App() {
       setActiveTab(userObj.defaultTab);
     } catch (err) {
       console.error('Google Sign-In Error:', err);
-      const code = err.code || '';
-      if (code === 'auth/popup-closed-by-user') {
-        setFirebaseError('Cửa sổ đăng nhập Google đã được đóng.');
+      const code = err?.code || '';
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
+      if (code === 'auth/unauthorized-domain') {
+        setFirebaseError(`Tên miền "${host}" chưa được cấp quyền trong Firebase Console -> Authentication -> Settings -> Authorized domains.`);
+      } else if (code === 'auth/popup-blocked') {
+        setFirebaseError('Trình duyệt đang chặn cửa sổ bật lên (Popup). Vui lòng cho phép Popup cho trang này rồi thử lại.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setFirebaseError('Chức năng Google Sign-In chưa được bật trong Firebase Console -> Authentication -> Sign-in method.');
+      } else if (code === 'auth/popup-closed-by-user') {
+        setFirebaseError('Cửa sổ đăng nhập Google đã được đóng trước khi hoàn tất.');
       } else {
-        setFirebaseError('Đăng nhập Google trực tiếp đang hoạt động. Bạn cũng có thể chọn 1 trong 4 vai trò nhanh phía trên để trải nghiệm ngay!');
+        setFirebaseError(`Đăng nhập Google thất bại (${code || 'error'}): ${err?.message || 'Vui lòng kiểm tra cấu hình Firebase / kết nối mạng.'}`);
       }
     } finally {
       setFirebaseLoading(false);
@@ -1235,9 +1686,9 @@ export default function App() {
     try {
       await apiRegistry.rating.submitReview({
         reviewerId: currentUser?.id || 'usr-customer-001',
-        targetId: ratingTargetType === 'driver' ? 'drv-partner-001' : 'rst-partner-001',
+        targetId: ratingTargetType === 'driver' ? (ratingTargetRide?.driver?.id || 'drv-partner-001') : 'rst-partner-001',
         targetType: ratingTargetType,
-        referenceId: `REF-${Date.now().toString().slice(-5)}`,
+        referenceId: ratingTargetRide?.ride_id || `REF-${Date.now().toString().slice(-5)}`,
         stars: ratingStars,
         comment: ratingComment.trim(),
         imageUrl: null
@@ -1247,14 +1698,15 @@ export default function App() {
         id: `rev-${Date.now()}`,
         reviewerName: currentUser?.name || 'Khách hàng',
         targetType: ratingTargetType,
-        targetName: ratingTargetType === 'driver' ? 'Trần Minh Tài' : 'Phở Thìn Bờ Hồ',
+        targetName: ratingTargetType === 'driver' ? (ratingTargetRide?.driver?.name || 'Trần Minh Tài') : 'Phở Thìn Bờ Hồ',
         stars: ratingStars,
         comment: ratingComment.trim(),
         time: 'Vừa xong',
-        refId: `REF-${Date.now().toString().slice(-4)}`
+        refId: ratingTargetRide?.ride_id || `REF-${Date.now().toString().slice(-4)}`
       };
       setReviewsList([newReview, ...reviewsList]);
       setRatingComment('');
+      setRatingTargetRide(null);
       setWalletBalance((prev) => prev + 5000);
       alert('Cảm ơn bạn đã gửi đánh giá! Bạn được tặng +5.000đ vào ví RideEat.');
     } catch (e) {
@@ -1263,6 +1715,30 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    customerRideWsMapRef.current.forEach((ws) => {
+      try { ws?.close(); } catch (_) {}
+    });
+    customerRideWsMapRef.current.clear();
+    if (driverRideWsRef.current) {
+      try { driverRideWsRef.current.close(); } catch (_) {}
+      driverRideWsRef.current = null;
+    }
+    promptedRatingRideIdsRef.current.clear();
+    declinedRideIdsRef.current.clear();
+    loadedRidesUserIdRef.current = null;
+    setCustomerRides([]);
+    setFocusedCustomerRideId(null);
+    setRidesPopoverOpen(false);
+    setRatingTargetRide(null);
+    setActiveRide(null);
+    setRideStage('IDLE');
+    setIncomingRideOffer(null);
+    setIncomingFoodOffer(null);
+    setActiveFoodDelivery(null);
+    setChatModalRide(null);
+    setRideChatsMap({});
+    setUnreadChatMap({});
+    setChatDraft('');
     setCurrentUser(null);
     setAiOpen(false);
   };
@@ -1432,7 +1908,7 @@ Quy tắc giao tiếp:
       }
     });
 
-    // 2. Food Order State Changed -> Customer tab follows merchant kitchen status live
+    // 2. Food Order State Changed -> Customer & Merchant tabs follow kitchen/driver status live
     const unsubFoodState = soaEventBus.subscribe('FOOD_ORDER_STATE_CHANGED', (evt) => {
       if (!evt || !evt.orderId) return;
       setActiveFoodOrder((curr) => {
@@ -1440,29 +1916,64 @@ Quy tắc giao tiếp:
         return {
           ...curr,
           state: evt.nextStatus,
-          status: evt.nextStatus
+          status: evt.nextStatus,
+          shipper: evt.shipper || curr.shipper || null
         };
       });
+      setMerchantOrders((prev) =>
+        prev.map((o) => {
+          if (o.orderId !== evt.orderId) return o;
+          if (evt.nextStatus === 'DELIVERED' && o.status !== 'DELIVERED') {
+            setMerchantCompletedOrdersCount((c) => c + 1);
+          }
+          return {
+            ...o,
+            status: evt.nextStatus,
+            shipper: evt.shipper || o.shipper
+          };
+        })
+      );
+    });
+
+    // 2b. Food Delivery Requested -> Driver tab receives GrabFood pickup offer
+    const unsubFoodDeliveryReq = soaEventBus.subscribe('FOOD_DELIVERY_REQUESTED', (evt) => {
+      if (!evt || !evt.orderId) return;
+      if (!driverOnlineRef.current || activeFoodDeliveryRef.current) return;
+      if (declinedFoodIdsRef.current.has(evt.orderId)) return;
+      setIncomingFoodOffer(evt);
+      if (driverSoundEnabledRef.current) {
+        playSoundChime('DRIVER');
+      }
     });
 
     // 3. Ride Requested -> Driver tab receives live incoming ride modal
     const unsubRideReq = soaEventBus.subscribe('RIDE_REQUESTED', (evt) => {
       if (!evt || !evt.rideId) return;
       if (!driverOnlineRef.current) return;
-      setIncomingRideOffer({
-        rideId: evt.rideId,
-        pickupName: evt.pickupName,
-        dropoffName: evt.dropoffName,
-        fare: evt.fare,
-        customerFare: evt.customerFare,
-        distanceKm: evt.distanceKm,
-        customerName: evt.customerName,
-        customerPhone: evt.customerPhone,
-        vehicleCode: evt.vehicleCode,
-        paymentMethod: evt.paymentMethod,
-        otpCode: evt.otpCode
+      if (declinedRideIdsRef.current.has(evt.rideId)) return;
+      setIncomingRideOffer((prev) => {
+        if (prev && prev.rideId === evt.rideId) return prev;
+        return {
+          rideId: evt.rideId,
+          pickupName: evt.pickupName,
+          dropoffName: evt.dropoffName,
+          pickupLat: evt.pickupLat,
+          pickupLng: evt.pickupLng,
+          dropoffLat: evt.dropoffLat,
+          dropoffLng: evt.dropoffLng,
+          customerLat: evt.customerLat,
+          customerLng: evt.customerLng,
+          fare: evt.fare,
+          customerFare: evt.customerFare,
+          distanceKm: evt.distanceKm,
+          customerName: evt.customerName,
+          customerPhone: evt.customerPhone,
+          vehicleCode: evt.vehicleCode,
+          paymentMethod: evt.paymentMethod,
+          otpCode: evt.otpCode,
+          fromBackend: Boolean(evt.fromBackend && !String(evt.rideId).startsWith('RIDE-'))
+        };
       });
-      setOfferCountdown(20);
       if (driverSoundEnabledRef.current) {
         playSoundChime('DRIVER');
       }
@@ -1471,7 +1982,41 @@ Quy tắc giao tiếp:
     // 4. Ride Accepted -> Customer tab links to driver and begins approaching
     const unsubRideAcc = soaEventBus.subscribe('RIDE_ACCEPTED', (evt) => {
       if (!evt || !evt.driver) return;
-      if (rideStageRef.current === 'SEARCHING' || activeRideRef.current?.ride_id === evt.rideId) {
+      const matchedRide = customerRidesRef.current.find((r) => r.ride_id === evt.rideId);
+      if (matchedRide) {
+        setCustomerRides((prev) =>
+          prev.map((r) =>
+            r.ride_id === evt.rideId ? { ...r, stage: 'ARRIVING', state: 'ARRIVING', driver: evt.driver } : r
+          )
+        );
+        const targetPickup = { lat: matchedRide.pickupLat || 10.7726, lng: matchedRide.pickupLng || 106.698 };
+        apiRegistry.map
+          .calculateApproachRoute(
+            { lat: targetPickup.lat + 0.0028, lng: targetPickup.lng + 0.002 },
+            targetPickup,
+            matchedRide.vehicleCode || 'BIKE'
+          )
+          .then((res) => {
+            const poly = res?.polyline || [];
+            let initBearing = 0;
+            if (poly.length > 1) {
+              initBearing = apiRegistry.map.constructor.calculateBearing(
+                poly[0][0],
+                poly[0][1],
+                poly[1][0],
+                poly[1][1]
+              );
+            }
+            setCustomerRides((prev) =>
+              prev.map((r) =>
+                r.ride_id === evt.rideId
+                  ? { ...r, approachPolyline: poly, driverBearing: initBearing, currentSpeedKmh: 28 }
+                  : r
+              )
+            );
+          });
+        playSoundChime('DRIVER');
+      } else if (rideStageRef.current === 'SEARCHING' || activeRideRef.current?.ride_id === evt.rideId) {
         setAssignedDriverInfo(evt.driver);
         setRideStage('ARRIVING');
         setActiveRide((curr) => {
@@ -1482,37 +2027,41 @@ Quy tắc giao tiếp:
             driver: evt.driver
           };
         });
-
-        const pickup = locationsList.find((l) => l.id === pickupId) || locationsList[0];
-        apiRegistry.map
-          .calculateApproachRoute(
-            { lat: pickup.lat + 0.0028, lng: pickup.lng + 0.002 },
-            pickup,
-            selectedVehicleCode
-          )
-          .then((res) => {
-            const poly = res?.polyline || [];
-            setApproachPolyline(poly);
-            setApproachStep(0);
-            if (poly.length > 1) {
-              const initBearing = apiRegistry.map.constructor.calculateBearing(
-                poly[0][0],
-                poly[0][1],
-                poly[1][0],
-                poly[1][1]
-              );
-              setDriverBearing(initBearing);
-            }
-            setCurrentSpeedKmh(28);
-          });
         playSoundChime('DRIVER');
       }
     });
 
-    // 5. Ride Stage Changed -> Customer tab follows Driver's progress live
+    // 5. Stage Changed -> Customer tab follows Driver's progress live
     const unsubRideStage = soaEventBus.subscribe('RIDE_STAGE_CHANGED', (evt) => {
       if (!evt || !evt.stage) return;
-      if (activeRideRef.current?.ride_id === evt.rideId || rideStageRef.current !== 'IDLE') {
+      const matchedRide = customerRidesRef.current.find((r) => r.ride_id === evt.rideId);
+      if (matchedRide) {
+        if (evt.stage === 'ARRIVED' || evt.stage === 'IN_PROGRESS' || evt.stage === 'COMPLETED') {
+          setCustomerRides((prev) =>
+            prev.map((r) =>
+              r.ride_id === evt.rideId
+                ? {
+                    ...r,
+                    stage: evt.stage,
+                    state: evt.stage,
+                    currentSpeedKmh: evt.stage === 'IN_PROGRESS' ? 32 : 0
+                  }
+                : r
+            )
+          );
+          if (
+            evt.stage === 'COMPLETED' &&
+            currentUserRoleRef.current !== 'DRIVER' &&
+            currentUserRoleRef.current !== 'RESTAURANT' &&
+            !promptedRatingRideIdsRef.current.has(evt.rideId)
+          ) {
+            promptedRatingRideIdsRef.current.add(evt.rideId);
+            setRatingTargetRide({ ...matchedRide, stage: 'COMPLETED', state: 'COMPLETED' });
+            setShowRatingModal(true);
+          }
+          playSoundChime('DRIVER');
+        }
+      } else if (activeRideRef.current?.ride_id === evt.rideId || rideStageRef.current !== 'IDLE') {
         if (evt.stage === 'ARRIVED') {
           setCurrentSpeedKmh(0);
           setRideStage('ARRIVED');
@@ -1528,21 +2077,761 @@ Quy tắc giao tiếp:
           setCurrentSpeedKmh(0);
           setRideStage('COMPLETED');
           setActiveRide((curr) => (curr ? { ...curr, state: 'COMPLETED' } : curr));
-          setShowRatingModal(true);
+          if (currentUserRoleRef.current !== 'DRIVER' && currentUserRoleRef.current !== 'RESTAURANT') {
+            setShowRatingModal(true);
+          }
           playSoundChime('DRIVER');
         }
       }
+    });
+
+    // 6. Live Chat Message across browser tabs
+    const unsubRideChat = soaEventBus.subscribe('RIDE_CHAT_MESSAGE', (evt) => {
+      if (!evt || !evt.rideId || !evt.message) return;
+      appendRideChatMessage(evt.rideId, evt.message);
+    });
+
+    // 7. Live Customer / Driver GPS sync across local browser tabs
+    const unsubCustLoc = soaEventBus.subscribe('RIDE_CUSTOMER_LOCATION', (evt) => {
+      if (!evt || !evt.rideId || evt.latitude == null || evt.longitude == null) return;
+      setActiveRide((curr) =>
+        curr && curr.ride_id === evt.rideId
+          ? { ...curr, customerLat: evt.latitude, customerLng: evt.longitude }
+          : curr
+      );
+    });
+    const unsubDrvLoc = soaEventBus.subscribe('RIDE_DRIVER_LOCATION', (evt) => {
+      if (!evt || !evt.rideId || evt.latitude == null || evt.longitude == null) return;
+      setCustomerRides((prev) =>
+        prev.map((r) =>
+          r.ride_id === evt.rideId
+            ? { ...r, liveDriverCoord: [evt.latitude, evt.longitude] }
+            : r
+        )
+      );
     });
 
     return () => {
       unsubAll();
       unsubFoodOrder();
       unsubFoodState();
+      unsubFoodDeliveryReq();
       unsubRideReq();
       unsubRideAcc();
       unsubRideStage();
+      unsubRideChat();
+      unsubCustLoc();
+      unsubDrvLoc();
     };
   }, [pickupId, selectedVehicleCode, locationsList]);
+
+  // ============================================================================
+  // CUSTOMER LIVE GPS WATCHER (STREAMS REAL POSITION TO DRIVER DURING ACTIVE RIDES)
+  // ============================================================================
+  useEffect(() => {
+    const isCustomerSession =
+      currentUser &&
+      currentUser.role !== 'DRIVER' &&
+      currentUser.role !== 'RESTAURANT' &&
+      (activeTab === 'RIDE' || ongoingCustomerRides.length > 0);
+
+    if (!isCustomerSession || typeof navigator === 'undefined' || !navigator.geolocation) {
+      if (customerWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(customerWatchIdRef.current);
+        customerWatchIdRef.current = null;
+      }
+      return;
+    }
+
+    const pushCustomerLocation = (lat, lng, accuracy = null, force = false) => {
+      const rounded = { lat: +lat.toFixed(6), lng: +lng.toFixed(6), accuracy, updatedAt: Date.now() };
+      setCustomerLiveGps(rounded);
+      const now = Date.now();
+      if (!force && now - lastCustomerLocationSyncRef.current < 4500) return;
+      lastCustomerLocationSyncRef.current = now;
+      (ongoingCustomerRidesRef.current || []).forEach((r) => {
+        if (!r?.ride_id) return;
+        if (r.fromBackend) {
+          apiRegistry.ride
+            .updateCustomerLocation(r.ride_id, { latitude: rounded.lat, longitude: rounded.lng })
+            .catch(() => {});
+        }
+        soaEventBus.publish('RIDE_CUSTOMER_LOCATION', {
+          rideId: r.ride_id,
+          latitude: rounded.lat,
+          longitude: rounded.lng
+        });
+      });
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => pushCustomerLocation(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, true),
+      () => {},
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
+    );
+
+    customerWatchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => pushCustomerLocation(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, false),
+      () => {},
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
+    );
+
+    return () => {
+      if (customerWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(customerWatchIdRef.current);
+        customerWatchIdRef.current = null;
+      }
+    };
+  }, [currentUser?.id, currentUser?.role, activeTab, ongoingCustomerRides.length]);
+
+  // ============================================================================
+  // AUTO-REQUEST DRIVER REAL GPS & PUSH TO DOCKER BACKEND (map-service / ride-service)
+  // ============================================================================
+  const syncDriverCoordinateToBackend = (lat, lng, accuracy = null, speedMs = null) => {
+    const coord = { lat: +lat.toFixed(6), lng: +lng.toFixed(6), accuracy, updatedAt: Date.now() };
+    setDriverGpsCoord(coord);
+    setDriverGpsStatus('ACTIVE');
+    setDriverGpsError('');
+    if (accuracy !== null) setDriverGpsAccuracy(Math.round(accuracy));
+
+    if (prevDriverGpsRef.current) {
+      const movedKm = apiRegistry.map.constructor.haversineKm(
+        prevDriverGpsRef.current.lat,
+        prevDriverGpsRef.current.lng,
+        coord.lat,
+        coord.lng
+      );
+      if (movedKm > 0.005) {
+        const brg = apiRegistry.map.constructor.calculateBearing(
+          prevDriverGpsRef.current.lat,
+          prevDriverGpsRef.current.lng,
+          coord.lat,
+          coord.lng
+        );
+        setDriverBearing(brg);
+      }
+    }
+    prevDriverGpsRef.current = coord;
+
+    const now = Date.now();
+    if (now - lastDriverLocationSyncRef.current >= 4500) {
+      lastDriverLocationSyncRef.current = now;
+      const drvId = currentUserRef.current?.id || 'demo-driver-001';
+      const vehType = currentUserRef.current?.vehicleType || driverVehicleType || 'BIKE';
+      apiRegistry.map
+        .updateDriverLocation({
+          driverId: drvId,
+          latitude: coord.lat,
+          longitude: coord.lng,
+          vehicleType: vehType
+        })
+        .catch(() => {});
+
+      const ride = activeRideRef.current;
+      if (ride?.ride_id && (ride.fromBackend || !isSimulationModeRef.current)) {
+        const speedKmh = speedMs != null ? Math.round(speedMs * 3.6) : currentSpeedKmh || 25;
+        apiRegistry.ride
+          .updateRideLocation(ride.ride_id, {
+            latitude: coord.lat,
+            longitude: coord.lng,
+            heading: driverBearing,
+            speedKmh
+          })
+          .catch(() => {});
+      }
+    }
+  };
+
+  const requestDriverRealGps = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setDriverGpsStatus('UNSUPPORTED');
+      setDriverGpsError('Trình duyệt không hỗ trợ Geolocation API.');
+      return;
+    }
+    if (driverWatchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(driverWatchIdRef.current);
+      driverWatchIdRef.current = null;
+    }
+    setDriverGpsStatus('LOCATING');
+    setDriverGpsError('');
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        driverMapUserInteractedRef.current = false;
+        driverMapViewportKeyRef.current = '';
+        syncDriverCoordinateToBackend(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          pos.coords.accuracy,
+          pos.coords.speed
+        );
+        driverLeafletMapRef.current?.setView([pos.coords.latitude, pos.coords.longitude], 15, { animate: true });
+      },
+      (err) => {
+        if (err.code === 1) {
+          setDriverGpsStatus('DENIED');
+          setDriverGpsError('Trình duyệt chặn quyền GPS. Hãy cho phép Vị trí trên thanh địa chỉ.');
+        } else {
+          setDriverGpsStatus('DENIED');
+          setDriverGpsError('Không lấy được tín hiệu GPS thực, dùng tọa độ Q.1 mặc định.');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
+    );
+
+    driverWatchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        syncDriverCoordinateToBackend(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          pos.coords.accuracy,
+          pos.coords.speed
+        );
+      },
+      () => {},
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
+    );
+  };
+
+  useEffect(() => {
+    const isDriverSession =
+      currentUser && (currentUser.role === 'DRIVER' || activeTab === 'PARTNER') && driverOnline;
+    if (!isDriverSession) {
+      if (driverWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(driverWatchIdRef.current);
+        driverWatchIdRef.current = null;
+      }
+      return;
+    }
+    requestDriverRealGps();
+    return () => {
+      if (driverWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(driverWatchIdRef.current);
+        driverWatchIdRef.current = null;
+      }
+    };
+  }, [currentUser?.id, currentUser?.role, activeTab, driverOnline]);
+
+  // ============================================================================
+  // DRIVER BACKEND POLLING (POLL GET /api/rides/available IN DOCKER LIVE MODE)
+  // ============================================================================
+  useEffect(() => {
+    const canPoll =
+      currentUser &&
+      (currentUser.role === 'DRIVER' || activeTab === 'PARTNER') &&
+      driverOnline &&
+      !isSimulationMode &&
+      !activeRide &&
+      !incomingRideOffer;
+
+    if (!canPoll) return;
+
+    let cancelled = false;
+    const pollAvailableRides = async () => {
+      try {
+        const res = await apiRegistry.ride.getAvailableRides();
+        if (cancelled || res?._mode !== 'LIVE_BACKEND') return;
+        const candidates = Array.isArray(res.items) ? res.items : [];
+        const nextRide = candidates.find(
+          (r) =>
+            r &&
+            r.id &&
+            (r.status === 'searching' || r.status === 'requested') &&
+            !declinedRideIdsRef.current.has(r.id)
+        );
+        if (nextRide) {
+          const customerFare = Math.round(nextRide.final_price || nextRide.estimated_price || 35000);
+          setIncomingRideOffer({
+            rideId: nextRide.id,
+            pickupName: nextRide.pickup_address || 'Điểm đón khách hàng',
+            dropoffName: nextRide.dropoff_address || 'Điểm trả khách hàng',
+            pickupLat: nextRide.pickup_lat,
+            pickupLng: nextRide.pickup_lng,
+            customerLat: nextRide.customer_lat ?? nextRide.pickup_lat,
+            customerLng: nextRide.customer_lng ?? nextRide.pickup_lng,
+            dropoffLat: nextRide.dropoff_lat,
+            dropoffLng: nextRide.dropoff_lng,
+            fare: Math.round(customerFare * 0.8),
+            customerFare,
+            distanceKm: nextRide.distance_km || 3.5,
+            customerName: nextRide.customer_id || 'Khách hàng RideEat',
+            customerPhone: '0901***888',
+            vehicleCode: (nextRide.vehicle_type || 'BIKE').toUpperCase(),
+            paymentMethod: (nextRide.payment_method || 'WALLET').toUpperCase(),
+            otpCode: nextRide.verification_otp || '1234',
+            fromBackend: true
+          });
+          if (driverSoundEnabledRef.current) {
+            playSoundChime('DRIVER');
+          }
+        }
+      } catch (_) {}
+    };
+
+    pollAvailableRides();
+    const timer = setInterval(pollAvailableRides, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [currentUser?.id, currentUser?.role, activeTab, driverOnline, isSimulationMode, activeRide, incomingRideOffer]);
+
+  // ============================================================================
+  // LIVE MODE POLLING FOR 3-ROLE FOOD DELIVERY (MERCHANT <-> DRIVER <-> CUSTOMER)
+  // ============================================================================
+  useEffect(() => {
+    const canPollFoodDriver =
+      (currentUser?.role === 'DRIVER' || activeTab === 'PARTNER') &&
+      driverOnline &&
+      !isSimulationMode &&
+      !activeFoodDelivery &&
+      !incomingFoodOffer;
+
+    if (!canPollFoodDriver) return;
+
+    let cancelled = false;
+    const pollAvailableFoodOrders = async () => {
+      try {
+        const res = await apiRegistry.food.getAvailableOrders();
+        if (cancelled || res?._mode !== 'LIVE_BACKEND') return;
+        const orders = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : [];
+        const readyOrder = orders.find(
+          (o) => o && o.id && String(o.status).toLowerCase() === 'preparing' && !declinedFoodIdsRef.current.has(o.id)
+        );
+        if (readyOrder) {
+          const matchedRest = restaurants.find((r) => r.id === readyOrder.restaurant_id);
+          setIncomingFoodOffer({
+            orderId: readyOrder.id,
+            restaurantName: matchedRest?.name || 'Nhà hàng GrabFood',
+            restaurantAddress: matchedRest?.address || 'Quận 1, TP.HCM',
+            customerName: readyOrder.customer_id || 'Khách hàng RideEat',
+            customerPhone: '0908***123',
+            deliveryAddress: readyOrder.delivery_address || 'Điểm giao TP.HCM',
+            items: (readyOrder.items || []).map((it) => ({
+              name: it.name,
+              qty: it.quantity || it.qty || 1,
+              price: it.price || 0
+            })),
+            total: Math.round(readyOrder.total_amount || 0),
+            deliveryFee: Math.round(readyOrder.delivery_fee || 15000),
+            pickupPin: readyOrder.id.slice(-4).toUpperCase(),
+            fromBackend: true
+          });
+          if (driverSoundEnabledRef.current) {
+            playSoundChime('DRIVER');
+          }
+        }
+      } catch (_) {}
+    };
+
+    pollAvailableFoodOrders();
+    const timer = setInterval(pollAvailableFoodOrders, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [currentUser?.role, activeTab, driverOnline, isSimulationMode, activeFoodDelivery, incomingFoodOffer, restaurants]);
+
+  useEffect(() => {
+    const isLiveCustomerFood =
+      currentUser?.role !== 'DRIVER' &&
+      currentUser?.role !== 'RESTAURANT' &&
+      activeFoodOrder?.order_id &&
+      activeFoodOrder?.fromBackend &&
+      !isSimulationMode &&
+      activeFoodOrder.state !== 'DELIVERED';
+
+    if (!isLiveCustomerFood) return;
+
+    const mapStatus = (st) => {
+      const s = String(st || '').toLowerCase();
+      if (s === 'confirmed') return 'PREPARING';
+      if (s === 'preparing') return 'READY';
+      if (s === 'delivering') return 'DELIVERING';
+      if (s === 'completed') return 'DELIVERED';
+      return 'CONFIRMED';
+    };
+
+    let cancelled = false;
+    const pollOrder = async () => {
+      try {
+        const res = await apiRegistry.food.getOrderById(activeFoodOrder.order_id);
+        if (cancelled || res?._mode !== 'LIVE_BACKEND' || !res?.status) return;
+        const mapped = mapStatus(res.status);
+        setActiveFoodOrder((curr) => {
+          if (!curr || curr.order_id !== activeFoodOrder.order_id) return curr;
+          const shipper = res.driver_id
+            ? curr.shipper || { name: `Tài xế (${res.driver_id.slice(0, 8)})`, plate: '59-X3 888.99' }
+            : curr.shipper;
+          if (curr.state === mapped && Boolean(shipper) === Boolean(curr.shipper)) return curr;
+          return { ...curr, state: mapped, status: mapped, shipper };
+        });
+      } catch (_) {}
+    };
+
+    const timer = setInterval(pollOrder, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [currentUser?.role, activeFoodOrder?.order_id, activeFoodOrder?.fromBackend, activeFoodOrder?.state, isSimulationMode]);
+
+  useEffect(() => {
+    const canPollMerchant = (currentUser?.role === 'RESTAURANT' || activeTab === 'MERCHANT') && !isSimulationMode;
+    if (!canPollMerchant) return;
+
+    const mapStatus = (st) => {
+      const s = String(st || '').toLowerCase();
+      if (s === 'confirmed') return 'PREPARING';
+      if (s === 'preparing') return 'READY';
+      if (s === 'delivering') return 'DELIVERING';
+      if (s === 'completed') return 'DELIVERED';
+      return 'CONFIRMED';
+    };
+
+    let cancelled = false;
+    const pollMerchantOrders = async () => {
+      try {
+        const res = await apiRegistry.food.listOrders();
+        if (cancelled || res?._mode !== 'LIVE_BACKEND') return;
+        const list = Array.isArray(res) ? res : [];
+        if (list.length === 0) return;
+
+        setMerchantOrders((prev) => {
+          const mapById = new Map(prev.map((o) => [o.orderId, o]));
+          list.forEach((ord) => {
+            if (!ord?.id) return;
+            const mappedStatus = mapStatus(ord.status);
+            const matchedRest = restaurants.find((r) => r.id === ord.restaurant_id);
+            const existing = mapById.get(ord.id);
+            const shipperInfo = ord.driver_id
+              ? existing?.shipper || { name: `Tài xế (${ord.driver_id.slice(0, 8)})`, phone: '0988***456', plate: '59-X3 888.99' }
+              : existing?.shipper || null;
+
+            mapById.set(ord.id, {
+              orderId: ord.id,
+              restaurantName: matchedRest?.name || existing?.restaurantName || 'Nhà hàng GrabFood',
+              restaurantAddress: matchedRest?.address || existing?.restaurantAddress || 'Quận 1, TP.HCM',
+              deliveryAddress: ord.delivery_address || existing?.deliveryAddress || 'TP.HCM',
+              customerName: existing?.customerName || ord.customer_id || 'Khách hàng',
+              customerPhone: existing?.customerPhone || '0908***123',
+              orderTime: existing?.orderTime || 'Vừa xong',
+              status: mappedStatus,
+              prepMinutes: 15,
+              deliveryFee: Math.round(ord.delivery_fee || 15000),
+              pickupPin: existing?.pickupPin || ord.id.slice(-4).toUpperCase(),
+              shipper: shipperInfo,
+              items: (ord.items || []).map((it) => ({
+                name: it.name,
+                qty: it.quantity || it.qty || 1,
+                price: it.price || 0
+              })),
+              total: Math.round(ord.total_amount || 0),
+              fromBackend: true
+            });
+          });
+          return Array.from(mapById.values());
+        });
+      } catch (_) {}
+    };
+
+    pollMerchantOrders();
+    const timer = setInterval(pollMerchantOrders, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [currentUser?.role, activeTab, isSimulationMode, restaurants]);
+
+  // ============================================================================
+  // CUSTOMER MULTI-RIDE BACKEND WEBSOCKET + BACKUP POLLING FOR PARALLEL RIDES
+  // ============================================================================
+  const customerBackendRideIdsKey = customerRides
+    .filter((r) => r.fromBackend && r.stage !== 'COMPLETED' && r.stage !== 'CANCELLED')
+    .map((r) => r.ride_id)
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    const isCustomerRole = currentUser?.role && currentUser.role !== 'DRIVER' && currentUser.role !== 'RESTAURANT';
+    const activeIds = customerBackendRideIdsKey ? customerBackendRideIdsKey.split(',').filter(Boolean) : [];
+
+    // Close sockets that are no longer active
+    customerRideWsMapRef.current.forEach((ws, id) => {
+      if (!isCustomerRole || !activeIds.includes(id)) {
+        try { ws?.close(); } catch (_) {}
+        customerRideWsMapRef.current.delete(id);
+      }
+    });
+
+    if (!isCustomerRole || activeIds.length === 0) return;
+
+    const applyBackendCustomerRideState = (rideId, rideData) => {
+      if (!rideData || !rideData.status) return;
+      const st = String(rideData.status).toLowerCase();
+      const currentTarget = customerRidesRef.current.find((r) => r.ride_id === rideId);
+      if (!currentTarget) return;
+
+      if (st === 'cancelled') {
+        const ws = customerRideWsMapRef.current.get(rideId);
+        if (ws) {
+          try { ws.close(); } catch (_) {}
+          customerRideWsMapRef.current.delete(rideId);
+        }
+        setCustomerRides((prev) => prev.filter((r) => r.ride_id !== rideId));
+        if (focusedCustomerRideIdRef.current === rideId) {
+          setFocusedCustomerRideId(null);
+          setRideBookingStep('LOCATION');
+        }
+        return;
+      }
+
+      const nextCoord =
+        rideData.current_lat != null && rideData.current_lng != null
+          ? [rideData.current_lat, rideData.current_lng]
+          : null;
+
+      let nextStage = currentTarget.stage;
+      let nextDriver = currentTarget.driver;
+      let nextSpeed = currentTarget.currentSpeedKmh || 0;
+      let becameAccepted = false;
+      let becameInProgress = false;
+      let becameCompleted = false;
+
+      if (st === 'accepted' && currentTarget.stage === 'SEARCHING') {
+        nextStage = 'ARRIVING';
+        nextSpeed = 28;
+        becameAccepted = true;
+        nextDriver = {
+          id: rideData.driver_id || 'demo-driver-001',
+          name: 'Trần Minh Tài (Tài xế trực tuyến)',
+          plate: '59-X3 888.99',
+          vehicle: 'Honda SH 150i ABS',
+          rating: 4.98
+        };
+      } else if (st === 'in_progress' && currentTarget.stage !== 'IN_PROGRESS') {
+        nextStage = 'IN_PROGRESS';
+        nextSpeed = 32;
+        becameInProgress = true;
+      } else if (st === 'completed' && currentTarget.stage !== 'COMPLETED') {
+        nextStage = 'COMPLETED';
+        nextSpeed = 0;
+        becameCompleted = true;
+      }
+
+      setCustomerRides((prev) =>
+        prev.map((r) => {
+          if (r.ride_id !== rideId) return r;
+          return {
+            ...r,
+            stage: nextStage,
+            state: nextStage === 'SEARCHING' ? 'REQUESTED' : nextStage,
+            driver: nextDriver || r.driver,
+            otp_code: rideData.verification_otp || r.otp_code,
+            liveDriverCoord: nextCoord || r.liveDriverCoord,
+            currentSpeedKmh: nextSpeed
+          };
+        })
+      );
+
+      if (becameAccepted) {
+        const targetPickup = { lat: currentTarget.pickupLat, lng: currentTarget.pickupLng };
+        const drvStart = nextCoord
+          ? { lat: nextCoord[0], lng: nextCoord[1] }
+          : { lat: targetPickup.lat + 0.0028, lng: targetPickup.lng + 0.002 };
+        apiRegistry.map
+          .calculateApproachRoute(drvStart, targetPickup, currentTarget.vehicleCode || 'BIKE')
+          .then((r) => {
+            if (r?.polyline?.length) {
+              setCustomerRides((prev) =>
+                prev.map((item) => (item.ride_id === rideId ? { ...item, approachPolyline: r.polyline } : item))
+              );
+            }
+          })
+          .catch(() => {});
+        playSoundChime('DRIVER');
+      } else if (becameInProgress) {
+        playSoundChime('DRIVER');
+      } else if (becameCompleted) {
+        playSoundChime('DRIVER');
+        if (!promptedRatingRideIdsRef.current.has(rideId)) {
+          promptedRatingRideIdsRef.current.add(rideId);
+          setRatingTargetRide({ ...currentTarget, stage: 'COMPLETED', state: 'COMPLETED', driver: nextDriver });
+          setShowRatingModal(true);
+        }
+      }
+    };
+
+    activeIds.forEach((rideId) => {
+      if (customerRideWsMapRef.current.has(rideId)) return;
+      const ws = apiRegistry.ride.openRideWebSocket(rideId, (msg) => {
+        if (!msg || !msg.event) return;
+        if (msg.event === 'ride.accepted' && msg.ride) {
+          applyBackendCustomerRideState(rideId, { ...msg.ride, status: 'accepted' });
+        } else if (msg.event === 'ride.started') {
+          applyBackendCustomerRideState(rideId, { status: 'in_progress' });
+        } else if (msg.event === 'ride.completed') {
+          applyBackendCustomerRideState(rideId, { status: 'completed' });
+        } else if (msg.event === 'ride.cancelled') {
+          applyBackendCustomerRideState(rideId, { status: 'cancelled' });
+        } else if (msg.event === 'ride.chat_message' && msg.message) {
+          appendRideChatMessage(rideId, msg.message);
+        } else if (msg.event === 'ride.customer_location_updated' && msg.latitude != null && msg.longitude != null) {
+          setCustomerRides((prev) =>
+            prev.map((r) =>
+              r.ride_id === rideId ? { ...r, customerLat: msg.latitude, customerLng: msg.longitude } : r
+            )
+          );
+        } else if (msg.event === 'ride.location_updated' && msg.latitude != null && msg.longitude != null) {
+          setCustomerRides((prev) =>
+            prev.map((r) =>
+              r.ride_id === rideId
+                ? {
+                    ...r,
+                    liveDriverCoord: [msg.latitude, msg.longitude],
+                    driverBearing: msg.heading != null ? msg.heading : r.driverBearing,
+                    currentSpeedKmh: msg.speed_kmh != null ? msg.speed_kmh : r.currentSpeedKmh
+                  }
+                : r
+            )
+          );
+        }
+      });
+      customerRideWsMapRef.current.set(rideId, ws);
+    });
+
+    const pollAllActiveRides = async () => {
+      await Promise.allSettled(
+        activeIds.map(async (rideId) => {
+          try {
+            const res = await apiRegistry.ride.getRideById(rideId);
+            if (res && res._mode === 'LIVE_BACKEND') {
+              applyBackendCustomerRideState(rideId, res);
+            }
+          } catch (_) {}
+        })
+      );
+    };
+    pollAllActiveRides();
+    const timer = setInterval(pollAllActiveRides, 2500);
+
+    return () => {
+      clearInterval(timer);
+    };
+  }, [currentUser?.role, customerBackendRideIdsKey]);
+
+  // Driver live WebSocket for incoming chat messages & trip cancellation
+  useEffect(() => {
+    const isDriverOnTrip =
+      (currentUser?.role === 'DRIVER' || activeTab === 'PARTNER') &&
+      activeRide?.ride_id &&
+      activeRide?.fromBackend &&
+      activeRide?.state !== 'COMPLETED';
+
+    if (!isDriverOnTrip) {
+      if (driverRideWsRef.current) {
+        try { driverRideWsRef.current.close(); } catch (_) {}
+        driverRideWsRef.current = null;
+      }
+      return;
+    }
+
+    const rideId = activeRide.ride_id;
+    const ws = apiRegistry.ride.openRideWebSocket(rideId, (msg) => {
+      if (!msg || !msg.event) return;
+      if (msg.event === 'ride.chat_message' && msg.message) {
+        appendRideChatMessage(rideId, msg.message);
+      } else if (msg.event === 'ride.customer_location_updated' && msg.latitude != null && msg.longitude != null) {
+        setActiveRide((curr) =>
+          curr && curr.ride_id === rideId
+            ? { ...curr, customerLat: msg.latitude, customerLng: msg.longitude }
+            : curr
+        );
+      } else if (msg.event === 'ride.cancelled') {
+        setActiveRide(null);
+        setRideStage('IDLE');
+        if (chatModalRideRef.current?.rideId === rideId) {
+          setChatModalRide(null);
+        }
+        alert('Khách hàng đã hủy cuốc xe này.');
+      }
+    });
+    driverRideWsRef.current = ws;
+
+    // Heartbeat: keep pushing driver GPS & pulling latest customer GPS every 4s even when stationary
+    const syncMutualLocation = async () => {
+      try {
+        const gps = driverGpsCoordRef.current;
+        if (gps) {
+          await apiRegistry.ride.updateRideLocation(rideId, {
+            latitude: gps.lat,
+            longitude: gps.lng,
+            heading: driverBearing || 0,
+            speedKmh: currentSpeedKmh || 0
+          });
+          soaEventBus.publish('RIDE_DRIVER_LOCATION', { rideId, latitude: gps.lat, longitude: gps.lng });
+        }
+        const latest = await apiRegistry.ride.getRideById(rideId);
+        if (latest && latest._mode === 'LIVE_BACKEND') {
+          if (String(latest.status || '').toLowerCase() === 'cancelled') {
+            setActiveRide(null);
+            setRideStage('IDLE');
+            return;
+          }
+          if (latest.customer_lat != null && latest.customer_lng != null) {
+            setActiveRide((curr) =>
+              curr && curr.ride_id === rideId
+                ? { ...curr, customerLat: latest.customer_lat, customerLng: latest.customer_lng }
+                : curr
+            );
+          }
+        }
+      } catch (_) {}
+    };
+    syncMutualLocation();
+    const locTimer = setInterval(syncMutualLocation, 4000);
+
+    return () => {
+      clearInterval(locTimer);
+      if (driverRideWsRef.current) {
+        try { driverRideWsRef.current.close(); } catch (_) {}
+        driverRideWsRef.current = null;
+      }
+    };
+  }, [currentUser?.role, activeTab, activeRide?.ride_id, activeRide?.fromBackend, activeRide?.state]);
+
+  // Backup polling when chat modal is open
+  useEffect(() => {
+    const rideId = chatModalRide?.rideId;
+    if (!rideId) return;
+    let cancelled = false;
+    const syncMessages = async () => {
+      try {
+        const res = await apiRegistry.ride.getRideMessages(rideId);
+        const list = Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [];
+        if (cancelled || list.length === 0) return;
+        setRideChatsMap((prev) => {
+          const cur = prev[rideId] || [];
+          const seen = new Set(cur.map((m) => m.id));
+          let changed = false;
+          const merged = [...cur];
+          list.forEach((m) => {
+            if (m && !seen.has(m.id)) {
+              seen.add(m.id);
+              merged.push(m);
+              changed = true;
+            }
+          });
+          return changed ? { ...prev, [rideId]: merged } : prev;
+        });
+      } catch (_) {}
+    };
+    const timer = setInterval(syncMessages, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [chatModalRide?.rideId]);
 
   useEffect(() => {
     apiRegistry.promo.getVouchers().then((res) => {
@@ -1591,6 +2880,17 @@ Quy tắc giao tiếp:
     setDropoffId(temp);
   };
 
+  useEffect(() => {
+    if (activeTab === 'RIDE' && leafletMapRef.current) {
+      const t = setTimeout(() => {
+        try {
+          leafletMapRef.current?.invalidateSize();
+        } catch (_) {}
+      }, 120);
+      return () => clearTimeout(t);
+    }
+  }, [activeTab, rideBookingStep, focusedCustomerRideId]);
+
   // Render Leaflet Map (Grab-style Custom DivIcon Pins, Sonar Radar & Dynamic Heading)
   useEffect(() => {
     if (!currentUser || activeTab !== 'RIDE' || !mapContainerRef.current || !window.L) return;
@@ -1605,8 +2905,9 @@ Quy tắc giao tiếp:
         maxZoom: 19
       }).addTo(map);
 
-      // Click on map to pick location (Reverse Geocoding)
+      // Click on map to pick location (Reverse Geocoding) when creating a new ride
       map.on('click', async (e) => {
+        if (focusedCustomerRideIdRef.current) return;
         const { lat, lng } = e.latlng;
         const target = mapPickingTargetRef.current || 'DROPOFF';
         let rev = { name: `Vị trí (${lat.toFixed(4)}, ${lng.toFixed(4)})`, address: '' };
@@ -1625,14 +2926,39 @@ Quy tắc giao tiếp:
 
       leafletMapRef.current = map;
       leafletLayerGroupRef.current = window.L.layerGroup().addTo(map);
+
+      const markCustomerMapInteracted = () => {
+        customerMapUserInteractedRef.current = true;
+      };
+      map.on('dragstart', markCustomerMapInteracted);
+      const mapEl = map.getContainer();
+      mapEl?.addEventListener('wheel', markCustomerMapInteracted, { passive: true });
+      mapEl?.addEventListener('touchstart', markCustomerMapInteracted, { passive: true });
+      mapEl?.querySelector('.leaflet-control-zoom')?.addEventListener('click', markCustomerMapInteracted);
     }
 
     const map = leafletMapRef.current;
     const layerGroup = leafletLayerGroupRef.current;
     layerGroup.clearLayers();
 
-    const pickup = locationsList.find((l) => l.id === pickupId) || locationsList[0];
-    const dropoff = locationsList.find((l) => l.id === dropoffId) || locationsList[1];
+    const mapRide = focusedCustomerRide;
+    const mapStage = mapRide ? mapRide.stage : 'IDLE';
+    const pickup = mapRide
+      ? { name: mapRide.pickupName, lat: mapRide.pickupLat, lng: mapRide.pickupLng }
+      : (locationsList.find((l) => l.id === pickupId) || locationsList[0]);
+    const dropoff = mapRide
+      ? { name: mapRide.dropoffName, lat: mapRide.dropoffLat, lng: mapRide.dropoffLng }
+      : (locationsList.find((l) => l.id === dropoffId) || locationsList[1]);
+    const mapPolyline = mapRide ? (mapRide.routePolyline || []) : (routeInfo.polyline || []);
+    const mapApproach = mapRide ? (mapRide.approachPolyline || []) : [];
+    const mapLiveCoord = mapRide ? mapRide.liveDriverCoord : null;
+    const mapVehicleCode = mapRide ? (mapRide.vehicleCode || 'BIKE') : selectedVehicleCode;
+    const mapBearing = mapRide ? (mapRide.driverBearing || 0) : 0;
+    const mapDriver = mapRide ? mapRide.driver : null;
+    const mapGhosts = mapRide ? (mapRide.nearbyRadarDrivers || []) : [];
+    const customerViewportKey = `${mapRide?.ride_id || 'idle'}|${mapStage}|${pickup.lat},${pickup.lng}|${dropoff.lat},${dropoff.lng}|${mapPolyline.length > 1 ? 'poly' : 'nopoly'}|${mapApproach.length > 1 ? 'app' : 'noapp'}`;
+    const shouldAutoFrameCustomer =
+      !customerMapUserInteractedRef.current && customerMapViewportKeyRef.current !== customerViewportKey;
 
     // 1. Pickup Pin with High-End SVG Badge
     const pickupHtml = `
@@ -1672,8 +2998,33 @@ Quy tắc giao tiếp:
       .addTo(layerGroup)
       .bindPopup(`<b>Điểm đến:</b> ${dropoff.name}`);
 
+    // 2b. Live Customer Blue Pulsing Pin (so customer sees their own live GPS distinctly from Pickup/Driver)
+    const customerPinCoord =
+      mapRide?.customerLat != null && mapRide?.customerLng != null
+        ? [mapRide.customerLat, mapRide.customerLng]
+        : customerLiveGps
+          ? [customerLiveGps.lat, customerLiveGps.lng]
+          : null;
+    if (customerPinCoord) {
+      const custHtml = `
+        <div class="leaflet-customer-gps-marker">
+          <span class="customer-gps-pulse-dot"></span>
+          <span>Bạn</span>
+        </div>
+      `;
+      const custIcon = window.L.divIcon({
+        html: custHtml,
+        className: '',
+        iconSize: [74, 28],
+        iconAnchor: [37, 14]
+      });
+      window.L.marker(customerPinCoord, { icon: custIcon, zIndexOffset: 900 })
+        .addTo(layerGroup)
+        .bindPopup('<b>Vị trí GPS của bạn</b>');
+    }
+
     // 3. Stage 1: SEARCHING (Sonar Radar Wave & Ghost Drivers)
-    if (rideStage === 'SEARCHING') {
+    if (mapStage === 'SEARCHING') {
       const radarHtml = `<div class="radar-sonar-circle"></div>`;
       const radarIcon = window.L.divIcon({
         html: radarHtml,
@@ -1683,7 +3034,7 @@ Quy tắc giao tiếp:
       });
       window.L.marker([pickup.lat, pickup.lng], { icon: radarIcon, interactive: false }).addTo(layerGroup);
 
-      nearbyRadarDrivers.forEach((ghost) => {
+      mapGhosts.forEach((ghost) => {
         const ghostHtml = `
           <div class="leaflet-ghost-driver-marker">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/></svg>
@@ -1700,26 +3051,31 @@ Quy tắc giao tiếp:
           .bindPopup(`<b>${ghost.name}</b> (${ghost.rating}★)<br>${ghost.vehicle}`);
       });
 
-      map.setView([pickup.lat, pickup.lng], 15);
+      if (shouldAutoFrameCustomer) {
+        map.setView([pickup.lat, pickup.lng], 15);
+      }
     }
 
-    // 4. Stage 2: ARRIVING (Approach Dashed Route & Approaching Vehicle)
-    if (rideStage === 'ARRIVING' && approachPolyline.length > 0) {
-      const approachLine = window.L.polyline(approachPolyline, {
+    // 4. Stage 2: ARRIVING (Show both Customer & Live Driver with Approach Dashed Route)
+    if (mapStage === 'ARRIVING') {
+      const currentCoord =
+        mapLiveCoord || (mapApproach.length > 0 ? mapApproach[0] : [pickup.lat + 0.0028, pickup.lng + 0.002]);
+      const dashedPts =
+        mapApproach.length > 1 ? mapApproach : [currentCoord, [pickup.lat, pickup.lng]];
+      const approachLine = window.L.polyline(dashedPts, {
         color: '#f59e0b',
         weight: 4,
         dashArray: '6, 8',
         opacity: 0.95
       }).addTo(layerGroup);
 
-      const currentCoord = approachPolyline[approachStep] || approachPolyline[0];
-      const isBike = selectedVehicleCode === 'BIKE';
+      const isBike = mapVehicleCode === 'BIKE';
       const vehicleSvg = isBike
         ? `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/></svg>`
         : `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2.1 10.9 2 11.2 2 11.5V16c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg>`;
 
       const driverHtml = `
-        <div class="leaflet-driver-vehicle-marker" style="transform: rotate(${driverBearing}deg);">
+        <div class="leaflet-driver-vehicle-marker" style="transform: rotate(${mapBearing}deg);">
           ${vehicleSvg}
         </div>
       `;
@@ -1729,37 +3085,40 @@ Quy tắc giao tiếp:
         iconSize: [44, 44],
         iconAnchor: [22, 22]
       });
-      window.L.marker(currentCoord, { icon: driverIcon })
+      window.L.marker(currentCoord, { icon: driverIcon, zIndexOffset: 1000 })
         .addTo(layerGroup)
-        .bindPopup(`<b>${assignedDriverInfo?.name || 'Tài xế'}</b><br>Đang di chuyển đến điểm đón`);
+        .bindPopup(`<b>${mapDriver?.name || 'Tài xế'}</b><br>Đang di chuyển đến đón bạn`);
 
-      map.fitBounds(approachLine.getBounds(), { padding: [50, 50] });
+      if (shouldAutoFrameCustomer) {
+        const boundsPts = [...dashedPts, [pickup.lat, pickup.lng]];
+        if (customerPinCoord) boundsPts.push(customerPinCoord);
+        map.fitBounds(window.L.latLngBounds(boundsPts), { padding: [55, 55], maxZoom: 16 });
+      }
     }
 
     // 5. Stage 3, 4 & 5: ARRIVED / IN_PROGRESS / COMPLETED (Full Curved Route)
-    if (rideStage === 'ARRIVED' || rideStage === 'IN_PROGRESS' || rideStage === 'COMPLETED') {
-      if (routeInfo.polyline && routeInfo.polyline.length > 1) {
-        const mainPoly = window.L.polyline(routeInfo.polyline, {
+    if (mapStage === 'ARRIVED' || mapStage === 'IN_PROGRESS' || mapStage === 'COMPLETED') {
+      if (mapPolyline && mapPolyline.length > 1) {
+        const mainPoly = window.L.polyline(mapPolyline, {
           color: '#00b14f',
           weight: 5,
           opacity: 0.95
         }).addTo(layerGroup);
 
         let driverCoord = [pickup.lat, pickup.lng];
-        if (rideStage === 'IN_PROGRESS') {
-          const idx = Math.min(driverStepIndex, routeInfo.polyline.length - 1);
-          driverCoord = routeInfo.polyline[idx] || driverCoord;
-        } else if (rideStage === 'COMPLETED') {
+        if (mapLiveCoord) {
+          driverCoord = mapLiveCoord;
+        } else if (mapStage === 'COMPLETED') {
           driverCoord = [dropoff.lat, dropoff.lng];
         }
 
-        const isBike = selectedVehicleCode === 'BIKE';
+        const isBike = mapVehicleCode === 'BIKE';
         const vehicleSvg = isBike
           ? `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/></svg>`
           : `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2.1 10.9 2 11.2 2 11.5V16c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg>`;
 
         const driverHtml = `
-          <div class="leaflet-driver-vehicle-marker" style="transform: rotate(${driverBearing}deg);">
+          <div class="leaflet-driver-vehicle-marker" style="transform: rotate(${mapBearing}deg);">
             ${vehicleSvg}
           </div>
         `;
@@ -1769,44 +3128,44 @@ Quy tắc giao tiếp:
           iconSize: [44, 44],
           iconAnchor: [22, 22]
         });
-        window.L.marker(driverCoord, { icon: driverIcon })
+        window.L.marker(driverCoord, { icon: driverIcon, zIndexOffset: 1000 })
           .addTo(layerGroup)
-          .bindPopup(`<b>${assignedDriverInfo?.name || 'Tài xế'} (${assignedDriverInfo?.plate || '59-X3 888.99'})</b>`);
+          .bindPopup(`<b>${mapDriver?.name || 'Tài xế'} (${mapDriver?.plate || '59-X3 888.99'})</b>`);
 
-        if (rideStage === 'IN_PROGRESS') {
-          map.panTo(driverCoord, { animate: true, duration: 0.4 });
-        } else {
-          map.fitBounds(mainPoly.getBounds(), { padding: [50, 50] });
+        if (shouldAutoFrameCustomer) {
+          if (mapStage === 'IN_PROGRESS') {
+            map.panTo(driverCoord, { animate: true, duration: 0.4 });
+          } else {
+            map.fitBounds(mainPoly.getBounds(), { padding: [50, 50] });
+          }
         }
       }
     }
 
-    // 6. Idle Preview
-    if (rideStage === 'IDLE') {
-      if (routeInfo.polyline && routeInfo.polyline.length > 1) {
-        const previewPoly = window.L.polyline(routeInfo.polyline, {
+    // 6. Idle Preview (booking new ride)
+    if (mapStage === 'IDLE') {
+      if (mapPolyline && mapPolyline.length > 1) {
+        const previewPoly = window.L.polyline(mapPolyline, {
           color: '#3b82f6',
           weight: 4,
           opacity: 0.75
         }).addTo(layerGroup);
-        map.fitBounds(previewPoly.getBounds(), { padding: [50, 50] });
+        if (shouldAutoFrameCustomer) {
+          map.fitBounds(previewPoly.getBounds(), { padding: [50, 50] });
+        }
       }
     }
+
+    customerMapViewportKeyRef.current = customerViewportKey;
   }, [
     currentUser,
     activeTab,
     pickupId,
     dropoffId,
     routeInfo,
-    rideStage,
-    searchProgress,
-    approachStep,
-    driverStepIndex,
-    driverBearing,
-    nearbyRadarDrivers,
-    approachPolyline,
-    assignedDriverInfo,
-    selectedVehicleCode
+    selectedVehicleCode,
+    focusedCustomerRide,
+    customerLiveGps
   ]);
 
   useEffect(() => {
@@ -1814,6 +3173,8 @@ Quy tắc giao tiếp:
       leafletMapRef.current.remove();
       leafletMapRef.current = null;
       leafletLayerGroupRef.current = null;
+      customerMapViewportKeyRef.current = '';
+      customerMapUserInteractedRef.current = false;
     }
   }, [currentUser, activeTab]);
 
@@ -1833,21 +3194,45 @@ Quy tắc giao tiếp:
 
       driverLeafletMapRef.current = map;
       driverLayerGroupRef.current = window.L.layerGroup().addTo(map);
+
+      const markDriverMapInteracted = () => {
+        driverMapUserInteractedRef.current = true;
+      };
+      map.on('dragstart', markDriverMapInteracted);
+      const drvMapEl = map.getContainer();
+      drvMapEl?.addEventListener('wheel', markDriverMapInteracted, { passive: true });
+      drvMapEl?.addEventListener('touchstart', markDriverMapInteracted, { passive: true });
+      drvMapEl?.querySelector('.leaflet-control-zoom')?.addEventListener('click', markDriverMapInteracted);
     }
 
     const map = driverLeafletMapRef.current;
     const layerGroup = driverLayerGroupRef.current;
     layerGroup.clearLayers();
+    const driverViewportKey = activeRide
+      ? `${activeRide.ride_id}|${activeRide.state}|${approachPolyline.length > 1 ? 'app' : 'noapp'}|${routeInfo?.polyline?.length > 1 ? 'poly' : 'nopoly'}`
+      : `idle:${driverOnline ? 'on' : 'off'}`;
+    const shouldAutoFrameDriver =
+      !driverMapUserInteractedRef.current && driverMapViewportKeyRef.current !== driverViewportKey;
 
-    // Default Driver Location: District 1 Central HCMC
-    const defaultDriverCoord = [10.7735, 106.6990];
-    const pickupLoc = locationsList.find((l) => l.name.includes(activeRide?.pickupName || '')) || locationsList[0];
-    const dropoffLoc = locationsList.find((l) => l.name.includes(activeRide?.dropoffName || '')) || locationsList[1];
+    // Real Driver GPS Location or District 1 Central HCMC fallback
+    const defaultDriverCoord = driverGpsCoord
+      ? [driverGpsCoord.lat, driverGpsCoord.lng]
+      : [10.7735, 106.6990];
+    const pickupLoc =
+      activeRide?.pickupLat != null && activeRide?.pickupLng != null
+        ? { name: activeRide.pickupName || 'Điểm đón', lat: activeRide.pickupLat, lng: activeRide.pickupLng }
+        : locationsList.find((l) => l.name.includes(activeRide?.pickupName || '')) || locationsList[0];
+    const dropoffLoc =
+      activeRide?.dropoffLat != null && activeRide?.dropoffLng != null
+        ? { name: activeRide.dropoffName || 'Điểm trả', lat: activeRide.dropoffLat, lng: activeRide.dropoffLng }
+        : locationsList.find((l) => l.name.includes(activeRide?.dropoffName || '')) || locationsList[1];
 
     let currentCoord = defaultDriverCoord;
 
     if (activeRide) {
-      if (activeRide.state === 'ARRIVING') {
+      if (driverGpsCoord && !isSimulationMode && activeRide.fromBackend) {
+        currentCoord = [driverGpsCoord.lat, driverGpsCoord.lng];
+      } else if (activeRide.state === 'ARRIVING') {
         if (approachPolyline.length > 0) {
           const idx = Math.min(approachStep, approachPolyline.length - 1);
           currentCoord = approachPolyline[idx] || [pickupLoc.lat + 0.002, pickupLoc.lng + 0.002];
@@ -1920,11 +3305,33 @@ Quy tắc giao tiếp:
         window.L.marker([hs.lat, hs.lng], { icon: hsIcon }).addTo(layerGroup);
       });
 
-      map.panTo(currentCoord, { animate: true });
+      if (shouldAutoFrameDriver) {
+        map.setView(currentCoord, 15, { animate: true });
+      }
     }
 
-    // 3. If Active Ride Exists: Draw route and pins
+    // 3. If Active Ride Exists: Draw Driver + Live Customer + Route & Pins
     if (activeRide) {
+      const custCoord = [
+        activeRide.customerLat ?? pickupLoc.lat,
+        activeRide.customerLng ?? pickupLoc.lng
+      ];
+      const custPinHtml = `
+        <div class="leaflet-customer-gps-marker">
+          <span class="customer-gps-pulse-dot"></span>
+          <span>Khách hàng</span>
+        </div>
+      `;
+      const custPinIcon = window.L.divIcon({
+        html: custPinHtml,
+        className: '',
+        iconSize: [110, 28],
+        iconAnchor: [55, 14]
+      });
+      window.L.marker(custCoord, { icon: custPinIcon, zIndexOffset: 950 })
+        .addTo(layerGroup)
+        .bindPopup(`<b>Vị trí khách hàng:</b> ${activeRide.customerName || 'Khách đặt xe'}`);
+
       const pHtml = `
         <div class="leaflet-svg-pin-wrapper pickup">
           <div class="leaflet-pin-dot">
@@ -1947,23 +3354,35 @@ Quy tắc giao tiếp:
       const dIcon = window.L.divIcon({ html: dHtml, className: '', iconSize: [160, 36], iconAnchor: [80, 18] });
       window.L.marker([dropoffLoc.lat, dropoffLoc.lng], { icon: dIcon }).addTo(layerGroup);
 
-      if (activeRide.state === 'ARRIVING' && approachPolyline.length > 1) {
-        const approachLine = window.L.polyline(approachPolyline, {
+      if (activeRide.state === 'ARRIVING') {
+        const approachPts =
+          approachPolyline.length > 1
+            ? approachPolyline
+            : [currentCoord, [pickupLoc.lat, pickupLoc.lng]];
+        window.L.polyline(approachPts, {
           color: '#3b82f6',
           weight: 5,
           dashArray: '8, 8',
           opacity: 0.9
         }).addTo(layerGroup);
-        map.fitBounds(approachLine.getBounds(), { padding: [50, 50] });
+        if (shouldAutoFrameDriver) {
+          map.fitBounds(
+            window.L.latLngBounds([...approachPts, currentCoord, custCoord, [pickupLoc.lat, pickupLoc.lng]]),
+            { padding: [55, 55], maxZoom: 16 }
+          );
+        }
       } else if (activeRide.state === 'IN_PROGRESS' && routeInfo.polyline && routeInfo.polyline.length > 1) {
         window.L.polyline(routeInfo.polyline, {
           color: '#00b14f',
           weight: 6,
           opacity: 0.95
         }).addTo(layerGroup);
-        map.panTo(currentCoord, { animate: true, duration: 0.4 });
+        if (shouldAutoFrameDriver) {
+          map.panTo(currentCoord, { animate: true, duration: 0.4 });
+        }
       }
     }
+    driverMapViewportKeyRef.current = driverViewportKey;
   }, [
     currentUser,
     activeTab,
@@ -1975,7 +3394,9 @@ Quy tắc giao tiếp:
     currentSpeedKmh,
     approachPolyline,
     routeInfo,
-    driverVehicleType
+    driverVehicleType,
+    driverGpsCoord,
+    isSimulationMode
   ]);
 
   useEffect(() => {
@@ -1983,6 +3404,8 @@ Quy tắc giao tiếp:
       driverLeafletMapRef.current.remove();
       driverLeafletMapRef.current = null;
       driverLayerGroupRef.current = null;
+      driverMapViewportKeyRef.current = '';
+      driverMapUserInteractedRef.current = false;
     }
   }, [currentUser, activeTab]);
 
@@ -2008,6 +3431,9 @@ Quy tắc giao tiếp:
           lng: longitude
         };
         handleSelectSearchedLocation('PICKUP', realLoc);
+        customerMapUserInteractedRef.current = false;
+        customerMapViewportKeyRef.current = '';
+        leafletMapRef.current?.setView([latitude, longitude], 15, { animate: true });
       },
       (err) => {
         setIsLocatingGps(false);
@@ -2039,13 +3465,26 @@ Quy tắc giao tiếp:
       const pickup = locationsList.find((l) => l.id === pickupId) || locationsList[0];
       const dropoff = locationsList.find((l) => l.id === dropoffId) || locationsList[1];
 
+      let scheduledAtIso = null;
+      let scheduledLabel = null;
+      if (scheduledRide && scheduleDate && scheduleTime) {
+        const parsed = new Date(`${scheduleDate}T${scheduleTime}:00`);
+        scheduledAtIso = Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+        const [yyyy, mm, dd] = scheduleDate.split('-');
+        scheduledLabel = `${dd}/${mm}/${yyyy} lúc ${scheduleTime}`;
+      }
+
       const res = await apiRegistry.ride.bookRide({
+        customer_id: currentUser?.id || 'demo-customer-001',
         pickup,
         dropoff,
         vehicleCode: currentVehicleEstimate.vehicleCode,
         fare: currentVehicleEstimate.finalFare,
-        paymentMethod
+        promo_code: selectedVoucherCode || null,
+        paymentMethod,
+        scheduled_at: scheduledAtIso
       });
+      const isFromBackend = res?._mode === 'LIVE_BACKEND';
 
       const payRes = await apiRegistry.payment.processTransaction({
         userId: currentUser?.id || 'usr-customer-001',
@@ -2063,53 +3502,22 @@ Quy tắc giao tiếp:
         });
       }
 
-    setTransactions((prev) => [{ ...payRes, type: 'DEBIT' }, ...prev]);
+      setTransactions((prev) => [{ ...payRes, type: 'DEBIT' }, ...prev]);
 
-    // Real-Life Stage 1: Initialize Radar Searching Phase
-    const ghosts = apiRegistry.map.generateNearbyDrivers(pickup);
-    setNearbyRadarDrivers(ghosts);
-    setSearchProgress(0);
-    setApproachStep(0);
-    setDriverStepIndex(0);
-    setRideStage('SEARCHING');
+      const ghosts = apiRegistry.map.generateNearbyDrivers(pickup);
 
-    const matchedDriver = ghosts[0] || {
-      name: 'Trần Minh Tài',
-      plate: '59-X3 888.99',
-      vehicle: 'Honda SH 150i ABS',
-      rating: 4.98
-    };
-
-    if (isSimulationMode) {
-      setAssignedDriverInfo(matchedDriver);
-    } else {
-      setAssignedDriverInfo(null);
-    }
-
-    // Broadcast real-time ride request across event bus (to online driver tabs)
-    soaEventBus.publish('RIDE_REQUESTED', {
-      rideId: res.ride_id,
-      pickupName: pickup.name,
-      dropoffName: dropoff.name,
-      pickupLat: pickup.lat,
-      pickupLng: pickup.lng,
-      dropoffLat: dropoff.lat,
-      dropoffLng: dropoff.lng,
-      fare: Math.round(currentVehicleEstimate.finalFare * 0.8),
-      customerFare: currentVehicleEstimate.finalFare,
-      distanceKm: routeInfo.distance_km || 3.9,
-      customerName: currentUser?.name || 'Khách hàng',
-      customerPhone: '0901***888',
-      vehicleCode: currentVehicleEstimate.vehicleCode,
-      otpCode: res.otp_code,
-      paymentMethod
-    });
-
-    if (driverOnline) {
-      setIncomingRideOffer({
+      // Broadcast real-time ride request across event bus (to online driver tabs)
+      soaEventBus.publish('RIDE_REQUESTED', {
         rideId: res.ride_id,
+        fromBackend: isFromBackend,
         pickupName: pickup.name,
+        pickupLat: pickup.lat,
+        pickupLng: pickup.lng,
+        customerLat: customerLiveGps?.lat ?? pickup.lat,
+        customerLng: customerLiveGps?.lng ?? pickup.lng,
         dropoffName: dropoff.name,
+        dropoffLat: dropoff.lat,
+        dropoffLng: dropoff.lng,
         fare: Math.round(currentVehicleEstimate.finalFare * 0.8),
         customerFare: currentVehicleEstimate.finalFare,
         distanceKm: routeInfo.distance_km || 3.9,
@@ -2119,27 +3527,43 @@ Quy tắc giao tiếp:
         otpCode: res.otp_code,
         paymentMethod
       });
-      setOfferCountdown(20);
-      if (driverSoundEnabled) {
-        playSoundChime('DRIVER');
-      }
-    }
 
-    setActiveRide({
-      ...res,
-      state: 'REQUESTED',
-      pickupName: pickup.name,
-      dropoffName: dropoff.name,
-      fare: currentVehicleEstimate.finalFare,
-      vehicleName: currentVehicleEstimate.vehicleName,
-      driver: isSimulationMode ? {
-        name: matchedDriver.name,
-        license_plate: matchedDriver.plate,
-        vehicle: matchedDriver.vehicle,
-        rating: matchedDriver.rating
-      } : null
-    });
-    setOtpInput(res.otp_code);
+      const newCustomerRide = {
+        ...res,
+        stage: 'SEARCHING',
+        state: 'REQUESTED',
+        fromBackend: isFromBackend,
+        pickupName: pickup.name,
+        pickupLat: pickup.lat,
+        pickupLng: pickup.lng,
+        customerLat: customerLiveGps?.lat ?? pickup.lat,
+        customerLng: customerLiveGps?.lng ?? pickup.lng,
+        dropoffName: dropoff.name,
+        dropoffLat: dropoff.lat,
+        dropoffLng: dropoff.lng,
+        routePolyline: routeInfo.polyline || [],
+        distanceKm: routeInfo.distance_km || 3.9,
+        durationMinutes: routeInfo.duration_minutes || 10,
+        vehicleCode: currentVehicleEstimate.vehicleCode,
+        vehicleName: currentVehicleEstimate.vehicleName,
+        fare: currentVehicleEstimate.finalFare,
+        paymentMethod,
+        deliveryMode,
+        scheduledAt: scheduledAtIso,
+        scheduledLabel,
+        scheduleNotes: scheduledRide ? scheduleNotes : null,
+        driver: null,
+        liveDriverCoord: null,
+        driverBearing: 0,
+        currentSpeedKmh: 0,
+        approachPolyline: [],
+        nearbyRadarDrivers: ghosts,
+        createdAt: Date.now()
+      };
+
+      setCustomerRides((prev) => [newCustomerRide, ...prev.filter((r) => r.ride_id !== newCustomerRide.ride_id)]);
+      setFocusedCustomerRideId(newCustomerRide.ride_id);
+      setRideBookingStep('TRACKING');
     } finally {
       setTimeout(() => {
         isBookingRideRef.current = false;
@@ -2207,8 +3631,9 @@ Quy tắc giao tiếp:
     return () => clearInterval(interval);
   }, [rideStage, activeRide, assignedDriverInfo, nearbyRadarDrivers, pickupId, selectedVehicleCode]);
 
-  // Stage 2: ARRIVING Engine (Driver moving from initial location to pickup ~12s)
+  // Stage 2: ARRIVING Engine (Simulation Mode only - Live Mode waits for Driver actions)
   useEffect(() => {
+    if (!isSimulationMode && activeRide?.fromBackend) return;
     if (rideStage !== 'ARRIVING' || !activeRide || approachPolyline.length === 0) return;
 
     const interval = setInterval(() => {
@@ -2248,8 +3673,9 @@ Quy tắc giao tiếp:
     return () => clearTimeout(timer);
   }, [rideStage, activeRide, isSimulationMode]);
 
-  // Stage 4: IN_PROGRESS Engine (Realistic slow transit to destination ~28s)
+  // Stage 4: IN_PROGRESS Engine (Simulation Mode only - Live Mode waits for Driver completeRide)
   useEffect(() => {
+    if (!isSimulationMode && activeRide?.fromBackend) return;
     if (rideStage !== 'IN_PROGRESS' || !activeRide || !routeInfo.polyline || routeInfo.polyline.length === 0) return;
     const totalSteps = routeInfo.polyline.length;
 
@@ -2261,7 +3687,9 @@ Quy tắc giao tiếp:
           setCurrentSpeedKmh(0);
           setRideStage('COMPLETED');
           setActiveRide((curr) => (curr ? { ...curr, state: 'COMPLETED' } : curr));
-          setShowRatingModal(true);
+          if (currentUserRoleRef.current !== 'DRIVER' && currentUserRoleRef.current !== 'RESTAURANT') {
+            setShowRatingModal(true);
+          }
           return totalSteps - 1;
         }
         const pCurr = routeInfo.polyline[prev];
@@ -2320,17 +3748,36 @@ Quy tắc giao tiếp:
       setDriverStepIndex((routeInfo.polyline?.length || 64) - 1);
       setRideStage('COMPLETED');
       setActiveRide((curr) => (curr ? { ...curr, state: 'COMPLETED' } : curr));
-      setShowRatingModal(true);
+      if (currentUser?.role !== 'DRIVER' && currentUser?.role !== 'RESTAURANT') {
+        setShowRatingModal(true);
+      }
     }
   };
 
-  const handleCancelRide = () => {
-    setActiveRide(null);
-    setRideStage('IDLE');
-    setSearchProgress(0);
-    setApproachStep(0);
-    setDriverStepIndex(0);
-    setCurrentSpeedKmh(0);
+  const handleCancelCustomerRide = async (rideId) => {
+    if (!rideId) return;
+    const targetRide = customerRidesRef.current.find((r) => r.ride_id === rideId);
+    if (targetRide?.fromBackend && !isSimulationMode) {
+      try {
+        await apiRegistry.ride.cancelRide(rideId, 'Cancelled by customer');
+      } catch (_) {}
+    }
+    const ws = customerRideWsMapRef.current.get(rideId);
+    if (ws) {
+      try { ws.close(); } catch (_) {}
+      customerRideWsMapRef.current.delete(rideId);
+    }
+    setCustomerRides((prev) => prev.filter((r) => r.ride_id !== rideId));
+    if (focusedCustomerRideIdRef.current === rideId) {
+      setFocusedCustomerRideId(null);
+      setRideBookingStep('LOCATION');
+    }
+  };
+
+  const handleCancelRide = async () => {
+    if (focusedCustomerRideIdRef.current) {
+      await handleCancelCustomerRide(focusedCustomerRideIdRef.current);
+    }
   };
 
   const addToCart = (dish) => {
@@ -2377,8 +3824,14 @@ Quy tắc giao tiếp:
 
     isPlacingFoodOrderRef.current = true;
     try {
+      const deliveryPoint = locationsList.find((l) => l.id === pickupId) || locationsList[0];
       const orderRes = await apiRegistry.food.createOrder({
+        restaurantId: selectedRestaurant?.id || 'rest-pho-thin-01',
         restaurantName: selectedRestaurant?.name || 'Nhà hàng',
+        deliveryAddress: deliveryPoint?.address || deliveryPoint?.name || 'Chợ Bến Thành, Quận 1, TP.HCM',
+        deliveryLat: deliveryPoint?.lat ?? 10.7726,
+        deliveryLng: deliveryPoint?.lng ?? 106.698,
+        paymentMethod,
         items: cart,
         finalTotal: foodFinalTotal,
         voucherCode: selectedVoucherCode
@@ -2405,21 +3858,28 @@ Quy tắc giao tiếp:
       ...orderRes,
       restaurantName: selectedRestaurant?.name,
       items: [...cart],
-      total: foodFinalTotal
+      total: foodFinalTotal,
+      shipper: null,
+      fromBackend: Boolean(orderRes.fromBackend)
     });
 
     // Push into GrabMerchant real-time orders & revenue
     const newMerchantOrder = {
       orderId: orderRes.order_id,
+      restaurantName: selectedRestaurant?.name || 'Nhà hàng RideEat',
+      restaurantAddress: selectedRestaurant?.address || 'Quận 1, TP.HCM',
+      deliveryAddress: deliveryPoint?.address || deliveryPoint?.name || 'Chợ Bến Thành, Quận 1, TP.HCM',
       customerName: currentUser?.name || 'Khách hàng',
       customerPhone: '0908***123',
       orderTime: 'Vừa xong',
       status: 'CONFIRMED',
       prepMinutes: 15,
+      deliveryFee,
       pickupPin: Math.floor(1000 + Math.random() * 9000).toString(),
-      shipper: { name: 'Trần Minh Tài', phone: '0988***456', plate: '59-X3 888.99' },
+      shipper: null,
       items: cart.map((c) => ({ name: c.name, qty: c.quantity, price: c.price })),
-      total: foodFinalTotal
+      total: foodFinalTotal,
+      fromBackend: Boolean(orderRes.fromBackend)
     };
     setMerchantOrders((prev) => [newMerchantOrder, ...prev]);
     setMerchantTodayRevenue((prev) => prev + foodFinalTotal);
@@ -2437,6 +3897,7 @@ Quy tắc giao tiếp:
       },
       merchantOrder: newMerchantOrder
     });
+    setCart([]);
     } finally {
       setTimeout(() => {
         isPlacingFoodOrderRef.current = false;
@@ -2458,23 +3919,36 @@ Quy tắc giao tiếp:
     setTransactions((prev) => [txn, ...prev]);
   };
 
-  const handleDriverVerifyOtp = () => {
+  const handleDriverVerifyOtp = async () => {
     if (!activeRide) {
       setOtpVerifyMessage('Hiện chưa có chuyến xe nào đang chờ.');
       return;
     }
-    if (otpInput.trim() === activeRide.otp_code || otpInput.trim() === '1234') {
+    if (activeRide.fromBackend || !isSimulationMode) {
+      try {
+        await apiRegistry.ride.startRide(activeRide.ride_id, null);
+      } catch (err) {
+        setOtpVerifyMessage(`❌ ${err?.message || 'Không thể bắt đầu chuyến đi.'}`);
+        return;
+      }
       setActiveRide({ ...activeRide, state: 'IN_PROGRESS' });
       setRideStage('IN_PROGRESS');
-      setDriverStepIndex(8);
-      setOtpVerifyMessage(`✅ Xác nhận mã OTP thành công! Đang thực hiện chuyến đi.`);
+      setDriverStepIndex(0);
+      setOtpVerifyMessage('✅ Đón khách thành công! Đang thực hiện chuyến đi.');
       soaEventBus.publish('RIDE_STAGE_CHANGED', {
         rideId: activeRide.ride_id,
         stage: 'IN_PROGRESS'
       });
-    } else {
-      setOtpVerifyMessage('❌ Mã OTP chưa đúng.');
+      return;
     }
+    setActiveRide({ ...activeRide, state: 'IN_PROGRESS' });
+    setRideStage('IN_PROGRESS');
+    setDriverStepIndex(8);
+    setOtpVerifyMessage('✅ Đón khách thành công! Đang thực hiện chuyến đi.');
+    soaEventBus.publish('RIDE_STAGE_CHANGED', {
+      rideId: activeRide.ride_id,
+      stage: 'IN_PROGRESS'
+    });
   };
 
   const microservicesCatalog = apiRegistry.monitor.getMicroservicesCatalog();
@@ -2584,9 +4058,14 @@ Quy tắc giao tiếp:
       >
         <div
           className="brand-box"
-          onClick={() => (currentUser.role === 'CUSTOMER' || currentUser.role === 'ADMIN') && setActiveTab('HOME')}
-          style={{ cursor: (currentUser.role === 'CUSTOMER' || currentUser.role === 'ADMIN') ? 'pointer' : 'default' }}
-          title="Nhấn để quay về Màn hình chính 3D"
+          onClick={() => {
+            setDeliveryMode(false);
+            setScheduledRide(false);
+            setRidesPopoverOpen(false);
+            setActiveTab(currentUser.defaultTab || 'HOME');
+          }}
+          style={{ cursor: 'pointer' }}
+          title="Về trang chủ"
         >
           <div className="brand-logo" style={{ background: "transparent", padding: 0 }}><img src={iconBike3D} alt="RideEat" style={{ width: 32, height: 32, objectFit: "contain" }} /></div>
           <div className="brand-title">
@@ -2595,73 +4074,146 @@ Quy tắc giao tiếp:
               <span className="badge-soa">{currentUser.roleLabel}</span>
             </h1>
             <p className="brand-subtitle">
-              Xin chào, <strong>{currentUser.name}</strong> ({currentUser.email})
+              <strong>{currentUser.name}</strong>
             </p>
           </div>
         </div>
 
         <div className="header-pills">
-          {/* ENVIRONMENT MODE SWITCHER: LIVE REAL-TIME VS SIMULATION */}
+          {(currentUser.role === 'CUSTOMER' || currentUser.role === 'ADMIN') && customerRides.length > 0 && (
+            <div className="header-rides-anchor" ref={ridesPopoverRef}>
+              <button
+                type="button"
+                className={`header-rides-pill ${ridesPopoverOpen ? 'open' : ''}`}
+                onClick={() => setRidesPopoverOpen((prev) => !prev)}
+                title="Xem các cuốc xe đã đặt"
+              >
+                <img src={iconBike3D} alt="Cuốc xe" style={{ width: 18, height: 18, objectFit: 'contain' }} />
+                {ongoingCustomerRides.length > 0 && <span className="rides-live-dot" />}
+                <span className="rides-count-badge">{customerRides.length}</span>
+              </button>
+
+              {ridesPopoverOpen && (
+                <div className="header-rides-popover">
+                  <div className="header-rides-popover-head">
+                    <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>
+                      Cuốc xe đã đặt ({customerRides.length})
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ padding: '4px 10px', fontSize: '0.74rem', borderRadius: '999px' }}
+                      onClick={() => {
+                        setFocusedCustomerRideId(null);
+                        setRideBookingStep('LOCATION');
+                        setActiveTab('RIDE');
+                        setRidesPopoverOpen(false);
+                      }}
+                    >
+                      + Đặt thêm
+                    </button>
+                  </div>
+
+                  <div className="header-rides-list">
+                    {customerRides.map((r, idx) => {
+                      const meta = getRideStageMeta(r.stage);
+                      const isActiveTracking = activeTab === 'RIDE' && focusedCustomerRideId === r.ride_id;
+                      const rideImg =
+                        r.deliveryMode
+                          ? iconExpress3D
+                          : r.vehicleCode === 'CAR_4' || r.vehicleCode === 'CAR_7'
+                            ? iconCar3D
+                            : r.vehicleCode === 'LUXURY'
+                              ? iconCrown3D
+                              : iconBike3D;
+                      return (
+                        <div
+                          key={r.ride_id}
+                          className={`header-rides-item ${isActiveTracking ? 'active' : ''}`}
+                          onClick={() => {
+                            setFocusedCustomerRideId(r.ride_id);
+                            setRideBookingStep('TRACKING');
+                            setActiveTab('RIDE');
+                            setRidesPopoverOpen(false);
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+                            <img src={rideImg} alt={r.vehicleCode} style={{ width: 24, height: 24, objectFit: 'contain', flexShrink: 0 }} />
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ fontSize: '0.79rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                #{customerRides.length - idx} {(r.pickupName || '').split(',')[0]} &rarr; {(r.dropoffName || '').split(',')[0]}
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px', flexWrap: 'wrap' }}>
+                                <span
+                                  className="header-rides-stage-tag"
+                                  style={{ background: meta.bg, color: meta.color }}
+                                >
+                                  {meta.label}
+                                </span>
+                                <span style={{ fontSize: '0.73rem', fontWeight: 700, color: '#00b14f' }}>
+                                  {(r.fare || 0).toLocaleString('vi-VN')} đ
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {r.stage === 'COMPLETED' && (
+                            <button
+                              type="button"
+                              title="Xóa khỏi danh sách"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCustomerRides((prev) => prev.filter((item) => item.ride_id !== r.ride_id));
+                                if (focusedCustomerRideId === r.ride_id) {
+                                  setFocusedCustomerRideId(null);
+                                  setRideBookingStep('LOCATION');
+                                }
+                              }}
+                              style={{
+                                background: 'transparent',
+                                border: 'none',
+                                color: '#94a3b8',
+                                cursor: 'pointer',
+                                padding: '2px',
+                                flexShrink: 0
+                              }}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {(currentUser.role === 'CUSTOMER' || currentUser.role === 'ADMIN') && (cart.length > 0 || (activeFoodOrder && activeFoodOrder.state !== 'DELIVERED')) && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setActiveTab('CART')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                background: activeTab === 'CART' ? '#00b14f' : undefined,
+                color: activeTab === 'CART' ? '#ffffff' : undefined,
+                borderColor: activeTab === 'CART' ? '#00b14f' : undefined
+              }}
+            >
+              <img src={iconCart3D} alt="Cart" style={{ width: 16, height: 16, objectFit: 'contain' }} />
+              <span>Giỏ ({cart.reduce((s, i) => s + i.quantity, 0)})</span>
+            </button>
+          )}
           <div
-            className="env-mode-pill"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              background: isSimulationMode ? 'rgba(245, 158, 11, 0.12)' : 'rgba(0, 177, 79, 0.12)',
-              border: `1px solid ${isSimulationMode ? '#f59e0b' : '#00b14f'}`,
-              borderRadius: '99px',
-              padding: '2px 3px',
-              gap: '2px'
-            }}
+            className="wallet-pill"
+            onClick={() => setActiveTab('WALLET')}
+            style={{ cursor: 'pointer' }}
+            title="Mở ví RidePay"
           >
-            <button
-              type="button"
-              onClick={() => handleToggleEnvMode(false)}
-              style={{
-                background: !isSimulationMode ? '#00b14f' : 'transparent',
-                color: !isSimulationMode ? '#ffffff' : (themeMode === 'dark' ? '#94a3b8' : '#475569'),
-                border: 'none',
-                borderRadius: '99px',
-                padding: '3px 8px',
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                transition: 'all 0.2s'
-              }}
-              title="Chế độ Thực tế: Đơn hàng & chuyến xe tương tác đa tài khoản thật theo thời gian thực"
-            >
-              <span style={{ width: 6, height: 6, borderRadius: '50%', background: !isSimulationMode ? '#ffffff' : '#00b14f' }} />
-              <span>Thực tế</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleToggleEnvMode(true)}
-              style={{
-                background: isSimulationMode ? '#f59e0b' : 'transparent',
-                color: isSimulationMode ? '#ffffff' : (themeMode === 'dark' ? '#94a3b8' : '#475569'),
-                border: 'none',
-                borderRadius: '99px',
-                padding: '3px 8px',
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                transition: 'all 0.2s'
-              }}
-              title="Chế độ Giả lập: Tự động chạy luồng mô phỏng và quét tài xế ma (Dành cho demo 1 người)"
-            >
-              <span>Giả lập</span>
-            </button>
-          </div>
-          
-          <div className="wallet-pill">
             <img src={iconWallet3D} alt="Wallet" style={{ width: 18, height: 18, objectFit: 'contain' }} />
-            <span>Số dư:</span>
             <span className="wallet-amount">{walletBalance.toLocaleString('vi-VN')} đ</span>
           </div>
           <button type="button" className="btn-secondary" onClick={handleLogout} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
@@ -2679,93 +4231,26 @@ Quy tắc giao tiếp:
           setActiveTab={setActiveTab}
           setSelectedVehicleCode={setSelectedVehicleCode}
           setFoodCategoryFilter={setFoodCategoryFilter}
+          setDeliveryMode={setDeliveryMode}
+          setScheduledRide={setScheduledRide}
           setShowAiChatModal={setAiOpen}
           rideStage={rideStage}
+          customerRides={customerRides}
+          onStartNewRide={() => {
+            setFocusedCustomerRideId(null);
+            setRideBookingStep('LOCATION');
+            setActiveTab('RIDE');
+          }}
+          onOpenRideTracking={(rideId) => {
+            setFocusedCustomerRideId(rideId);
+            setRideBookingStep('TRACKING');
+            setActiveTab('RIDE');
+          }}
           pickupLocation={locationsList.find((l) => l.id === pickupId) || locationsList[0]}
           dropoffLocation={locationsList.find((l) => l.id === dropoffId) || locationsList[1]}
           foodCart={cart}
           themeMode={themeMode}
         />
-      )}
-
-      {/* 2. THANH ĐIỀU HƯỚNG TINH GỌN: CHỈ HIỆN TRANG CHỦ & NGHIỆP VỤ ĐANG DÙNG + CỤM ICON 3D KHÔNG CHỮ */}
-      {activeTab !== 'HOME' && (currentUser.role === 'CUSTOMER' || currentUser.role === 'ADMIN') && ['RIDE', 'FOOD', 'WALLET', 'PROMO', 'RATING'].includes(activeTab) && (
-        <div className="service-page-header-bar">
-          <div className="service-header-left">
-            <button
-              type="button"
-              className="btn-back-home-3d"
-              onClick={() => {
-                setDeliveryMode(false);
-                setScheduledRide(false);
-                setActiveTab('HOME');
-              }}
-              title="Về Trang chủ"
-              aria-label="Về Trang chủ"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Trang chủ</span>
-            </button>
-            <div className="service-breadcrumb">
-              <span
-                className="breadcrumb-link"
-                onClick={() => {
-                  setDeliveryMode(false);
-                  setScheduledRide(false);
-                  setActiveTab('HOME');
-                }}
-              >
-                Trang chủ
-              </span>
-              <span className="breadcrumb-sep">/</span>
-              <span className="breadcrumb-current">
-                {activeTab === 'RIDE' && (
-                  deliveryMode
-                    ? '📦 Giao hàng (GrabExpress)'
-                    : scheduledRide
-                    ? '📅 Đặt trước (Ride Later)'
-                    : selectedVehicleCode === 'BIKE'
-                    ? '🛵 GrabBike'
-                    : '🚗 GrabCar'
-                )}
-                {activeTab === 'FOOD' && '🍜 Đặt đồ ăn'}
-                {activeTab === 'WALLET' && '💳 Ví & Thẻ'}
-                {activeTab === 'PROMO' && '🎟️ Khuyến mãi'}
-                {activeTab === 'RATING' && '⭐ Đánh giá'}
-              </span>
-            </div>
-          </div>
-
-          {/* CỤM ICON 3D TINH GỌN (KHÔNG CHỮ) ĐỂ CHUYỂN NHANH NGHIỆP VỤ */}
-          <div className="service-quick-tabs-3d">
-            {[
-              { id: 'RIDE', label: 'Đặt xe', icon3d: iconBike3D },
-              { id: 'FOOD', label: 'Đặt đồ ăn', icon3d: iconFood3D },
-              { id: 'WALLET', label: 'Ví & Thẻ RidePay', icon3d: iconCoin3D },
-              { id: 'PROMO', label: 'Khuyến mãi & Voucher', icon3d: iconVoucher3D },
-              { id: 'RATING', label: 'Đánh giá & Góp ý', icon3d: iconStar3D },
-            ]
-              .filter((srv) => currentUser.allowedTabs.includes(srv.id))
-              .map((srv) => (
-                <button
-                  key={srv.id}
-                  type="button"
-                  className={`service-mini-3d-btn ${activeTab === srv.id ? 'active' : ''}`}
-                  onClick={() => {
-                    if (srv.id === 'RIDE') {
-                      setDeliveryMode(false);
-                      setScheduledRide(false);
-                    }
-                    setActiveTab(srv.id);
-                  }}
-                  title={srv.label}
-                  aria-label={srv.label}
-                >
-                  <img src={srv.icon3d} alt={srv.label} className="mini-3d-img" />
-                </button>
-              ))}
-          </div>
-        </div>
       )}
 
       {/* 3. CỔNG NGHIỆP VỤ TÀI XẾ & QUÁN ĂN */}
@@ -2786,418 +4271,571 @@ Quy tắc giao tiếp:
         </div>
       )}
 
-      {/* MÀN HÌNH KHÁCH HÀNG: ĐẶT XE (GRAB/UBER SUPER-APP HERO DESIGN) */}
-      {activeTab === 'RIDE' && (
-        <div className="ride-hero-container">
-          {/* CỘT TRÁI: FLOATING BOOKING DRAWER */}
-          <div className="card" style={{ padding: '22px' }}>
-            <div className="card-header" style={{ marginBottom: '16px' }}>
-              <div>
-                <div className="card-title" style={{ fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  {deliveryMode ? (
-                    <>
-                      <img src={iconExpress3D} alt="Express" style={{ width: 22, height: 22, objectFit: 'contain' }} />
-                      <span>Giao hàng siêu tốc</span>
-                      <span className="badge-soa" style={{ fontSize: '0.72rem', background: 'rgba(249, 115, 22, 0.12)', color: '#f97316' }}>GrabExpress</span>
-                    </>
-                  ) : scheduledRide ? (
-                    <>
-                      <img src={iconRideLater3D} alt="Ride Later" style={{ width: 22, height: 22, objectFit: 'contain' }} />
-                      <span>Đặt trước lịch xe</span>
-                      <span className="badge-soa" style={{ fontSize: '0.72rem', background: 'rgba(59, 130, 246, 0.12)', color: '#3b82f6' }}>Ride Later</span>
-                    </>
-                  ) : (
-                    <>
-                      <img src={iconBike3D} alt="Bike" style={{ width: 22, height: 22, objectFit: 'contain' }} />
-                      <span>Đặt chuyến xe</span>
-                      <span className="badge-soa" style={{ fontSize: '0.72rem' }}>Super-App Mobility</span>
-                    </>
-                  )}
-                </div>
-                <p className="brand-subtitle" style={{ marginTop: '2px' }}>
-                  {deliveryMode
-                    ? 'Giao bưu kiện, tài liệu, hàng hóa nhanh chóng trong nội thành'
-                    : scheduledRide
-                    ? 'Lên lịch đón đúng giờ, tài xế sẵn sàng, cam kết không tăng giá'
-                    : 'Định tuyến thực tế & Ghép tài xế thông minh'}
-                </p>
-              </div>
-              <span className="oop-tag" style={{ fontWeight: 700 }}>
-                {routeInfo.distance_km} km • ~{routeInfo.duration_minutes} phút
-              </span>
-            </div>
+      {/* MÀN HÌNH KHÁCH HÀNG: ĐẶT XE 3 BƯỚC (CHỌN ĐIỂM -> CHỌN XE -> THEO DÕI HÀNH TRÌNH ĐA CUỐC) */}
+      {activeTab === 'RIDE' && (() => {
+        const effectiveRideStep = focusedCustomerRide ? 'TRACKING' : rideBookingStep;
+        const isTrackingStep = effectiveRideStep === 'TRACKING';
+        const trackedRide = focusedCustomerRide;
+        const trackedStage = trackedRide?.stage || 'IDLE';
+        const pickupObj = locationsList.find((l) => l.id === pickupId) || locationsList[0];
+        const dropoffObj = locationsList.find((l) => l.id === dropoffId) || locationsList[1];
 
-                        {/* 3 CORE MODES TABS */}
-            <div style={{ display: 'flex', gap: '6px', marginBottom: '16px', background: 'var(--bg-tag, #f1f5f9)', padding: '4px', borderRadius: '12px' }}>
-              <button
-                type="button"
-                onClick={() => { setDeliveryMode(false); setScheduledRide(false); }}
+        return (
+        <div className={`ride-hero-container ${isTrackingStep ? 'tracking-only' : ''}`}>
+          {/* CỘT TRÁI: CHỈ HIỆN Ở BƯỚC 1 (CHỌN ĐIỂM) & BƯỚC 2 (CHỌN XE) */}
+          {!isTrackingStep && (
+          <div className="card" style={{ padding: '20px' }}>
+            {customerRides.length > 0 && (
+              <div
                 style={{
-                  flex: 1,
-                  padding: '7px 10px',
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
-                  border: 'none',
-                  borderRadius: '9px',
-                  cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  transition: 'all 0.2s',
-                  background: !deliveryMode && !scheduledRide ? '#00b14f' : 'transparent',
-                  color: !deliveryMode && !scheduledRide ? '#ffffff' : 'var(--text-muted)'
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  padding: '8px 10px',
+                  marginBottom: '12px',
+                  borderRadius: '10px',
+                  background: '#ecfdf5',
+                  border: '1px solid #86efac',
+                  fontSize: '0.78rem'
                 }}
               >
-                <Bike className="w-3.5 h-3.5" />
-                <span>Di chuyển</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => { setDeliveryMode(true); setScheduledRide(false); }}
-                style={{
-                  flex: 1,
-                  padding: '7px 10px',
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
-                  border: 'none',
-                  borderRadius: '9px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  transition: 'all 0.2s',
-                  background: deliveryMode ? '#f97316' : 'transparent',
-                  color: deliveryMode ? '#ffffff' : 'var(--text-muted)'
-                }}
-              >
-                <Package className="w-3.5 h-3.5" />
-                <span>Giao hàng</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => { setDeliveryMode(false); setScheduledRide(true); }}
-                style={{
-                  flex: 1,
-                  padding: '7px 10px',
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
-                  border: 'none',
-                  borderRadius: '9px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  transition: 'all 0.2s',
-                  background: scheduledRide ? '#3b82f6' : 'transparent',
-                  color: scheduledRide ? '#ffffff' : 'var(--text-muted)'
-                }}
-              >
-                <Calendar className="w-3.5 h-3.5" />
-                <span>Ride Later</span>
-              </button>
-            </div>
-
-            {/* LOCATION CONNECTED STOPS (SMART ADDRESS AUTOCOMPLETE & GEOCODING) */}
-            <div className="location-connect-card">
-              <div className="stop-connector-line" />
-
-              {/* Pickup Stop with Autocomplete */}
-              <div className="location-stop-row">
-                <div className="stop-indicator pickup" />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <AddressSearchInput
-                    label="ĐIỂM ĐÓN KHÁCH"
-                    icon3D={iconPinPickup3D}
-                    currentLocation={locationsList.find((l) => l.id === pickupId) || locationsList[0]}
-                    onSelectLocation={(loc) => handleSelectSearchedLocation('PICKUP', loc)}
-                    placeholder="Nhập địa chỉ đón, tên đường, trường học, bệnh viện..."
-                    disabled={rideStage !== 'IDLE' && rideStage !== 'COMPLETED'}
-                    accentColor="#00b14f"
-                    themeMode={themeMode}
-                    extraActionBtn={
-                      <button
-                        type="button"
-                        onClick={handleGetRealGpsLocation}
-                        disabled={isLocatingGps || (rideStage !== 'IDLE' && rideStage !== 'COMPLETED')}
-                        style={{
-                          background: 'rgba(0, 177, 79, 0.1)',
-                          color: '#00b14f',
-                          border: '1px solid rgba(0, 177, 79, 0.28)',
-                          borderRadius: '6px',
-                          padding: '2px 8px',
-                          fontSize: '0.72rem',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                          transition: 'all 0.2s'
-                        }}
-                        title="Nhấn để truy cập GPS thực tế từ trình duyệt thiết bị của bạn"
-                      >
-                        {isLocatingGps ? 'Đang định vị GPS...' : '📍 Vị trí GPS của tôi'}
-                      </button>
-                    }
-                    onStartMapPick={() => {
-                      setMapPickingTarget(mapPickingTarget === 'PICKUP' ? null : 'PICKUP');
-                    }}
-                    isMapPickingActive={mapPickingTarget === 'PICKUP'}
-                  />
-                </div>
-              </div>
-
-              {/* Swap Button */}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '2px 0', zIndex: 3 }}>
+                <span style={{ color: '#065f46', fontWeight: 700 }}>
+                  Đang có {ongoingCustomerRides.length > 0 ? `${ongoingCustomerRides.length} cuốc hoạt động` : `${customerRides.length} cuốc đã đặt`}
+                </span>
                 <button
                   type="button"
-                  className="btn-swap-location"
-                  onClick={handleSwapLocations}
-                  disabled={rideStage !== 'IDLE' && rideStage !== 'COMPLETED'}
-                  title="Đổi chiều điểm đón và điểm đến"
+                  onClick={() => {
+                    setFocusedCustomerRideId(customerRides[0].ride_id);
+                    setRideBookingStep('TRACKING');
+                  }}
+                  style={{
+                    background: '#00b14f',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '999px',
+                    padding: '4px 10px',
+                    fontSize: '0.73rem',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
                 >
-                  <ArrowUpDown className="w-3.5 h-3.5" />
+                  Theo dõi &rarr;
                 </button>
               </div>
+            )}
 
-              {/* Dropoff Stop with Autocomplete */}
-              <div className="location-stop-row">
-                <div className="stop-indicator dropoff" />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <AddressSearchInput
-                    label="ĐIỂM ĐẾN"
-                    icon3D={iconPinDropoff3D}
-                    currentLocation={locationsList.find((l) => l.id === dropoffId) || locationsList[1]}
-                    onSelectLocation={(loc) => handleSelectSearchedLocation('DROPOFF', loc)}
-                    placeholder="Nhập địa chỉ đến, số nhà, tên đường hoặc địa danh..."
-                    disabled={rideStage !== 'IDLE' && rideStage !== 'COMPLETED'}
-                    accentColor="#e11d48"
-                    themeMode={themeMode}
-                    onStartMapPick={() => {
-                      setMapPickingTarget(mapPickingTarget === 'DROPOFF' ? null : 'DROPOFF');
-                    }}
-                    isMapPickingActive={mapPickingTarget === 'DROPOFF'}
-                  />
-                </div>
-              </div>
-
-              {/* Quick Destination Chips */}
-              <div style={{ marginTop: '8px', paddingTop: '6px', borderTop: '1px dashed var(--border-color, #e2e8f0)' }}>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted, #64748b)', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <span>⚡ Gợi ý điểm đến nhanh:</span>
-                </div>
-                <div className="quick-destination-chips">
-                  {[
-                    { name: 'Chợ Bến Thành', id: 'ben-thanh' },
-                    { name: 'Landmark 81', id: 'landmark-81' },
-                    { name: 'Sân bay Tân Sơn Nhất', id: 'tan-son-nhat' },
-                    { name: 'ĐH KHTN (Q.5)', id: 'dh-khtn' },
-                    { name: 'Phố đi bộ Nguyễn Huệ', id: 'nguyen-hue' },
-                    { name: 'KĐT Sala (Thủ Đức)', id: 'sala-thu-thiem' },
-                    { name: 'Bitexco Tower', id: 'bitexco' },
-                    { name: 'Chợ Bà Chiểu', id: 'cho-ba-chieu' },
-                    { name: 'Vạn Hạnh Mall', id: 'van-hanh-mall' },
-                    { name: 'BV Chợ Rẫy', id: 'bv-cho-ray' }
-                  ].map((q) => (
-                    <button
-                      key={q.id}
-                      type="button"
-                      className="quick-destination-chip"
-                      onClick={() => {
-                        const targetLoc = locationsList.find((l) => l.id === q.id) || HCMC_GAZETTEER.find((g) => g.id === q.id);
-                        if (targetLoc) {
-                          handleSelectSearchedLocation('DROPOFF', targetLoc);
-                        }
-                      }}
-                      disabled={rideStage !== 'IDLE' && rideStage !== 'COMPLETED'}
-                    >
-                      <span>📍 {q.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* TOGGLES: WEATHER & PEAK HOUR */}
-            <div className="toggle-row" style={{ marginTop: '0', marginBottom: '12px' }}>
-              <button
-                type="button"
-                className={`chip-toggle ${weather === 'RAIN' ? 'active' : ''}`}
-                onClick={() => setWeather(weather === 'RAIN' ? 'CLEAR' : 'RAIN')}
-              >
-                <img src={iconRain3D} alt="Rain" style={{ width: 18, height: 18, objectFit: 'contain' }} />
-                <span>Trời mưa (x1.25)</span>
-              </button>
-              <button
-                type="button"
-                className={`chip-toggle ${isPeakHour ? 'active' : ''}`}
-                onClick={() => setIsPeakHour(!isPeakHour)}
-              >
-                <img src={iconFire3D} alt="Fire" style={{ width: 18, height: 18, objectFit: 'contain' }} />
-                <span>Giờ cao điểm (x1.2)</span>
-              </button>
-            </div>
-
-            {/* VOUCHER PICKER */}
-            <div className="form-group" style={{ marginBottom: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <label className="form-label" style={{ marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <img src={iconGift3D} alt="Voucher" style={{ width: 16, height: 16, objectFit: 'contain' }} />
-                  <span>Ưu đãi & Voucher</span>
-                </label>
-                {selectedVoucherCode && (
-                  <span style={{ fontSize: '0.72rem', color: '#00b14f', fontWeight: 700 }}>
-                    Đã áp mã {selectedVoucherCode}
-                  </span>
-                )}
-              </div>
-              <select
-                className="form-select"
-                value={selectedVoucherCode}
-                onChange={(e) => setSelectedVoucherCode(e.target.value)}
-              >
-                <option value="">Không dùng mã ưu đãi</option>
-                {vouchers.map((v) => (
-                  <option key={v.code} value={v.code}>
-                    {v.code} — {v.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* VEHICLE PICKER PRO */}
-            <div className="form-label" style={{ marginBottom: '8px' }}>Chọn phương tiện di chuyển</div>
-            <div className="vehicle-grid-pro">
-              {fareEstimates.slice(0, 4).map((est) => {
-                const isSelected = selectedVehicleCode === est.vehicleCode;
-                const originalFare = Math.round(est.finalFare + (est.voucherDiscount || 0));
+            {/* THANH CHỈ BÁO 3 BƯỚC ĐẶT XE */}
+            <div className="ride-wizard-steps">
+              {[
+                { key: 'LOCATION', label: '1. Điểm đi/đến' },
+                { key: 'VEHICLE', label: '2. Chọn xe' },
+                { key: 'TRACKING', label: '3. Theo dõi' }
+              ].map((st, idx) => {
+                const order = ['LOCATION', 'VEHICLE', 'TRACKING'];
+                const curIdx = order.indexOf(effectiveRideStep);
+                const cls = idx < curIdx ? 'done' : idx === curIdx ? 'active' : '';
                 return (
-                  <div
-                    key={est.vehicleCode}
-                    className={`vehicle-card-pro ${isSelected ? 'selected' : ''}`}
-                    onClick={() => setSelectedVehicleCode(est.vehicleCode)}
-                  >
-                    <div className="vehicle-pro-left">
-                      <div className="vehicle-pro-icon-box" style={{ background: 'transparent' }}>
-                        {est.vehicleCode === 'BIKE' && <img src={iconBike3D} alt="Bike" style={{ width: 32, height: 32, objectFit: 'contain' }} />}
-                        {est.vehicleCode === 'CAR_4' && <img src={iconCar3D} alt="Car 4" style={{ width: 34, height: 34, objectFit: 'contain' }} />}
-                        {est.vehicleCode === 'CAR_7' && <img src={iconCar3D} alt="Car 7" style={{ width: 34, height: 34, objectFit: 'contain' }} />}
-                        {est.vehicleCode === 'LUXURY' && <img src={iconCrown3D} alt="Luxury" style={{ width: 30, height: 30, objectFit: 'contain' }} />}
-                      </div>
-                      <div className="vehicle-pro-info">
-                        <h4>
-                          {est.vehicleName}
-                          <span className="vehicle-eta-badge">{est.etaMinutes || '2 phút'}</span>
-                        </h4>
-                        <div className="price-sub" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <span>{est.capacity} chỗ</span>
-                          <span>•</span>
-                          <span>Đón tận nơi</span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="vehicle-pro-pricing">
-                      <div className="price-pro-main">{est.finalFare.toLocaleString('vi-VN')} đ</div>
-                      {est.voucherDiscount > 0 && (
-                        <div className="price-pro-original">{originalFare.toLocaleString('vi-VN')} đ</div>
-                      )}
-                    </div>
+                  <div key={st.key} className={`ride-wizard-step ${cls}`}>
+                    <span>{st.label}</span>
                   </div>
                 );
               })}
             </div>
 
-            {/* PAYMENT METHOD SELECTOR */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', background: '#f8fafc', padding: '8px 12px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-              <span className="price-sub" style={{ fontWeight: 600 }}>Phương thức thanh toán:</span>
-              <div style={{ display: 'flex', gap: '6px' }}>
-                <button
-                  type="button"
-                  className={`chip-toggle ${paymentMethod === 'WALLET' ? 'active' : ''}`}
-                  onClick={() => setPaymentMethod('WALLET')}
-                  style={{ padding: '4px 10px', fontSize: '0.75rem' }}
-                >
-                  <img src={iconWallet3D} alt="Wallet" style={{ width: 16, height: 16, objectFit: 'contain' }} />
-                  <span>Ví ({walletBalance.toLocaleString('vi-VN')}đ)</span>
-                </button>
-                <button
-                  type="button"
-                  className={`chip-toggle ${paymentMethod === 'CASH' ? 'active' : ''}`}
-                  onClick={() => setPaymentMethod('CASH')}
-                  style={{ padding: '4px 10px', fontSize: '0.75rem' }}
-                >
-                  <img src={iconCoin3D} alt="Cash" style={{ width: 16, height: 16, objectFit: 'contain' }} />
-                  <span>Tiền mặt</span>
-                </button>
-              </div>
-            </div>
+            {effectiveRideStep === 'LOCATION' && (
+              <>
+                <div className="card-header" style={{ marginBottom: '14px' }}>
+                  <div className="card-title" style={{ fontSize: '1.08rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    {deliveryMode ? (
+                      <>
+                        <img src={iconExpress3D} alt="Express" style={{ width: 22, height: 22, objectFit: 'contain' }} />
+                        <span>Giao hàng</span>
+                      </>
+                    ) : scheduledRide ? (
+                      <>
+                        <img src={iconRideLater3D} alt="Ride Later" style={{ width: 22, height: 22, objectFit: 'contain' }} />
+                        <span>Đặt lịch đón</span>
+                      </>
+                    ) : (
+                      <>
+                        <img src={iconBike3D} alt="Bike" style={{ width: 22, height: 22, objectFit: 'contain' }} />
+                        <span>Đặt xe</span>
+                      </>
+                    )}
+                  </div>
+                  <span className="oop-tag" style={{ fontWeight: 700 }}>
+                    {routeInfo.distance_km} km • {routeInfo.duration_minutes}p
+                  </span>
+                </div>
 
-            {/* CẢNH BÁO SỐ DƯ VÍ KHÔNG ĐỦ */}
-            {paymentMethod === 'WALLET' && walletBalance < (currentVehicleEstimate?.finalFare || 0) && (
-              <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: '12px', padding: '10px 14px', margin: '8px 0', color: '#b91c1c', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <AlertTriangle className="w-4 h-4 text-red-500 flex-shrink-0" />
-                <span>Số dư ví không đủ ({Math.max(0, walletBalance).toLocaleString('vi-VN')} đ / {(currentVehicleEstimate?.finalFare || 0).toLocaleString('vi-VN')} đ). Hãy nạp thêm hoặc đổi sang Tiền mặt.</span>
-              </div>
+                {/* LỊCH HẸN ĐÓN (RIDE LATER SCHEDULE PICKER) */}
+                {scheduledRide && (
+                  <div
+                    style={{
+                      background: 'linear-gradient(135deg, #f0fdf4 0%, #ecfeff 100%)',
+                      border: '1.5px solid #86efac',
+                      borderRadius: '14px',
+                      padding: '12px 14px',
+                      marginBottom: '12px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '0.88rem', color: '#166534' }}>
+                        <Calendar className="w-4 h-4" />
+                        <span>Thời gian đón hẹn trước</span>
+                      </div>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#047857', background: '#d1fae5', padding: '2px 8px', borderRadius: '999px' }}>
+                        {scheduleTime || '--:--'} • {scheduleDate ? scheduleDate.split('-').reverse().join('/') : '--/--/----'}
+                      </span>
+                    </div>
+
+                    <div className="grid-2" style={{ gap: '10px', marginBottom: '10px' }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                          Ngày đón
+                        </label>
+                        <input
+                          type="date"
+                          value={scheduleDate}
+                          min={new Date().toISOString().slice(0, 10)}
+                          onChange={(e) => setScheduleDate(e.target.value)}
+                          style={{
+                            width: '100%',
+                            padding: '8px 10px',
+                            borderRadius: '10px',
+                            border: '1px solid #bbf7d0',
+                            background: '#ffffff',
+                            fontSize: '0.85rem',
+                            fontWeight: 600,
+                            color: '#0f172a',
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                          Giờ đón dự kiến
+                        </label>
+                        <input
+                          type="time"
+                          value={scheduleTime}
+                          onChange={(e) => setScheduleTime(e.target.value)}
+                          style={{
+                            width: '100%',
+                            padding: '8px 10px',
+                            borderRadius: '10px',
+                            border: '1px solid #bbf7d0',
+                            background: '#ffffff',
+                            fontSize: '0.85rem',
+                            fontWeight: 600,
+                            color: '#0f172a',
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                      {[
+                        {
+                          label: '+30 phút',
+                          apply: () => {
+                            const d = new Date(Date.now() + 30 * 60000);
+                            setScheduleDate(d.toISOString().slice(0, 10));
+                            setScheduleTime(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
+                          },
+                        },
+                        {
+                          label: '+1 giờ',
+                          apply: () => {
+                            const d = new Date(Date.now() + 60 * 60000);
+                            setScheduleDate(d.toISOString().slice(0, 10));
+                            setScheduleTime(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
+                          },
+                        },
+                        {
+                          label: '07:30 sáng mai',
+                          apply: () => {
+                            const d = new Date();
+                            d.setDate(d.getDate() + 1);
+                            setScheduleDate(d.toISOString().slice(0, 10));
+                            setScheduleTime('07:30');
+                          },
+                        },
+                        {
+                          label: '18:00 chiều nay',
+                          apply: () => {
+                            setScheduleDate(new Date().toISOString().slice(0, 10));
+                            setScheduleTime('18:00');
+                          },
+                        },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={preset.apply}
+                          style={{
+                            fontSize: '0.72rem',
+                            fontWeight: 600,
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            border: '1px solid #86efac',
+                            background: '#ffffff',
+                            color: '#15803d',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          🕒 {preset.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                        Ghi chú cho tài xế đặt lịch (tuỳ chọn)
+                      </label>
+                      <input
+                        type="text"
+                        value={scheduleNotes}
+                        onChange={(e) => setScheduleNotes(e.target.value)}
+                        placeholder="VD: Đón tại cổng chính, có 2 vali lớn..."
+                        style={{
+                          width: '100%',
+                          padding: '8px 10px',
+                          borderRadius: '10px',
+                          border: '1px solid #bbf7d0',
+                          background: '#ffffff',
+                          fontSize: '0.84rem',
+                          color: '#0f172a',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* LOCATION CONNECTED STOPS (COMPACT PROFESSIONAL PICKER) */}
+                <div className="location-connect-card">
+                  <div className="location-connect-grid">
+                    <div className="location-stops-col">
+                      <div className="stop-connector-line" />
+                      <div className="location-stop-row">
+                        <div className="stop-indicator pickup" />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <AddressSearchInput
+                            label="Điểm đón"
+                            currentLocation={pickupObj}
+                            onSelectLocation={(loc) => handleSelectSearchedLocation('PICKUP', loc)}
+                            placeholder="Điểm đón..."
+                            disabled={false}
+                            accentColor="#00b14f"
+                            themeMode={themeMode}
+                            extraActionBtn={
+                              <button
+                                type="button"
+                                className="address-inline-action-btn"
+                                onClick={handleGetRealGpsLocation}
+                                disabled={isLocatingGps}
+                                title="Lấy vị trí GPS hiện tại"
+                                aria-label="Lấy vị trí GPS hiện tại"
+                              >
+                                <Navigation className={`w-3.5 h-3.5 ${isLocatingGps ? 'animate-spin text-emerald-600' : 'text-emerald-600'}`} />
+                              </button>
+                            }
+                            onStartMapPick={() => {
+                              setMapPickingTarget(mapPickingTarget === 'PICKUP' ? null : 'PICKUP');
+                            }}
+                            isMapPickingActive={mapPickingTarget === 'PICKUP'}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="location-stop-row">
+                        <div className="stop-indicator dropoff" />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <AddressSearchInput
+                            label="Điểm đến"
+                            currentLocation={dropoffObj}
+                            onSelectLocation={(loc) => handleSelectSearchedLocation('DROPOFF', loc)}
+                            placeholder="Điểm đến..."
+                            disabled={false}
+                            accentColor="#e11d48"
+                            themeMode={themeMode}
+                            onStartMapPick={() => {
+                              setMapPickingTarget(mapPickingTarget === 'DROPOFF' ? null : 'DROPOFF');
+                            }}
+                            isMapPickingActive={mapPickingTarget === 'DROPOFF'}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn-swap-location"
+                      onClick={handleSwapLocations}
+                      title="Đổi điểm đón và điểm đến"
+                      aria-label="Đổi điểm"
+                    >
+                      <ArrowUpDown className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="quick-destination-chips" style={{ marginTop: '8px' }}>
+                    {[
+                      { name: 'Bến Thành', id: 'ben-thanh' },
+                      { name: 'Landmark 81', id: 'landmark-81' },
+                      { name: 'Tân Sơn Nhất', id: 'tan-son-nhat' },
+                      { name: 'ĐH KHTN', id: 'dh-khtn' },
+                      { name: 'Nguyễn Huệ', id: 'nguyen-hue' }
+                    ].map((q) => (
+                      <button
+                        key={q.id}
+                        type="button"
+                        className="quick-destination-chip"
+                        onClick={() => {
+                          const targetLoc = locationsList.find((l) => l.id === q.id) || HCMC_GAZETTEER.find((g) => g.id === q.id);
+                          if (targetLoc) {
+                            handleSelectSearchedLocation('DROPOFF', targetLoc);
+                          }
+                        }}
+                      >
+                        <span>{q.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn-primary ride-submit-btn"
+                  style={{
+                    background: deliveryMode ? '#f97316' : scheduledRide ? '#3b82f6' : '#00b14f',
+                    borderColor: deliveryMode ? '#f97316' : scheduledRide ? '#3b82f6' : '#00b14f'
+                  }}
+                  onClick={() => {
+                    if (pickupId === dropoffId) {
+                      alert('Điểm đón và điểm đến cần khác nhau.');
+                      return;
+                    }
+                    setMapPickingTarget(null);
+                    setRideBookingStep('VEHICLE');
+                  }}
+                >
+                  Tiếp tục &rarr; Chọn xe
+                </button>
+              </>
             )}
 
-            {/* BOOK BUTTON / RIDE ACTION */}
-            {rideStage === 'IDLE' || rideStage === 'COMPLETED' ? (
-              <div style={{ position: 'relative', height: '54px', margin: '12px 0 8px', borderRadius: '14px', overflow: 'hidden' }}>
-                <FlyingButton
-                  theme={themeMode}
-                  size="medium"
-                  altitude={25}
-                  hoverTime={1.5}
-                  jets={2}
-                  thrusters
-                  trigger="click"
-                  carryCursor={false}
-                  smoke={0.25}
-                  turbulence={0.5}
-                  wobble={0.5}
-                  ramp={false}
-                  thrustColor={deliveryMode ? "#f97316" : scheduledRide ? "#3b82f6" : (themeMode === 'dark' ? "#3ef09a" : "#00b14f")}
-                  smokeColor={themeMode === 'dark' ? "#333333" : "#eef1f6"}
+            {effectiveRideStep === 'VEHICLE' && (
+              <>
+                <div className="card-header" style={{ marginBottom: '12px' }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '6px 10px', fontSize: '0.82rem' }}
+                    onClick={() => setRideBookingStep('LOCATION')}
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>Đổi điểm</span>
+                  </button>
+                  <span className="oop-tag" style={{ fontWeight: 700 }}>
+                    {routeInfo.distance_km} km • {routeInfo.duration_minutes}p
+                  </span>
+                </div>
+
+                <div className="info-box" style={{ marginBottom: '12px', padding: '10px 12px', fontSize: '0.82rem' }}>
+                  <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 600 }}>
+                    🟢 {pickupObj?.name}
+                  </div>
+                  <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 600, marginTop: '4px' }}>
+                    🔴 {dropoffObj?.name}
+                  </div>
+                </div>
+
+                {/* TOGGLES: WEATHER & PEAK HOUR */}
+                <div className="toggle-row" style={{ marginTop: '0', marginBottom: '12px' }}>
+                  <button
+                    type="button"
+                    className={`chip-toggle ${weather === 'RAIN' ? 'active' : ''}`}
+                    onClick={() => setWeather(weather === 'RAIN' ? 'CLEAR' : 'RAIN')}
+                  >
+                    <img src={iconRain3D} alt="Rain" style={{ width: 18, height: 18, objectFit: 'contain' }} />
+                    <span>Trời mưa (x1.25)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip-toggle ${isPeakHour ? 'active' : ''}`}
+                    onClick={() => setIsPeakHour(!isPeakHour)}
+                  >
+                    <img src={iconFire3D} alt="Fire" style={{ width: 18, height: 18, objectFit: 'contain' }} />
+                    <span>Giờ cao điểm (x1.2)</span>
+                  </button>
+                </div>
+
+                {/* VOUCHER PICKER */}
+                <div className="form-group" style={{ marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <label className="form-label" style={{ marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <img src={iconGift3D} alt="Voucher" style={{ width: 16, height: 16, objectFit: 'contain' }} />
+                      <span>Ưu đãi & Voucher</span>
+                    </label>
+                    {selectedVoucherCode && (
+                      <span style={{ fontSize: '0.72rem', color: '#00b14f', fontWeight: 700 }}>
+                        Đã áp {selectedVoucherCode}
+                      </span>
+                    )}
+                  </div>
+                  <select
+                    className="form-select"
+                    value={selectedVoucherCode}
+                    onChange={(e) => setSelectedVoucherCode(e.target.value)}
+                  >
+                    <option value="">Không dùng mã ưu đãi</option>
+                    {vouchers.map((v) => (
+                      <option key={v.code} value={v.code}>
+                        {v.code} — {v.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* VEHICLE PICKER PRO */}
+                <div className="form-label" style={{ marginBottom: '8px' }}>Chọn phương tiện</div>
+                <div className="vehicle-grid-pro">
+                  {fareEstimates.slice(0, 4).map((est) => {
+                    const isSelected = selectedVehicleCode === est.vehicleCode;
+                    const originalFare = Math.round(est.finalFare + (est.voucherDiscount || 0));
+                    return (
+                      <div
+                        key={est.vehicleCode}
+                        className={`vehicle-card-pro ${isSelected ? 'selected' : ''}`}
+                        onClick={() => setSelectedVehicleCode(est.vehicleCode)}
+                      >
+                        <div className="vehicle-pro-left">
+                          <div className="vehicle-pro-icon-box" style={{ background: 'transparent' }}>
+                            {est.vehicleCode === 'BIKE' && <img src={iconBike3D} alt="Bike" style={{ width: 32, height: 32, objectFit: 'contain' }} />}
+                            {est.vehicleCode === 'CAR_4' && <img src={iconCar3D} alt="Car 4" style={{ width: 34, height: 34, objectFit: 'contain' }} />}
+                            {est.vehicleCode === 'CAR_7' && <img src={iconCar3D} alt="Car 7" style={{ width: 34, height: 34, objectFit: 'contain' }} />}
+                            {est.vehicleCode === 'LUXURY' && <img src={iconCrown3D} alt="Luxury" style={{ width: 30, height: 30, objectFit: 'contain' }} />}
+                          </div>
+                          <div className="vehicle-pro-info">
+                            <h4>
+                              <span>{est.vehicleName}</span>
+                              <span className="vehicle-eta-badge">{est.etaMinutes || '2 phút'}</span>
+                            </h4>
+                            <div className="price-sub" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <span>{est.capacity} chỗ</span>
+                              <span>•</span>
+                              <span>Đón tận nơi</span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="vehicle-pro-pricing">
+                          <div className="price-pro-main">{est.finalFare.toLocaleString('vi-VN')} đ</div>
+                          {est.voucherDiscount > 0 && (
+                            <div className="price-pro-original">{originalFare.toLocaleString('vi-VN')} đ</div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* PAYMENT METHOD SELECTOR */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', background: 'var(--bg-subtle)', padding: '8px 12px', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
+                  <span className="price-sub" style={{ fontWeight: 600 }}>Thanh toán</span>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      type="button"
+                      className={`chip-toggle ${paymentMethod === 'WALLET' ? 'active' : ''}`}
+                      onClick={() => setPaymentMethod('WALLET')}
+                      style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                    >
+                      <img src={iconWallet3D} alt="Wallet" style={{ width: 16, height: 16, objectFit: 'contain' }} />
+                      <span>Ví ({walletBalance.toLocaleString('vi-VN')}đ)</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`chip-toggle ${paymentMethod === 'CASH' ? 'active' : ''}`}
+                      onClick={() => setPaymentMethod('CASH')}
+                      style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                    >
+                      <img src={iconCoin3D} alt="Cash" style={{ width: 16, height: 16, objectFit: 'contain' }} />
+                      <span>Tiền mặt</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* CẢNH BÁO SỐ DƯ VÍ KHÔNG ĐỦ */}
+                {paymentMethod === 'WALLET' && walletBalance < (currentVehicleEstimate?.finalFare || 0) && (
+                  <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: '12px', padding: '10px 14px', margin: '8px 0', color: '#b91c1c', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertTriangle className="w-4 h-4 text-red-500 flex-shrink-0" />
+                    <span>Số dư ví không đủ ({Math.max(0, walletBalance).toLocaleString('vi-VN')} đ / {(currentVehicleEstimate?.finalFare || 0).toLocaleString('vi-VN')} đ). Hãy nạp thêm hoặc đổi sang Tiền mặt.</span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  className="btn-primary ride-submit-btn"
+                  style={{
+                    background: deliveryMode ? '#f97316' : scheduledRide ? '#3b82f6' : '#00b14f',
+                    borderColor: deliveryMode ? '#f97316' : scheduledRide ? '#3b82f6' : '#00b14f'
+                  }}
                   onClick={handleBookRide}
                 >
-                  {deliveryMode ? '🚀 Đặt giao hàng ngay' : scheduledRide ? '📅 Xác nhận đặt lịch' : '🚀 Đặt xe ngay'} • {currentVehicleEstimate?.finalFare?.toLocaleString('vi-VN') || 0} đ
-                </FlyingButton>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  type="button"
-                  className="uiv-btn-danger"
-                  style={{ flex: 1 }}
-                  onClick={handleCancelRide}
-                >
-                  <X className="w-4 h-4" />
-                  <span>Hủy chuyến</span>
+                  {deliveryMode ? 'Đặt giao hàng' : scheduledRide ? 'Xác nhận đặt lịch' : 'Đặt xe'} • {currentVehicleEstimate?.finalFare?.toLocaleString('vi-VN') || 0} đ
                 </button>
-                <button
-                  type="button"
-                  className="uiv-btn-forward"
-                  style={{ flex: 1.2 }}
-                  onClick={handleManualSkipStage}
-                  title="Tua nhanh sang bước kế tiếp để kiểm tra trải nghiệm"
-                >
-                  <FastForward className="w-4 h-4" />
-                  <span>Tua bước tiếp</span>
-                </button>
-              </div>
+              </>
             )}
           </div>
+          )}
 
-          {/* CỘT PHẢI: BẢN ĐỒ TOÀN CẢNH & KHUNG THÔNG BÁO TÁCH RIÊNG (100% KHÔNG BỊ CHE BẢN ĐỒ) */}
+          {/* CỘT PHẢI: BẢN ĐỒ TOÀN CẢNH & KHUNG THEO DÕI HÀNH TRÌNH (BƯỚC 3) */}
           <div className="ride-right-panel" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {/* 1. BẢN ĐỒ TOÀN CẢNH (HOÀN TOÀN TRỐNG TRẢI, RÕ RÀNG 100%) */}
+            {isTrackingStep && (
+              <div className="tracking-multi-bar">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '6px 12px', fontSize: '0.8rem', fontWeight: 700 }}
+                  onClick={() => {
+                    setFocusedCustomerRideId(null);
+                    setRideBookingStep('LOCATION');
+                  }}
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Đặt thêm cuốc</span>
+                </button>
+
+                {customerRides.length > 1 && (
+                  <div className="tracking-ride-chips">
+                    {customerRides.map((r, idx) => {
+                      const meta = getRideStageMeta(r.stage);
+                      const isSel = r.ride_id === trackedRide?.ride_id;
+                      return (
+                        <button
+                          key={r.ride_id}
+                          type="button"
+                          className={`tracking-ride-chip ${isSel ? 'active' : ''}`}
+                          onClick={() => {
+                            customerMapUserInteractedRef.current = false;
+                            customerMapViewportKeyRef.current = '';
+                            setFocusedCustomerRideId(r.ride_id);
+                          }}
+                        >
+                          <span style={{ width: 7, height: 7, borderRadius: '50%', background: meta.color }} />
+                          <span>#{customerRides.length - idx} {(r.dropoffName || '').split(',')[0]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 1. BẢN ĐỒ TOÀN CẢNH */}
             <div className="ride-map-wrapper" style={{ position: 'relative' }}>
               <div ref={mapContainerRef} className="leaflet-map-hero" />
-              {mapPickingTarget && (
+              {mapPickingTarget && !isTrackingStep && (
                 <div className="map-picker-floating-banner">
                   <Compass className="w-4 h-4 animate-spin text-emerald-400" />
                   <span>
@@ -3226,97 +4864,111 @@ Quy tắc giao tiếp:
               )}
             </div>
 
-            {/* 2. KHUNG THÔNG BÁO TIẾN TRÌNH CHUYẾN ĐI (TÁCH BIỆT HOÀN TOÀN BÊN DƯỚI) */}
-            {rideStage !== 'IDLE' && (
+            {isTrackingStep && (
+              <div className="map-gps-legend">
+                <span className="map-gps-legend-item">
+                  <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#2563eb' }} />
+                  <span>Định vị của bạn</span>
+                </span>
+                <span className="map-gps-legend-item">
+                  <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#00b14f' }} />
+                  <span>Tài xế</span>
+                </span>
+                <span className="map-gps-legend-item">
+                  <span style={{ width: 9, height: 9, borderRadius: '2px', background: '#e11d48' }} />
+                  <span>Điểm đến</span>
+                </span>
+              </div>
+            )}
+
+            {/* 2. KHUNG THEO DÕI HÀNH TRÌNH CHUYẾN ĐI */}
+            {trackedRide && (
               <div className="hud-standalone-card">
-                {/* TOP ROW: STATE BADGE + METRICS */}
                 <div className="hud-top-row">
                   <div>
-                    {rideStage === 'SEARCHING' && (
+                    {trackedStage === 'SEARCHING' && (
                       <span className="hud-state-tag searching" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                         <Radar className="w-4 h-4 animate-spin text-blue-600" />
-                        <span>Giai đoạn 1: Đang quét tìm tài xế gần bạn nhất...</span>
+                        <span>Đang tìm tài xế...</span>
                       </span>
                     )}
-                    {rideStage === 'ARRIVING' && (
+                    {trackedStage === 'ARRIVING' && (
                       <span className="hud-state-tag arriving" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                         <Bike className="w-4 h-4 text-amber-600" />
-                        <span>Giai đoạn 2: Tài xế đang đến điểm đón (~{Math.max(1, 22 - approachStep)}s)</span>
+                        <span>Tài xế đang đến đón</span>
                       </span>
                     )}
-                    {rideStage === 'ARRIVED' && (
+                    {trackedStage === 'ARRIVED' && (
                       <span className="hud-state-tag arriving" style={{ background: '#ecfdf5', color: '#00b14f', borderColor: '#a7f3d0', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                         <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        <span>Giai đoạn 3: Tài xế đã đến điểm đón! Đưa mã OTP để lên xe</span>
+                        <span>Tài xế đã đến</span>
                       </span>
                     )}
-                    {rideStage === 'IN_PROGRESS' && (
+                    {trackedStage === 'IN_PROGRESS' && (
                       <span className="hud-state-tag in-progress" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                         <Route className="w-4 h-4 text-emerald-600 animate-pulse" />
-                        <span>Giai đoạn 4: Đang di chuyển đến điểm đến ({Math.round(((driverStepIndex + 1) / (routeInfo.polyline?.length || 42)) * 100)}%)</span>
+                        <span>Đang di chuyển</span>
                       </span>
                     )}
-                    {rideStage === 'COMPLETED' && (
+                    {trackedStage === 'COMPLETED' && (
                       <span className="hud-state-tag completed" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                         <Award className="w-4 h-4 text-emerald-600" />
-                        <span>Hoàn thành: Bạn đã đến nơi an toàn!</span>
+                        <span>Hoàn thành</span>
                       </span>
                     )}
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    {rideStage === 'IN_PROGRESS' && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    {(trackedRide.scheduledLabel || trackedRide.scheduledAt) && (
+                      <span className="metric-pill" style={{ background: '#ecfdf5', color: '#166534', border: '1px solid #86efac', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                        <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Hẹn đón: <strong>{trackedRide.scheduledLabel || new Date(trackedRide.scheduledAt).toLocaleString('vi-VN')}</strong></span>
+                      </span>
+                    )}
+                    {trackedStage === 'IN_PROGRESS' && (
                       <span className="metric-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
                         <Zap className="w-3.5 h-3.5 text-amber-500" />
-                        <span>Tốc độ: <strong>{currentSpeedKmh} km/h</strong></span>
+                        <span>Tốc độ: <strong>{trackedRide.currentSpeedKmh || 0} km/h</strong></span>
                       </span>
                     )}
                     <span className="metric-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
                       <Compass className="w-3.5 h-3.5 text-blue-500" />
-                      <span>Hướng: <strong>{driverBearing}°</strong></span>
+                      <span>Hướng: <strong>{trackedRide.driverBearing || 0}°</strong></span>
                     </span>
                   </div>
                 </div>
 
-                {/* PROGRESS BAR & LOADER FOR SEARCHING */}
-                {rideStage === 'SEARCHING' && (
-                  <>
-                  {!isSimulationMode && (
-                    <div style={{ margin: '8px 0', padding: '10px 14px', background: 'rgba(0, 177, 79, 0.08)', borderRadius: '12px', border: '1px solid rgba(0, 177, 79, 0.25)', fontSize: '0.82rem' }}>
-                      <div style={{ fontWeight: 700, color: '#00b14f', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '3px' }}>
-                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#00b14f', display: 'inline-block' }} />
-                        <span>ĐANG KẾT NỐI TÀI XẾ THỰC TẾ TRỰC TUYẾN (LIVE MODE)</span>
-                      </div>
-                      <div style={{ color: themeMode === 'dark' ? '#cbd5e1' : '#475569', lineHeight: 1.4 }}>
-                        Tín hiệu cuốc xe đã phát đi qua Event Bus. Mở thêm 1 tab đăng nhập vai trò <strong>Tài xế (HUD)</strong> để nhận cuốc thực tế, hoặc gạt sang <strong>Giả lập</strong> trên thanh tiêu đề để tự động ghép đôi tài xế mẫu.
-                      </div>
+                {/* TÓM TẮT LỘ TRÌNH & GIÁ CƯỚC CHUYẾN ĐANG THEO DÕI */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '10px 12px', borderRadius: '10px', background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', margin: '10px 0', fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <strong>{trackedRide.pickupName}</strong> &rarr; <strong>{trackedRide.dropoffName}</strong>
+                  </div>
+                  <div style={{ fontWeight: 800, color: '#00b14f', whiteSpace: 'nowrap' }}>
+                    {trackedRide.vehicleName || 'Xe đã chọn'} • {(trackedRide.fare || 0).toLocaleString('vi-VN')} đ
+                  </div>
+                </div>
+
+                {/* PROGRESS BAR FOR SEARCHING */}
+                {trackedStage === 'SEARCHING' && (
+                  <div style={{ margin: '8px 0' }}>
+                    <div style={{ height: '6px', background: '#e2e8f0', borderRadius: '99px', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          height: '100%',
+                          width: '65%',
+                          background: 'linear-gradient(90deg, #3b82f6, #00b14f)',
+                          transition: 'width 0.4s ease'
+                        }}
+                      />
                     </div>
-                  )}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginTop: '6px' }}>
-                    <div style={{ flex: 1, minWidth: '220px' }}>
-                      <div style={{ height: '6px', background: '#e2e8f0', borderRadius: '99px', overflow: 'hidden' }}>
-                        <div
-                          style={{
-                            height: '100%',
-                            width: `${searchProgress}%`,
-                            background: 'linear-gradient(90deg, #3b82f6, #00b14f)',
-                            transition: 'width 0.4s ease'
-                          }}
-                        />
-                      </div>
-                      <div className="price-sub" style={{ marginTop: '4px' }}>
-                        Đang quét 4 tài xế trong bán kính 1km xung quanh {(locationsList.find((l) => l.id === pickupId) || locationsList[0]).name.split(',')[0]}...
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <Loader text="searching" />
+                    <div className="price-sub" style={{ marginTop: '6px' }}>
+                      Đang kết nối tài xế quanh {(trackedRide.pickupName || '').split(',')[0]}...
                     </div>
                   </div>
-                  </>
                 )}
 
-                {/* DRIVER INFO & ACTIONS (ARRIVING / ARRIVED / IN_PROGRESS) */}
-                {(rideStage === 'ARRIVING' || rideStage === 'ARRIVED' || rideStage === 'IN_PROGRESS' || rideStage === 'COMPLETED') && (
+                {/* DRIVER INFO & ACTIONS (ARRIVING / ARRIVED / IN_PROGRESS / COMPLETED) */}
+                {(trackedStage === 'ARRIVING' || trackedStage === 'ARRIVED' || trackedStage === 'IN_PROGRESS' || trackedStage === 'COMPLETED') && (
                   <div className="driver-sheet-card">
                     <div className="driver-sheet-left">
                       <div className="driver-avatar-circle">
@@ -3326,15 +4978,15 @@ Quy tắc giao tiếp:
                         </div>
                       </div>
                       <div>
-                        <div style={{ fontWeight: 700, fontSize: '0.94rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <span>{assignedDriverInfo?.name || activeRide?.driver?.name || 'Trần Minh Tài'}</span>
+                        <div style={{ fontWeight: 700, fontSize: '0.94rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span>{trackedRide.driver?.name || 'Trần Minh Tài'}</span>
                           <span style={{ fontSize: '0.76rem', color: '#f59e0b', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
                             <img src={iconStar3D} alt="Rating" style={{ width: 14, height: 14, objectFit: 'contain' }} /> 4.98 (1.4k+)
                           </span>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
-                          <span className="license-plate-vn">{assignedDriverInfo?.plate || activeRide?.driver?.license_plate || '59-X3 888.99'}</span>
-                          <span className="price-sub">{assignedDriverInfo?.vehicle || activeRide?.driver?.vehicle || 'Honda SH 150i ABS'}</span>
+                          <span className="license-plate-vn">{trackedRide.driver?.plate || trackedRide.driver?.license_plate || '59-X3 888.99'}</span>
+                          <span className="price-sub">{trackedRide.driver?.vehicle || 'Honda SH 150i ABS'}</span>
                         </div>
                       </div>
                     </div>
@@ -3343,7 +4995,7 @@ Quy tắc giao tiếp:
                       <button
                         type="button"
                         className="btn-icon-action"
-                        onClick={() => alert(`Đang kết nối cuộc gọi thoại với tài xế ${assignedDriverInfo?.name || 'Trần Minh Tài'}...`)}
+                        onClick={() => alert(`Đang kết nối cuộc gọi thoại với tài xế ${trackedRide.driver?.name || 'Trần Minh Tài'}...`)}
                         title="Gọi điện cho tài xế"
                       >
                         <Phone className="w-4 h-4 text-emerald-600" />
@@ -3351,10 +5003,22 @@ Quy tắc giao tiếp:
                       <button
                         type="button"
                         className="btn-icon-action"
-                        onClick={() => handleSendAiChat(`Tài xế đang ở đâu rồi?`)}
+                        style={{ position: 'relative' }}
+                        onClick={() =>
+                          handleOpenRideChat({
+                            rideId: trackedRide.ride_id,
+                            partnerName: trackedRide.driver?.name || 'Tài xế RideEat',
+                            partnerRole: 'DRIVER',
+                            pickupName: trackedRide.pickupName,
+                            dropoffName: trackedRide.dropoffName
+                          })
+                        }
                         title="Nhắn tin với tài xế"
                       >
                         <MessageSquare className="w-4 h-4 text-blue-600" />
+                        {(unreadChatMap[trackedRide.ride_id] || 0) > 0 && (
+                          <span className="unread-chat-badge">{unreadChatMap[trackedRide.ride_id]}</span>
+                        )}
                       </button>
                       <button
                         type="button"
@@ -3371,37 +5035,17 @@ Quy tắc giao tiếp:
                   </div>
                 )}
 
-                {/* OTP BOX (WHEN ARRIVED OR ARRIVING) */}
-                {(rideStage === 'ARRIVING' || rideStage === 'ARRIVED') && activeRide?.otp_code && (
-                  <div className="otp-display-box">
-                    <div>
-                      <div style={{ fontSize: '0.78rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.5px', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                        <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>MÃ OTP XÁC NHẬN LÊN XE</span>
-                      </div>
-                      <div style={{ fontSize: '0.82rem', color: '#cbd5e1', marginTop: '2px' }}>
-                        Cung cấp cho tài xế trước khi khởi hành
-                      </div>
-                    </div>
-                    <div className="otp-digit-group">
-                      {activeRide.otp_code.split('').map((ch, idx) => (
-                        <div key={idx} className="otp-digit">{ch}</div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
                 {/* 5-STEP TIMELINE STEPPER */}
                 <div className="stepper-timeline">
                   {[
                     { key: 'REQUESTED', label: '1. Quét tìm xe' },
                     { key: 'ARRIVING', label: '2. Xe đến đón' },
-                    { key: 'ARRIVED', label: '3. Lên xe (OTP)' },
+                    { key: 'ARRIVED', label: '3. Xe đã đến' },
                     { key: 'IN_PROGRESS', label: '4. Đang di chuyển' },
                     { key: 'COMPLETED', label: '5. Hoàn thành' }
                   ].map((step, idx) => {
                     const stagesOrder = ['SEARCHING', 'ARRIVING', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED'];
-                    const currentStageIdx = stagesOrder.indexOf(rideStage);
+                    const currentStageIdx = stagesOrder.indexOf(trackedStage);
                     const isDone = currentStageIdx > idx;
                     const isActive = currentStageIdx === idx;
                     return (
@@ -3412,23 +5056,82 @@ Quy tắc giao tiếp:
                     );
                   })}
                 </div>
+
+                {/* TRACKING FOOTER ACTION */}
+                <div style={{ marginTop: '14px' }}>
+                  {trackedStage !== 'COMPLETED' ? (
+                    <button
+                      type="button"
+                      className="uiv-btn-danger"
+                      style={{ width: '100%' }}
+                      onClick={() => handleCancelCustomerRide(trackedRide.ride_id)}
+                    >
+                      <X className="w-4 h-4" />
+                      <span>Hủy chuyến</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-primary ride-submit-btn"
+                      onClick={() => {
+                        setCustomerRides((prev) => prev.filter((r) => r.ride_id !== trackedRide.ride_id));
+                        setFocusedCustomerRideId(null);
+                        setRideBookingStep('LOCATION');
+                      }}
+                    >
+                      Đặt chuyến mới
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* MÀN HÌNH KHÁCH HÀNG: ĐẶT ĐỒ ĂN */}
+      {/* MÀN HÌNH KHÁCH HÀNG: ĐẶT ĐỒ ĂN (CHỈ HIỆN THỰC ĐƠN) */}
       {activeTab === 'FOOD' && (
-        <div className="grid-2">
+        <div>
           <div className="card">
             <div className="card-header">
               <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Store className="w-5 h-5 text-emerald-600" />
-                <span>Thực đơn & Quán ăn</span>
+                <span>Đặt đồ ăn</span>
               </div>
-              <span className="oop-tag">{restaurants.length} đối tác quán</span>
+              <button
+                type="button"
+                className={cart.length > 0 ? 'btn-primary' : 'btn-secondary'}
+                onClick={() => setActiveTab('CART')}
+                style={{ padding: '7px 14px', fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>Giỏ hàng ({cart.reduce((s, i) => s + i.quantity, 0)})</span>
+              </button>
             </div>
+
+            {activeFoodOrder && activeFoodOrder.state !== 'DELIVERED' && (
+              <div
+                onClick={() => setActiveTab('CART')}
+                style={{
+                  marginBottom: '14px',
+                  padding: '10px 14px',
+                  borderRadius: '12px',
+                  background: themeMode === 'dark' ? 'rgba(0, 177, 79, 0.16)' : '#ecfdf5',
+                  border: themeMode === 'dark' ? '1px solid rgba(52, 211, 153, 0.4)' : '1px solid #86efac',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  cursor: 'pointer'
+                }}
+              >
+                <span style={{ fontSize: '0.84rem', fontWeight: 700, color: themeMode === 'dark' ? '#6ee7b7' : '#166534' }}>
+                  Đơn #{String(activeFoodOrder.order_id).slice(0, 8).toUpperCase()} • {FOOD_STATE_LABELS[activeFoodOrder.state] || activeFoodOrder.state}
+                </span>
+                <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#00b14f' }}>Theo dõi →</span>
+              </div>
+            )}
 
             {/* Uiverse Category Filter Chips */}
             <div className="uiv-category-scroll">
@@ -3480,7 +5183,7 @@ Quy tắc giao tiếp:
                     <Store className="w-6 h-6" />
                   </div>
                   <div>
-                    <div style={{ fontWeight: 800, fontSize: '0.98rem', color: '#0f172a' }}>
+                    <div style={{ fontWeight: 800, fontSize: '0.98rem', color: 'var(--text-primary)' }}>
                       {selectedRestaurant.name}
                     </div>
                     <div className="uiv-restaurant-meta">
@@ -3513,10 +5216,7 @@ Quy tắc giao tiếp:
             {!merchantOnline && (
               <div className="info-box" style={{ background: '#fef2f2', borderColor: '#fca5a5', marginBottom: '14px' }}>
                 <div style={{ fontWeight: 700, color: '#dc2626', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <Power className="w-4 h-4 text-red-600" /> Quán hiện đang tạm ngưng nhận đơn mới
-                </div>
-                <div className="price-sub" style={{ marginTop: '2px' }}>
-                  Chủ quán đang tạm tắt ứng dụng để chuẩn bị nguyên liệu. Bạn có thể quay lại sau ít phút hoặc chọn quán khác.
+                  <Power className="w-4 h-4 text-red-600" /> Quán tạm đóng cửa
                 </div>
               </div>
             )}
@@ -3627,176 +5327,221 @@ Quy tắc giao tiếp:
               </div>
             )}
           </div>
+        </div>
+      )}
 
+      {/* MÀN HÌNH GIỎ HÀNG & ĐƠN HÀNG ĐỒ ĂN (TRANG RIÊNG) */}
+      {activeTab === 'CART' && (
+        <div style={{ maxWidth: '720px', margin: '0 auto' }}>
           <div className="card" id="customer-cart-section">
             <div className="card-header">
-              <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <img src={iconCart3D} alt="Cart" style={{ width: 22, height: 22, objectFit: 'contain' }} />
-                <span>Giỏ hàng của bạn</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '6px 10px', fontSize: '0.82rem' }}
+                  onClick={() => setActiveTab('FOOD')}
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Thực đơn</span>
+                </button>
+                <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <img src={iconCart3D} alt="Cart" style={{ width: 22, height: 22, objectFit: 'contain' }} />
+                  <span>Giỏ hàng</span>
+                </div>
               </div>
-              <span className="oop-tag">{cart.length} món</span>
+              <span className="oop-tag">{cart.reduce((s, i) => s + i.quantity, 0)} món</span>
             </div>
 
             {cart.length === 0 ? (
-              <div className="price-sub" style={{ padding: '28px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
-                <img src={iconCart3D} alt="Cart" style={{ width: 44, height: 44, objectFit: 'contain', opacity: 0.7 }} />
-                <span style={{ fontWeight: 600, color: '#64748b' }}>Giỏ hàng đang trống. Hãy chọn món ăn từ thực đơn bên trái.</span>
-              </div>
+              !activeFoodOrder && (
+                <div className="price-sub" style={{ padding: '32px 16px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px' }}>
+                  <img src={iconCart3D} alt="Cart" style={{ width: 48, height: 48, objectFit: 'contain', opacity: 0.7 }} />
+                  <span style={{ fontWeight: 600, color: '#64748b' }}>Giỏ hàng trống</span>
+                  <button type="button" className="btn-primary" onClick={() => setActiveTab('FOOD')}>
+                    Chọn món ngay
+                  </button>
+                </div>
+              )
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '14px' }}>
-                {cart.map((item) => {
-                  const { icon, bg, border } = renderDishIcon(item.iconCode);
-                  return (
-                    <div key={item.id} className="uiv-dish-card" style={{ padding: '10px 12px', marginBottom: '4px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: 0 }}>
-                        <div className="cart-item-thumb-box">
-                          {item.image ? (
-                            <img
-                              src={item.image}
-                              alt={item.name}
-                              className="cart-item-photo"
-                              onError={(e) => {
-                                e.currentTarget.style.display = 'none';
-                                const fb = e.currentTarget.nextElementSibling;
-                                if (fb) fb.style.display = 'flex';
+              <>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '14px' }}>
+                  {cart.map((item) => {
+                    const { icon, bg, border } = renderDishIcon(item.iconCode);
+                    return (
+                      <div key={item.id} className="uiv-dish-card" style={{ padding: '10px 12px', marginBottom: '4px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: 0 }}>
+                          <div className="cart-item-thumb-box">
+                            {item.image ? (
+                              <img
+                                src={item.image}
+                                alt={item.name}
+                                className="cart-item-photo"
+                                onError={(e) => {
+                                  e.currentTarget.style.display = 'none';
+                                  const fb = e.currentTarget.nextElementSibling;
+                                  if (fb) fb.style.display = 'flex';
+                                }}
+                              />
+                            ) : null}
+                            <div
+                              style={{
+                                width: '38px',
+                                height: '38px',
+                                borderRadius: '10px',
+                                background: bg,
+                                borderColor: border,
+                                borderWidth: '1px',
+                                borderStyle: 'solid',
+                                display: item.image ? 'none' : 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0
                               }}
-                            />
-                          ) : null}
-                          <div
-                            style={{
-                              width: '38px',
-                              height: '38px',
-                              borderRadius: '10px',
-                              background: bg,
-                              borderColor: border,
-                              borderWidth: '1px',
-                              borderStyle: 'solid',
-                              display: item.image ? 'none' : 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              flexShrink: 0
-                            }}
+                            >
+                              {icon}
+                            </div>
+                          </div>
+                          <div style={{ minWidth: 0, overflow: 'hidden' }}>
+                            <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {item.name}
+                            </div>
+                            <div className="price-sub">
+                              {item.price.toLocaleString('vi-VN')}đ
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="uiv-stepper">
+                          <button
+                            type="button"
+                            className="uiv-stepper-btn"
+                            onClick={() => updateCartQty(item.id, -1)}
+                            title="Giảm 1"
                           >
-                            {icon}
-                          </div>
-                        </div>
-                        <div style={{ minWidth: 0, overflow: 'hidden' }}>
-                          <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {item.name}
-                          </div>
-                          <div className="price-sub">
-                            {item.price.toLocaleString('vi-VN')}đ / phần
-                          </div>
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="uiv-stepper-count">{item.quantity}</span>
+                          <button
+                            type="button"
+                            className="uiv-stepper-btn"
+                            onClick={() => updateCartQty(item.id, 1)}
+                            title="Tăng 1"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
                         </div>
                       </div>
+                    );
+                  })}
+                </div>
 
-                      <div className="uiv-stepper">
-                        <button
-                          type="button"
-                          className="uiv-stepper-btn"
-                          onClick={() => updateCartQty(item.id, -1)}
-                          title="Giảm 1"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="uiv-stepper-count">{item.quantity}</span>
-                        <button
-                          type="button"
-                          className="uiv-stepper-btn"
-                          onClick={() => updateCartQty(item.id, 1)}
-                          title="Tăng 1"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px', padding: '10px 12px', borderRadius: '10px', border: '1px solid var(--border-color)', background: 'var(--bg-subtle)' }}>
+                  <select
+                    className="form-select"
+                    style={{ flex: 1, minWidth: '170px', padding: '6px 10px', fontSize: '0.82rem' }}
+                    value={selectedVoucherCode}
+                    onChange={(e) => setSelectedVoucherCode(e.target.value)}
+                  >
+                    <option value="">Không dùng mã</option>
+                    {vouchers.map((v) => (
+                      <option key={v.code} value={v.code}>{v.code} — {v.title}</option>
+                    ))}
+                  </select>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      type="button"
+                      className={`chip-toggle ${paymentMethod === 'WALLET' ? 'active' : ''}`}
+                      onClick={() => setPaymentMethod('WALLET')}
+                      style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                    >
+                      Ví ({walletBalance.toLocaleString('vi-VN')}đ)
+                    </button>
+                    <button
+                      type="button"
+                      className={`chip-toggle ${paymentMethod === 'CASH' ? 'active' : ''}`}
+                      onClick={() => setPaymentMethod('CASH')}
+                      style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                    >
+                      Tiền mặt
+                    </button>
+                  </div>
+                </div>
+
+                <div className="info-box" style={{ marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                    <span className="price-sub">Tạm tính</span>
+                    <span>{cartSubtotal.toLocaleString('vi-VN')} đ</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                    <span className="price-sub">Phí giao hàng</span>
+                    <span>{deliveryFee.toLocaleString('vi-VN')} đ</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px', color: '#00b14f' }}>
+                    <span>Khuyến mãi</span>
+                    <span>-{foodDiscountResult.discountAmount.toLocaleString('vi-VN')} đ</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, paddingTop: '6px', borderTop: '1px solid var(--border-color)' }}>
+                    <span>Tổng cộng</span>
+                    <span style={{ color: '#00b14f' }}>{foodFinalTotal.toLocaleString('vi-VN')} đ</span>
+                  </div>
+                </div>
+
+                {(!activeFoodOrder || activeFoodOrder.state === 'DELIVERED') && (
+                  <>
+                    {paymentMethod === 'WALLET' && walletBalance < foodFinalTotal && (
+                      <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: '10px', padding: '8px 12px', margin: '8px 0', color: '#b91c1c', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <AlertTriangle className="w-4 h-4 text-red-500 flex-shrink-0" />
+                        <span>Số dư ví không đủ ({Math.max(0, walletBalance).toLocaleString('vi-VN')} đ / {foodFinalTotal.toLocaleString('vi-VN')} đ).</span>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    )}
+
+                    <button
+                      type="button"
+                      className="btn-primary ride-submit-btn"
+                      onClick={handlePlaceFoodOrder}
+                    >
+                      Đặt món • {foodFinalTotal.toLocaleString('vi-VN')} đ
+                    </button>
+                  </>
+                )}
+              </>
             )}
-
-            <div className="info-box" style={{ marginBottom: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                <span className="price-sub">Tạm tính:</span>
-                <span>{cartSubtotal.toLocaleString('vi-VN')} đ</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                <span className="price-sub">Phí giao hàng:</span>
-                <span>{deliveryFee.toLocaleString('vi-VN')} đ</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px', color: '#00b14f' }}>
-                <span>Khuyến mãi:</span>
-                <span>-{foodDiscountResult.discountAmount.toLocaleString('vi-VN')} đ</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, paddingTop: '6px', borderTop: '1px solid #e2e8f0' }}>
-                <span>Tổng cộng:</span>
-                <span style={{ color: '#00b14f' }}>{foodFinalTotal.toLocaleString('vi-VN')} đ</span>
-              </div>
-            </div>
-
-            {paymentMethod === 'WALLET' && walletBalance < foodFinalTotal && (
-              <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: '12px', padding: '10px 14px', margin: '8px 0', color: '#b91c1c', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <AlertTriangle className="w-4 h-4 text-red-500 flex-shrink-0" />
-                <span>Số dư ví không đủ ({Math.max(0, walletBalance).toLocaleString('vi-VN')} đ / {foodFinalTotal.toLocaleString('vi-VN')} đ). Hãy nạp thêm hoặc đổi sang Tiền mặt.</span>
-              </div>
-            )}
-
-            <div style={{ position: 'relative', height: '54px', margin: '12px 0 8px', borderRadius: '14px', overflow: 'hidden' }}>
-              <FlyingButton
-                theme={themeMode}
-                size="medium"
-                altitude={25}
-                hoverTime={1.5}
-                jets={2}
-                thrusters
-                trigger="click"
-                carryCursor={false}
-                smoke={0.25}
-                turbulence={0.5}
-                wobble={0.5}
-                ramp={false}
-                thrustColor="#ff5722"
-                smokeColor={themeMode === 'dark' ? "#333333" : "#fbe9e7"}
-                onClick={handlePlaceFoodOrder}
-              >
-                🔥 Đặt món nóng ngay • {foodFinalTotal.toLocaleString('vi-VN')} đ
-              </FlyingButton>
-            </div>
 
             {activeFoodOrder && (
               <div className="info-box" style={{ marginTop: '14px' }}>
-                {!isSimulationMode && activeFoodOrder.state !== 'DELIVERED' && (
-                  <div style={{ marginBottom: '10px', padding: '10px 14px', background: 'rgba(59, 130, 246, 0.08)', borderRadius: '12px', border: '1px solid rgba(59, 130, 246, 0.25)', fontSize: '0.82rem' }}>
-                    <div style={{ fontWeight: 700, color: '#2563eb', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '3px' }}>
-                      <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#3b82f6', display: 'inline-block' }} />
-                      <span>ĐÃ GỬI ĐƠN SANG QUÁN ĂN THỰC TẾ (LIVE MODE)</span>
-                    </div>
-                    <div style={{ color: themeMode === 'dark' ? '#cbd5e1' : '#475569', lineHeight: 1.4 }}>
-                      Chủ quán đang xem đơn trên bảng Kanban. Khi quán bấm "Nhận đơn", "Nấu món" hoặc "Giao hàng", trạng thái đơn của bạn sẽ cập nhật theo thời gian thực!
-                    </div>
-                  </div>
-                )}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <div>
-                    <strong>Đơn hàng: {activeFoodOrder.order_id}</strong>
-                    <div className="price-sub">Tài xế giao: {activeFoodOrder.shipper?.name || 'Nguyễn Văn Minh'}</div>
+                    <strong>Đơn #{String(activeFoodOrder.order_id).slice(0, 8).toUpperCase()}</strong>
+                    <div className="price-sub">
+                      {activeFoodOrder.shipper?.name
+                        ? `Tài xế: ${activeFoodOrder.shipper.name}${activeFoodOrder.shipper.plate ? ` (${activeFoodOrder.shipper.plate})` : ''}`
+                        : 'Đang chờ quán & tài xế...'}
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    {activeFoodOrder.state !== 'DELIVERED' && (
-                      <Loader text="cooking" />
+                  <span className="oop-tag">
+                    {activeFoodOrder.state === 'DELIVERED' ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#00b14f' }}>
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Đã giao
+                      </span>
+                    ) : activeFoodOrder.state === 'DELIVERING' ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#0284c7' }}>
+                        <Bike className="w-3.5 h-3.5" /> Đang giao
+                      </span>
+                    ) : activeFoodOrder.state === 'READY' ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#d97706' }}>
+                        <Radar className="w-3.5 h-3.5 animate-spin" /> Tìm tài xế
+                      </span>
+                    ) : activeFoodOrder.state === 'PREPARING' ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#ea580c' }}>
+                        <ChefHat className="w-3.5 h-3.5" /> Đang nấu
+                      </span>
+                    ) : (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#f59e0b' }}>
+                        <Clock className="w-3.5 h-3.5" /> Đã gửi quán
+                      </span>
                     )}
-                    <span className="oop-tag">
-                      {activeFoodOrder.state === 'DELIVERED' ? (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#00b14f' }}>
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Đã giao xong
-                        </span>
-                      ) : (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#f59e0b' }}>
-                          <Bike className="w-3.5 h-3.5 animate-bounce" /> Đang giao hàng
-                        </span>
-                      )}
-                    </span>
-                  </div>
+                  </span>
                 </div>
                 <div className="state-stepper">
                   {FOOD_STATES.map((st, idx) => {
@@ -3815,14 +5560,11 @@ Quy tắc giao tiếp:
         </div>
       )}
 
-      {/* MOBILE FLOATING CART BAR (FOOD ORDERING) */}
+      {/* FLOATING CART SUMMARY BAR (OPEN DEDICATED CART PAGE) */}
       {activeTab === 'FOOD' && cart.length > 0 && (
         <div
-          className="mobile-floating-cart-bar"
-          onClick={() => {
-            const el = document.getElementById('customer-cart-section');
-            if (el) el.scrollIntoView({ behavior: 'smooth' });
-          }}
+          className="food-cart-floating-bar"
+          onClick={() => setActiveTab('CART')}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <div className="mobile-cart-badge">
@@ -3834,7 +5576,7 @@ Quy tắc giao tiếp:
                 {foodFinalTotal.toLocaleString('vi-VN')} đ
               </div>
               <div style={{ fontSize: '0.72rem', color: '#a7f3d0' }}>
-                {cart.length} món ăn • Nhấn để xem giỏ & thanh toán
+                {cart.reduce((s, i) => s + i.quantity, 0)} món • Xem giỏ hàng
               </div>
             </div>
           </div>
@@ -3857,19 +5599,19 @@ Quy tắc giao tiếp:
                     width: '54px',
                     height: '54px',
                     borderRadius: '16px',
-                    background: driverOnline ? '#ecfdf5' : '#f1f5f9',
-                    border: `2px solid ${driverOnline ? '#10b981' : '#cbd5e1'}`,
+                    background: themeMode === 'dark' ? (driverOnline ? 'rgba(0, 177, 79, 0.18)' : '#1e293b') : (driverOnline ? '#ecfdf5' : '#f1f5f9'),
+                    border: `2px solid ${driverOnline ? '#10b981' : (themeMode === 'dark' ? '#334155' : '#cbd5e1')}`,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     flexShrink: 0
                   }}
                 >
-                  <Bike className={`w-7 h-7 ${driverOnline ? 'text-emerald-600 animate-pulse' : 'text-slate-400'}`} />
+                  <Bike className={`w-7 h-7 ${driverOnline ? 'text-emerald-500 animate-pulse' : 'text-slate-400'}`} />
                 </div>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <h2 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: '#0f172a' }}>
+                    <h2 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
                       {currentUser.name}
                     </h2>
                     <span className="badge-soa" style={{ background: '#eff6ff', color: '#1d4ed8', borderColor: '#bfdbfe' }}>
@@ -3923,50 +5665,40 @@ Quy tắc giao tiếp:
               </div>
             </div>
 
-            <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-              <div className="price-sub" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Radio className={`w-4 h-4 ${driverOnline ? 'text-emerald-500 animate-pulse' : 'text-slate-400'}`} />
-                <span>
-                  {driverOnline
-                    ? 'Tổng đài điều phối đang kết nối GPS. Sẵn sàng nhận cuốc trong bán kính 3km.'
-                    : 'Bạn đang tắt nhận chuyến. Khách hàng sẽ không thể ghép nối với bạn.'}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={handleSimulateIncomingRide}
-                style={{ fontSize: '0.82rem', padding: '5px 12px', color: '#1d4ed8' }}
-              >
-                🧪 Thử nghiệm cuốc xe mới (Phát chuông Ting!)
-              </button>
-            </div>
+            {/* Driver GPS bar & status */}
           </div>
 
           {/* 2. DRIVER EARNINGS HUD */}
           <div className="grid-4" style={{ gap: '12px' }}>
-            <div className="card" style={{ padding: '16px', background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)', borderColor: '#bbf7d0' }}>
-              <div className="price-sub" style={{ color: '#166534', fontWeight: 600 }}>Thu nhập hôm nay</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#15803d', margin: '4px 0' }}>
+            <div
+              className="card"
+              style={{
+                padding: '16px',
+                background: themeMode === 'dark' ? 'rgba(0, 177, 79, 0.14)' : 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)',
+                borderColor: themeMode === 'dark' ? 'rgba(16, 185, 129, 0.35)' : '#bbf7d0'
+              }}
+            >
+              <div style={{ fontSize: '0.8rem', color: themeMode === 'dark' ? '#6ee7b7' : '#166534', fontWeight: 600 }}>Thu nhập hôm nay</div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: themeMode === 'dark' ? '#34d399' : '#15803d', margin: '4px 0' }}>
                 {driverTodayIncome.toLocaleString('vi-VN')} đ
               </div>
-              <div style={{ fontSize: '0.75rem', color: '#166534' }}>+12% so với hôm qua</div>
+              <div style={{ fontSize: '0.75rem', color: themeMode === 'dark' ? '#a7f3d0' : '#166534' }}>+12% so với hôm qua</div>
             </div>
 
             <div className="card" style={{ padding: '16px' }}>
               <div className="price-sub">Số cuốc hoàn thành</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#0f172a', margin: '4px 0' }}>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--text-primary)', margin: '4px 0' }}>
                 {driverCompletedRidesCount} chuyến
               </div>
-              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Mục tiêu ngày: 8 chuyến</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Mục tiêu ngày: 8 chuyến</div>
             </div>
 
             <div className="card" style={{ padding: '16px' }}>
-              <div className="price-sub">Đánh giá sao</div>
+              <div className="price-sub">Điểm uy tín của bạn</div>
               <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#d97706', margin: '4px 0', display: 'flex', alignItems: 'center', gap: '4px' }}>
                 <Star className="w-5 h-5 fill-amber-400 text-amber-400" /> 4.96 ★
               </div>
-              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>128 lượt đánh giá 5★</div>
+              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Từ đánh giá của khách hàng (128 lượt 5★)</div>
             </div>
 
             <div className="card" style={{ padding: '16px' }}>
@@ -3983,19 +5715,57 @@ Quy tắc giao tiếp:
             <div className="card-header" style={{ marginBottom: '12px' }}>
               <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Compass className="w-5 h-5 text-emerald-600 animate-spin" style={{ animationDuration: '6s' }} />
-                <span>Bản đồ Điều hướng GPS Trực tuyến (GrabDriver Live HUD)</span>
+                <span>Bản đồ GPS</span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <span
                   className="badge-soa"
                   style={{
-                    background: driverOnline ? '#ecfdf5' : '#f1f5f9',
-                    color: driverOnline ? '#047857' : '#64748b',
-                    borderColor: driverOnline ? '#a7f3d0' : '#cbd5e1'
+                    background:
+                      !driverOnline
+                        ? '#f1f5f9'
+                        : driverGpsStatus === 'ACTIVE'
+                        ? '#ecfdf5'
+                        : driverGpsStatus === 'LOCATING'
+                        ? '#eff6ff'
+                        : '#fef3c7',
+                    color:
+                      !driverOnline
+                        ? '#64748b'
+                        : driverGpsStatus === 'ACTIVE'
+                        ? '#047857'
+                        : driverGpsStatus === 'LOCATING'
+                        ? '#1d4ed8'
+                        : '#b45309',
+                    borderColor:
+                      !driverOnline
+                        ? '#cbd5e1'
+                        : driverGpsStatus === 'ACTIVE'
+                        ? '#a7f3d0'
+                        : driverGpsStatus === 'LOCATING'
+                        ? '#bfdbfe'
+                        : '#fde68a'
                   }}
+                  title={driverGpsError || (driverGpsCoord ? `${driverGpsCoord.lat}, ${driverGpsCoord.lng}` : '')}
                 >
-                  {driverOnline ? '🟢 GPS: Tín hiệu mạnh (±3m)' : '🔴 GPS: Tạm dừng'}
+                  {!driverOnline
+                    ? '🔴 GPS: Tạm dừng'
+                    : driverGpsStatus === 'ACTIVE' && driverGpsCoord
+                    ? `🟢 GPS thực (±${driverGpsAccuracy || 15}m): ${driverGpsCoord.lat.toFixed(4)}, ${driverGpsCoord.lng.toFixed(4)}`
+                    : driverGpsStatus === 'LOCATING'
+                    ? '⏳ Đang xin quyền GPS...'
+                    : '⚠️ GPS mặc định Q.1 (Chưa cấp quyền)'}
                 </span>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={requestDriverRealGps}
+                  style={{ fontSize: '0.74rem', padding: '4px 10px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                  title="Tự động xin lại quyền và cập nhật tọa độ GPS hiện tại của tài xế"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Định vị lại GPS</span>
+                </button>
                 <span className="oop-tag" style={{ color: '#2563eb' }}>
                   🧭 {driverBearing}° | ⚡ {currentSpeedKmh || 0} km/h
                 </span>
@@ -4009,7 +5779,7 @@ Quy tắc giao tiếp:
                 width: '100%',
                 borderRadius: '14px',
                 overflow: 'hidden',
-                border: '1px solid #e2e8f0',
+                border: '1px solid var(--border-color)',
                 position: 'relative'
               }}
             >
@@ -4025,40 +5795,40 @@ Quy tắc giao tiếp:
                 flexWrap: 'wrap',
                 gap: '8px',
                 fontSize: '0.8rem',
-                color: '#64748b'
+                color: 'var(--text-secondary)'
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Radar className="w-3.5 h-3.5 text-emerald-600" />
-                <span>
-                  {activeRide
-                    ? `Đang điều hướng theo lộ trình: ${activeRide.pickupName || 'Điểm đón'} &rarr; ${activeRide.dropoffName || 'Điểm trả'}`
-                    : driverOnline
-                    ? 'Vùng xanh: Bán kính trực tuyến 1.2km quanh xe. Các điểm 🔥 là khu vực tập trung nhu cầu cao.'
-                    : 'Bản đồ đang ở trạng thái nghỉ. Bật Trực tuyến để bắt đầu quét khách.'}
-                </span>
+              <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                {currentUser.vehicle || 'Honda SH 150i (59-X3 888.99)'}
               </div>
-              <div style={{ fontWeight: 600, color: '#0f172a' }}>
-                Phương tiện: {currentUser.vehicle || 'Honda SH 150i (59-X3 888.99)'}
+              <div className="map-gps-legend" style={{ padding: '4px 10px' }}>
+                <span className="map-gps-legend-item">
+                  <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#00b14f' }} />
+                  <span>Tài xế (Bạn)</span>
+                </span>
+                <span className="map-gps-legend-item">
+                  <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#2563eb' }} />
+                  <span>Khách hàng</span>
+                </span>
               </div>
             </div>
           </div>
 
-          {/* 3. INCOMING RIDE OFFER CARD (15s COUNTDOWN ALERT) */}
+          {/* 3. INCOMING RIDE OFFER CARD (NO AUTO-CANCEL) */}
           {incomingRideOffer && (
             <div
               className="card"
               style={{
                 border: '2px solid #3b82f6',
-                background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
+                background: themeMode === 'dark' ? 'linear-gradient(135deg, rgba(30, 58, 138, 0.42) 0%, rgba(15, 23, 42, 0.92) 100%)' : 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
                 boxShadow: '0 8px 24px rgba(59, 130, 246, 0.25)',
                 padding: '20px'
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Bell className="w-5 h-5 text-blue-600 animate-bounce" />
-                  <span style={{ fontWeight: 800, fontSize: '1.05rem', color: '#1e3a8a' }}>
+                  <Bell className="w-5 h-5 text-blue-500 animate-bounce" />
+                  <span style={{ fontWeight: 800, fontSize: '1.05rem', color: themeMode === 'dark' ? '#93c5fd' : '#1e3a8a' }}>
                     🚨 CUỐC XE MỚI ĐẾN TỔNG ĐÀI!
                   </span>
                 </div>
@@ -4066,48 +5836,36 @@ Quy tắc giao tiếp:
                   style={{
                     background: '#1d4ed8',
                     color: '#ffffff',
-                    fontWeight: 800,
+                    fontWeight: 700,
                     padding: '4px 12px',
                     borderRadius: '99px',
-                    fontSize: '0.85rem'
+                    fontSize: '0.82rem'
                   }}
                 >
-                  Tự động hủy sau {offerCountdown}s
+                  Đang chờ nhận
                 </div>
-              </div>
-
-              {/* Countdown Progress Bar */}
-              <div style={{ height: '6px', background: '#bfdbfe', borderRadius: '4px', overflow: 'hidden', marginBottom: '14px' }}>
-                <div
-                  style={{
-                    height: '100%',
-                    width: `${(offerCountdown / 15) * 100}%`,
-                    background: '#2563eb',
-                    transition: 'width 1s linear'
-                  }}
-                />
               </div>
 
               <div className="grid-2" style={{ gap: '14px', marginBottom: '16px' }}>
                 <div>
-                  <div className="price-sub" style={{ color: '#1e40af' }}>Lộ trình di chuyển</div>
-                  <div style={{ fontWeight: 700, fontSize: '0.98rem', color: '#0f172a', marginTop: '2px' }}>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: themeMode === 'dark' ? '#93c5fd' : '#1e40af' }}>Lộ trình di chuyển</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.98rem', color: 'var(--text-primary)', marginTop: '2px' }}>
                     📍 {incomingRideOffer.pickupName}
                   </div>
-                  <div style={{ fontWeight: 700, fontSize: '0.98rem', color: '#0f172a', marginTop: '2px' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.98rem', color: 'var(--text-primary)', marginTop: '2px' }}>
                     🏁 {incomingRideOffer.dropoffName}
                   </div>
-                  <div className="price-sub" style={{ marginTop: '4px' }}>
+                  <div className="price-sub" style={{ marginTop: '4px', color: themeMode === 'dark' ? '#cbd5e1' : '#475569' }}>
                     Khoảng cách: ~{incomingRideOffer.distanceKm} km • Khách hàng: {incomingRideOffer.customerName} ({incomingRideOffer.customerPhone})
                   </div>
                 </div>
 
                 <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                  <div className="price-sub" style={{ color: '#1e40af' }}>Thu nhập tài xế thực nhận (80%)</div>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: themeMode === 'dark' ? '#93c5fd' : '#1e40af' }}>Thu nhập tài xế thực nhận (80%)</div>
                   <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#00b14f' }}>
                     {incomingRideOffer.fare.toLocaleString('vi-VN')} đ
                   </div>
-                  <div className="price-sub">
+                  <div className="price-sub" style={{ color: themeMode === 'dark' ? '#cbd5e1' : '#475569' }}>
                     Giá khách trả: {incomingRideOffer.customerFare?.toLocaleString('vi-VN')} đ (Thanh toán: Ví RideEatPay)
                   </div>
                 </div>
@@ -4127,7 +5885,7 @@ Quy tắc giao tiếp:
                     borderColor: '#00b14f'
                   }}
                 >
-                  <Check className="w-5 h-5" /> CHẤP NHẬN CUỐC ({offerCountdown}s)
+                  <Check className="w-5 h-5" /> CHẤP NHẬN CUỐC
                 </button>
                 <button
                   type="button"
@@ -4138,6 +5896,176 @@ Quy tắc giao tiếp:
                   Bỏ qua cuốc
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* 3B. INCOMING GRABFOOD DELIVERY OFFER CARD (3-ROLE FOOD WORKFLOW) */}
+          {incomingFoodOffer && (
+            <div
+              className="card"
+              style={{
+                border: '2px solid #f59e0b',
+                background: themeMode === 'dark' ? 'linear-gradient(135deg, rgba(146, 64, 14, 0.35) 0%, rgba(15, 23, 42, 0.92) 100%)' : 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
+                boxShadow: '0 8px 24px rgba(245, 158, 11, 0.25)',
+                padding: '20px'
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <ShoppingBag className="w-5 h-5 text-amber-500 animate-bounce" />
+                  <span style={{ fontWeight: 800, fontSize: '1.05rem', color: themeMode === 'dark' ? '#fcd34d' : '#92400e' }}>
+                    🛵 ĐƠN GIAO ĐỒ ĂN GRABFOOD MỚI! (#{incomingFoodOffer.orderId})
+                  </span>
+                </div>
+                <span className="badge-soa" style={{ background: '#f59e0b', color: '#ffffff', borderColor: '#f59e0b' }}>
+                  Mã lấy món: {incomingFoodOffer.pickupPin || '5812'}
+                </span>
+              </div>
+
+              <div className="grid-2" style={{ gap: '14px', marginBottom: '16px' }}>
+                <div>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: themeMode === 'dark' ? '#fcd34d' : '#92400e' }}>Điểm lấy món & Giao hàng</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)', marginTop: '2px' }}>
+                    🏪 {incomingFoodOffer.restaurantName} ({incomingFoodOffer.restaurantAddress})
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)', marginTop: '4px' }}>
+                    📍 Giao tới: {incomingFoodOffer.deliveryAddress}
+                  </div>
+                  <div className="price-sub" style={{ marginTop: '4px' }}>
+                    Khách hàng: {incomingFoodOffer.customerName} ({incomingFoodOffer.customerPhone}) • {(incomingFoodOffer.items || []).length} món
+                  </div>
+                </div>
+
+                <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: themeMode === 'dark' ? '#fcd34d' : '#92400e' }}>Thù lao giao món</div>
+                  <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#00b14f' }}>
+                    +{(incomingFoodOffer.deliveryFee || 15000).toLocaleString('vi-VN')} đ
+                  </div>
+                  <div className="price-sub">
+                    Tổng đơn khách: {(incomingFoodOffer.total || 0).toLocaleString('vi-VN')} đ
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={handleAcceptFoodOffer}
+                  style={{
+                    flex: 2,
+                    padding: '12px',
+                    fontSize: '1rem',
+                    fontWeight: 800,
+                    background: '#d97706',
+                    borderColor: '#d97706'
+                  }}
+                >
+                  <Check className="w-5 h-5" /> NHẬN ĐƠN GIAO MÓN
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleDeclineFoodOffer}
+                  style={{ flex: 1, padding: '12px', fontWeight: 600, color: '#dc2626' }}
+                >
+                  Bỏ qua
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 3C. ACTIVE GRABFOOD DELIVERY LIFECYCLE */}
+          {activeFoodDelivery && (
+            <div className="card" style={{ padding: '20px', border: '2px solid #f59e0b' }}>
+              <div className="card-header" style={{ marginBottom: '14px' }}>
+                <div>
+                  <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <UtensilsCrossed className="w-5 h-5 text-amber-600" />
+                    <span>Đơn GrabFood đang thực hiện: #{activeFoodDelivery.orderId}</span>
+                  </div>
+                  <div className="price-sub" style={{ marginTop: '2px' }}>
+                    Khách nhận: <strong>{activeFoodDelivery.customerName}</strong> ({activeFoodDelivery.customerPhone})
+                  </div>
+                </div>
+                <span
+                  className="badge-soa"
+                  style={{
+                    background: activeFoodDelivery.state === 'DELIVERED' ? '#dcfce7' : '#fef3c7',
+                    color: activeFoodDelivery.state === 'DELIVERED' ? '#15803d' : '#b45309'
+                  }}
+                >
+                  {activeFoodDelivery.state === 'DELIVERED'
+                    ? '✓ Đã giao xong'
+                    : activeFoodDelivery.pickedUp
+                    ? '🛵 Đang giao tới khách'
+                    : '🏪 Đến quán lấy món'}
+                </span>
+              </div>
+
+              <div className="grid-2" style={{ gap: '14px', marginBottom: '16px' }}>
+                <div className="info-box">
+                  <div style={{ fontWeight: 600, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>QUÁN LẤY MÓN</div>
+                  <div style={{ fontWeight: 700, marginTop: '2px' }}>🏪 {activeFoodDelivery.restaurantName}</div>
+                  <div className="price-sub">{activeFoodDelivery.restaurantAddress}</div>
+                  <div style={{ fontWeight: 600, fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '10px' }}>ĐỊA CHỈ GIAO KHÁCH</div>
+                  <div style={{ fontWeight: 700, marginTop: '2px' }}>📍 {activeFoodDelivery.deliveryAddress}</div>
+                </div>
+
+                <div
+                  className="info-box"
+                  style={{
+                    background: themeMode === 'dark' ? 'rgba(245, 158, 11, 0.14)' : '#fffbeb',
+                    borderColor: themeMode === 'dark' ? 'rgba(251, 191, 36, 0.35)' : '#fde68a'
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                    <div>
+                      <div className="price-sub">Thù lao giao hàng</div>
+                      <div style={{ fontSize: '1.4rem', fontWeight: 800, color: '#00b14f' }}>
+                        +{(activeFoodDelivery.deliveryFee || 15000).toLocaleString('vi-VN')} đ
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <div className="price-sub">Mã lấy món tại quán</div>
+                      <div className="mono" style={{ fontSize: '1.2rem', fontWeight: 800, color: themeMode === 'dark' ? '#fbbf24' : '#b45309' }}>
+                        #{activeFoodDelivery.pickupPin || '5812'}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: '0.8rem', color: themeMode === 'dark' ? '#fde68a' : '#78350f' }}>
+                    {(activeFoodDelivery.items || []).map((it, idx) => (
+                      <div key={idx}>• {it.qty}x {it.name}</div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {activeFoodDelivery.state !== 'DELIVERED' ? (
+                !activeFoodDelivery.pickedUp ? (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ width: '100%', padding: '12px', background: '#f59e0b', borderColor: '#f59e0b' }}
+                    onClick={handlePickupFoodDelivery}
+                  >
+                    Đã lấy món (#{activeFoodDelivery.pickupPin || '5812'})
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ width: '100%', padding: '12px', background: '#00b14f', borderColor: '#00b14f' }}
+                    onClick={handleCompleteFoodDelivery}
+                  >
+                    Giao xong (+{(activeFoodDelivery.deliveryFee || 15000).toLocaleString('vi-VN')}đ)
+                  </button>
+                )
+              ) : (
+                <div style={{ textAlign: 'center', padding: '10px', color: '#00b14f', fontWeight: 700 }}>
+                  ✓ Giao món thành công! Thù lao đã cộng vào ví tài xế.
+                </div>
+              )}
             </div>
           )}
 
@@ -4154,84 +6082,110 @@ Quy tắc giao tiếp:
                     Khách hàng: <strong>{activeRide.customerName || 'Nguyễn Văn A'}</strong> ({activeRide.customerPhone || '0901***888'})
                   </div>
                 </div>
-                <span
-                  className="badge-soa"
-                  style={{
-                    background:
-                      activeRide.state === 'COMPLETED'
-                        ? '#dcfce7'
-                        : activeRide.state === 'IN_PROGRESS'
-                        ? '#eff6ff'
-                        : '#fef3c7',
-                    color:
-                      activeRide.state === 'COMPLETED'
-                        ? '#15803d'
-                        : activeRide.state === 'IN_PROGRESS'
-                        ? '#1d4ed8'
-                        : '#b45309'
-                  }}
-                >
-                  {activeRide.state === 'ARRIVING'
-                    ? 'Đang tới điểm đón'
-                    : activeRide.state === 'ARRIVED'
-                    ? 'Đã tới nơi đón'
-                    : activeRide.state === 'IN_PROGRESS'
-                    ? 'Đang chở khách'
-                    : 'Hoàn thành'}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{
+                      position: 'relative',
+                      padding: '6px 12px',
+                      fontSize: '0.8rem',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px'
+                    }}
+                    onClick={() =>
+                      handleOpenRideChat({
+                        rideId: activeRide.ride_id,
+                        partnerName: activeRide.customerName || 'Khách hàng RideEat',
+                        partnerRole: 'CUSTOMER',
+                        pickupName: activeRide.pickupName,
+                        dropoffName: activeRide.dropoffName
+                      })
+                    }
+                  >
+                    <MessageSquare className="w-4 h-4 text-blue-600" />
+                    <span>Nhắn tin khách</span>
+                    {(unreadChatMap[activeRide.ride_id] || 0) > 0 && (
+                      <span className="unread-chat-badge">{unreadChatMap[activeRide.ride_id]}</span>
+                    )}
+                  </button>
+                  <span
+                    className="badge-soa"
+                    style={{
+                      background:
+                        activeRide.state === 'COMPLETED'
+                          ? '#dcfce7'
+                          : activeRide.state === 'IN_PROGRESS'
+                          ? '#eff6ff'
+                          : '#fef3c7',
+                      color:
+                        activeRide.state === 'COMPLETED'
+                          ? '#15803d'
+                          : activeRide.state === 'IN_PROGRESS'
+                          ? '#1d4ed8'
+                          : '#b45309'
+                    }}
+                  >
+                    {activeRide.state === 'ARRIVING'
+                      ? 'Đang tới điểm đón'
+                      : activeRide.state === 'ARRIVED'
+                      ? 'Đã tới nơi đón'
+                      : activeRide.state === 'IN_PROGRESS'
+                      ? 'Đang chở khách'
+                      : 'Hoàn thành'}
+                  </span>
+                </div>
               </div>
 
               <div className="grid-2" style={{ gap: '14px', marginBottom: '16px' }}>
-                <div className="info-box" style={{ background: '#f8fafc' }}>
-                  <div style={{ fontWeight: 600, fontSize: '0.85rem', color: '#64748b' }}>ĐIỂM ĐÓN KHÁCH</div>
+                <div className="info-box">
+                  {(activeRide.scheduledLabel || activeRide.scheduledAt) && (
+                    <div
+                      style={{
+                        background: themeMode === 'dark' ? 'rgba(0, 177, 79, 0.16)' : '#ecfdf5',
+                        border: themeMode === 'dark' ? '1px solid rgba(52, 211, 153, 0.4)' : '1px solid #86efac',
+                        color: themeMode === 'dark' ? '#6ee7b7' : '#166534',
+                        borderRadius: '8px',
+                        padding: '6px 10px',
+                        fontSize: '0.8rem',
+                        fontWeight: 700,
+                        marginBottom: '10px',
+                      }}
+                    >
+                      📅 Chuyến đặt lịch: {activeRide.scheduledLabel || new Date(activeRide.scheduledAt).toLocaleString('vi-VN')}
+                      {activeRide.scheduleNotes ? (
+                        <div style={{ fontWeight: 500, color: themeMode === 'dark' ? '#a7f3d0' : '#047857', marginTop: '2px' }}>📝 {activeRide.scheduleNotes}</div>
+                      ) : null}
+                    </div>
+                  )}
+                  <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>ĐIỂM ĐÓN KHÁCH</div>
                   <div style={{ fontWeight: 700, marginTop: '2px' }}>📍 {activeRide.pickupName || 'Chợ Bến Thành, Quận 1'}</div>
-                  <div style={{ fontWeight: 600, fontSize: '0.85rem', color: '#64748b', marginTop: '10px' }}>ĐIỂM ĐẾN TRẢ KHÁCH</div>
+                  <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '10px' }}>ĐIỂM ĐẾN TRẢ KHÁCH</div>
                   <div style={{ fontWeight: 700, marginTop: '2px' }}>🏁 {activeRide.dropoffName || 'Vinhomes Landmark 81, Bình Thạnh'}</div>
                 </div>
 
-                <div className="info-box" style={{ background: '#ecfdf5', borderColor: '#a7f3d0' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <div className="price-sub">Thu nhập chuyến xe</div>
-                      <div style={{ fontSize: '1.4rem', fontWeight: 800, color: '#00b14f' }}>
-                        {activeRide.fare?.toLocaleString('vi-VN')} đ
-                      </div>
+                <div
+                  className="info-box"
+                  style={{
+                    background: themeMode === 'dark' ? 'rgba(0, 177, 79, 0.14)' : '#ecfdf5',
+                    borderColor: themeMode === 'dark' ? 'rgba(16, 185, 129, 0.35)' : '#a7f3d0'
+                  }}
+                >
+                  <div>
+                    <div className="price-sub">Thu nhập chuyến xe</div>
+                    <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#00b14f' }}>
+                      {activeRide.fare?.toLocaleString('vi-VN')} đ
                     </div>
-                    <div style={{ textAlign: 'right' }}>
-                      <div className="price-sub">Mã OTP của khách</div>
-                      <div className="mono" style={{ fontSize: '1.3rem', fontWeight: 800, color: '#0f172a', letterSpacing: '2px' }}>
-                        {activeRide.otp_code || '8899'}
-                      </div>
+                    <div className="price-sub" style={{ marginTop: '4px' }}>
+                      {activeRide.state === 'ARRIVED'
+                        ? 'Khách lên xe để khởi hành'
+                        : 'Cước thực nhận (80%)'}
                     </div>
                   </div>
 
-                  {activeRide.state === 'ARRIVED' && (
-                    <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid #a7f3d0' }}>
-                      <label className="form-label" style={{ color: '#065f46' }}>
-                        Nhập mã OTP 4 số từ khách để khởi hành:
-                      </label>
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <input
-                          type="text"
-                          className="form-input mono"
-                          placeholder="Nhập 4 số OTP..."
-                          value={otpInput}
-                          onChange={(e) => setOtpInput(e.target.value)}
-                        />
-                        <button
-                          type="button"
-                          className="btn-primary"
-                          style={{ width: '140px' }}
-                          onClick={handleDriverAdvanceTrip}
-                        >
-                          Xác nhận
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
                   {otpVerifyMessage && (
-                    <div style={{ marginTop: '6px', fontSize: '0.82rem', fontWeight: 600, color: '#059669' }}>
+                    <div style={{ marginTop: '8px', fontSize: '0.82rem', fontWeight: 600, color: '#059669' }}>
                       {otpVerifyMessage}
                     </div>
                   )}
@@ -4247,7 +6201,7 @@ Quy tắc giao tiếp:
                     style={{ width: '100%', padding: '12px' }}
                     onClick={handleDriverAdvanceTrip}
                   >
-                    📍 Đã đến điểm đón khách (Báo cho khách hàng)
+                    Đã tới điểm đón
                   </button>
                 )}
                 {activeRide.state === 'ARRIVED' && (
@@ -4257,7 +6211,7 @@ Quy tắc giao tiếp:
                     style={{ width: '100%', padding: '12px', background: '#2563eb', borderColor: '#2563eb' }}
                     onClick={handleDriverAdvanceTrip}
                   >
-                    🚀 Khách đã lên xe &rarr; Bắt đầu chuyến đi
+                    Bắt đầu chuyến
                   </button>
                 )}
                 {activeRide.state === 'IN_PROGRESS' && (
@@ -4267,26 +6221,21 @@ Quy tắc giao tiếp:
                     style={{ width: '100%', padding: '12px', background: '#00b14f', borderColor: '#00b14f' }}
                     onClick={handleDriverAdvanceTrip}
                   >
-                    🏁 Đã tới nơi & Hoàn thành chuyến xe (+{activeRide.fare?.toLocaleString('vi-VN')}đ)
+                    Hoàn thành (+{activeRide.fare?.toLocaleString('vi-VN')}đ)
                   </button>
                 )}
                 {activeRide.state === 'COMPLETED' && (
                   <div style={{ textAlign: 'center', padding: '10px', color: '#00b14f', fontWeight: 700 }}>
-                    ✓ Chuyến xe đã hoàn tất! Tiền đã cộng vào ví của bạn.
+                    ✓ Đã hoàn tất
                   </div>
                 )}
               </div>
             </div>
           ) : (
-            <div className="card" style={{ padding: '24px', textAlign: 'center' }}>
-              <Compass className="w-10 h-10 text-slate-300" style={{ margin: '0 auto 10px' }} />
-              <div style={{ fontWeight: 700, color: '#334155' }}>
-                {driverOnline
-                  ? 'Đang trực tuyến chờ cuốc xe mới từ khách hàng...'
-                  : 'Bạn đang ở chế độ Tạm nghỉ. Bật trực tuyến phía trên để nhận cuốc xe.'}
-              </div>
-              <div className="price-sub" style={{ marginTop: '4px' }}>
-                Khi khách hàng đặt xe, màn hình sẽ rung chuông và hiển thị thông báo tiếp nhận 15 giây.
+            <div className="card" style={{ padding: '20px', textAlign: 'center' }}>
+              <Compass className="w-8 h-8 text-slate-400" style={{ margin: '0 auto 8px' }} />
+              <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                {driverOnline ? 'Đang chờ cuốc mới...' : 'Đang tạm nghỉ'}
               </div>
             </div>
           )}
@@ -4305,19 +6254,19 @@ Quy tắc giao tiếp:
                     width: '54px',
                     height: '54px',
                     borderRadius: '16px',
-                    background: merchantOnline ? '#fffbeb' : '#f1f5f9',
-                    border: `2px solid ${merchantOnline ? '#f59e0b' : '#cbd5e1'}`,
+                    background: themeMode === 'dark' ? (merchantOnline ? 'rgba(245, 158, 11, 0.18)' : '#1e293b') : (merchantOnline ? '#fffbeb' : '#f1f5f9'),
+                    border: `2px solid ${merchantOnline ? '#f59e0b' : (themeMode === 'dark' ? '#334155' : '#cbd5e1')}`,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     flexShrink: 0
                   }}
                 >
-                  <Store className={`w-7 h-7 ${merchantOnline ? 'text-amber-600' : 'text-slate-400'}`} />
+                  <Store className={`w-7 h-7 ${merchantOnline ? 'text-amber-500' : 'text-slate-400'}`} />
                 </div>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <h2 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: '#0f172a' }}>
+                    <h2 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
                       {currentUser.name}
                     </h2>
                     <span className="badge-soa" style={{ background: '#fef3c7', color: '#b45309', borderColor: '#fde68a' }}>
@@ -4374,42 +6323,31 @@ Quy tắc giao tiếp:
               </div>
             </div>
 
-            <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-              <div className="price-sub" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Clock className="w-4 h-4 text-slate-400" />
-                <span>
-                  {merchantOnline
-                    ? 'Quán đang mở cửa nhận đơn hàng GrabFood. Thực đơn đang sẵn sàng phục vụ thực khách.'
-                    : 'Quán đang tạm ngưng nhận đơn mới. Khách hàng trên ứng dụng sẽ thấy quán đang đóng cửa.'}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={handleSimulateMerchantOrder}
-                style={{ fontSize: '0.82rem', padding: '5px 12px', color: '#b45309' }}
-              >
-                🧪 Mô phỏng đơn hàng mới (Kêu chuông Ting Ting!)
-              </button>
-            </div>
           </div>
 
           {/* 2. MERCHANT FINANCIAL & ORDER METRICS */}
           <div className="grid-4" style={{ gap: '12px' }}>
-            <div className="card" style={{ padding: '16px', background: 'linear-gradient(135deg, #fefce8 0%, #fef08a 100%)', borderColor: '#fde047' }}>
-              <div className="price-sub" style={{ color: '#854d0e', fontWeight: 600 }}>Doanh thu hôm nay</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#a16207', margin: '4px 0' }}>
+            <div
+              className="card"
+              style={{
+                padding: '16px',
+                background: themeMode === 'dark' ? 'rgba(234, 179, 8, 0.14)' : 'linear-gradient(135deg, #fefce8 0%, #fef08a 100%)',
+                borderColor: themeMode === 'dark' ? 'rgba(250, 204, 21, 0.35)' : '#fde047'
+              }}
+            >
+              <div style={{ fontSize: '0.8rem', color: themeMode === 'dark' ? '#fde047' : '#854d0e', fontWeight: 600 }}>Doanh thu hôm nay</div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: themeMode === 'dark' ? '#facc15' : '#a16207', margin: '4px 0' }}>
                 {merchantTodayRevenue.toLocaleString('vi-VN')} đ
               </div>
-              <div style={{ fontSize: '0.75rem', color: '#854d0e' }}>Đã đối soát & sẵn sàng rút</div>
+              <div style={{ fontSize: '0.75rem', color: themeMode === 'dark' ? '#fef08a' : '#854d0e' }}>Đã đối soát & sẵn sàng rút</div>
             </div>
 
             <div className="card" style={{ padding: '16px' }}>
               <div className="price-sub">Số đơn đã giao</div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#0f172a', margin: '4px 0' }}>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--text-primary)', margin: '4px 0' }}>
                 {merchantCompletedOrdersCount} đơn
               </div>
-              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Tỷ lệ hoàn thành: 100%</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Tỷ lệ hoàn thành: 100%</div>
             </div>
 
             <div className="card" style={{ padding: '16px' }}>
@@ -4448,6 +6386,7 @@ Quy tắc giao tiếp:
                   { key: 'CONFIRMED', label: `Đơn mới (${merchantOrders.filter((o) => o.status === 'CONFIRMED' || o.status === 'PENDING').length})` },
                   { key: 'PREPARING', label: `Bếp nấu (${merchantOrders.filter((o) => o.status === 'PREPARING').length})` },
                   { key: 'READY', label: `Chờ shipper (${merchantOrders.filter((o) => o.status === 'READY' || o.status === 'READY_FOR_PICKUP').length})` },
+                  { key: 'DELIVERING', label: `Đang giao (${merchantOrders.filter((o) => o.status === 'DELIVERING').length})` },
                   { key: 'DELIVERED', label: `Đã giao (${merchantOrders.filter((o) => o.status === 'DELIVERED').length})` }
                 ].map((f) => (
                   <button
@@ -4483,14 +6422,15 @@ Quy tắc giao tiếp:
                       const isConfirmed = ord.status === 'CONFIRMED' || ord.status === 'PENDING';
                       const isPreparing = ord.status === 'PREPARING';
                       const isReady = ord.status === 'READY' || ord.status === 'READY_FOR_PICKUP';
+                      const isDelivering = ord.status === 'DELIVERING';
                       const isDelivered = ord.status === 'DELIVERED';
 
                       return (
                         <div
                           key={ord.orderId}
                           style={{
-                            background: isDelivered ? '#f8fafc' : '#ffffff',
-                            border: `1px solid ${isConfirmed ? '#f59e0b' : isPreparing ? '#3b82f6' : isReady ? '#10b981' : '#e2e8f0'}`,
+                            background: isDelivered ? 'var(--bg-subtle)' : 'var(--bg-card)',
+                            border: `1px solid ${isConfirmed ? '#f59e0b' : isPreparing ? '#3b82f6' : isReady ? '#f97316' : isDelivering ? '#0284c7' : 'var(--border-color)'}`,
                             borderRadius: '12px',
                             padding: '14px',
                             boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
@@ -4498,7 +6438,7 @@ Quy tắc giao tiếp:
                         >
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                             <div>
-                              <span style={{ fontWeight: 800, fontSize: '0.94rem', color: '#0f172a' }}>
+                              <span style={{ fontWeight: 800, fontSize: '0.94rem', color: 'var(--text-primary)' }}>
                                 #{ord.orderId}
                               </span>
                               <span className="price-sub" style={{ marginLeft: '8px' }}>
@@ -4508,12 +6448,12 @@ Quy tắc giao tiếp:
                             <span
                               className="badge-soa"
                               style={{
-                                background: isConfirmed ? '#fef3c7' : isPreparing ? '#eff6ff' : isReady ? '#ecfdf5' : '#f1f5f9',
-                                color: isConfirmed ? '#b45309' : isPreparing ? '#1d4ed8' : isReady ? '#047857' : '#64748b',
-                                borderColor: isConfirmed ? '#fde68a' : isPreparing ? '#bfdbfe' : isReady ? '#a7f3d0' : '#cbd5e1'
+                                background: isConfirmed ? '#fef3c7' : isPreparing ? '#eff6ff' : isReady ? '#fff7ed' : isDelivering ? '#e0f2fe' : '#f1f5f9',
+                                color: isConfirmed ? '#b45309' : isPreparing ? '#1d4ed8' : isReady ? '#c2410c' : isDelivering ? '#0369a1' : '#64748b',
+                                borderColor: isConfirmed ? '#fde68a' : isPreparing ? '#bfdbfe' : isReady ? '#fed7aa' : isDelivering ? '#bae6fd' : '#cbd5e1'
                               }}
                             >
-                              {isConfirmed ? '🔔 Đơn mới cần nhận' : isPreparing ? '🍳 Bếp đang nấu' : isReady ? '🛵 Chờ shipper lấy' : '✓ Đã hoàn thành'}
+                              {isConfirmed ? '🔔 Đơn mới cần nhận' : isPreparing ? '🍳 Bếp đang nấu' : isReady ? '⏳ Chờ Tài xế nhận' : isDelivering ? '🛵 Tài xế đang giao' : '✓ Đã hoàn thành'}
                             </span>
                           </div>
 
@@ -4522,7 +6462,7 @@ Quy tắc giao tiếp:
                           </div>
 
                           {/* Items list */}
-                          <div style={{ background: '#f8fafc', padding: '8px 10px', borderRadius: '8px', marginBottom: '10px' }}>
+                          <div style={{ background: 'var(--bg-subtle)', padding: '8px 10px', borderRadius: '8px', marginBottom: '10px', color: 'var(--text-primary)' }}>
                             {ord.items.map((it, idx) => (
                               <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', padding: '2px 0' }}>
                                 <span>
@@ -4531,7 +6471,7 @@ Quy tắc giao tiếp:
                                 <span style={{ fontWeight: 600 }}>{(it.price * it.qty).toLocaleString('vi-VN')} đ</span>
                               </div>
                             ))}
-                            <div style={{ borderTop: '1px solid #e2e8f0', marginTop: '6px', paddingTop: '6px', display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}>
+                            <div style={{ borderTop: '1px solid var(--border-color)', marginTop: '6px', paddingTop: '6px', display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}>
                               <span>Tổng đơn thu khách:</span>
                               <span style={{ color: '#00b14f' }}>{ord.total.toLocaleString('vi-VN')} đ</span>
                             </div>
@@ -4540,7 +6480,12 @@ Quy tắc giao tiếp:
                           {/* Shipper & Pickup Pin */}
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem', color: '#64748b', marginBottom: '10px' }}>
                             <span>
-                              Shipper: <strong>{ord.shipper?.name || 'Trần Minh Tài'}</strong> ({ord.shipper?.plate || '59-X3 888.99'})
+                              Shipper:{' '}
+                              {ord.shipper?.name ? (
+                                <strong>{ord.shipper.name}{ord.shipper.plate ? ` (${ord.shipper.plate})` : ''}</strong>
+                              ) : (
+                                <em style={{ color: '#d97706' }}>Chưa gán (chờ Tài xế nhận)</em>
+                              )}
                             </span>
                             <span style={{ fontWeight: 700, color: '#1d4ed8' }}>
                               Mã PIN lấy món: {ord.pickupPin || '5812'}
@@ -4556,7 +6501,7 @@ Quy tắc giao tiếp:
                                 style={{ width: '100%', padding: '8px', background: '#f59e0b', borderColor: '#f59e0b' }}
                                 onClick={() => handleUpdateOrderStatus(ord.orderId, 'PREPARING')}
                               >
-                                🍳 Nhận đơn & Báo bếp nấu món
+                                Nhận & Nấu
                               </button>
                             )}
                             {isPreparing && (
@@ -4566,22 +6511,32 @@ Quy tắc giao tiếp:
                                 style={{ width: '100%', padding: '8px', background: '#3b82f6', borderColor: '#3b82f6' }}
                                 onClick={() => handleUpdateOrderStatus(ord.orderId, 'READY')}
                               >
-                                🍽️ Món đã nấu xong &rarr; Gọi Shipper vào lấy
+                                Gọi Tài xế
                               </button>
                             )}
                             {isReady && (
-                              <button
-                                type="button"
-                                className="btn-primary"
-                                style={{ width: '100%', padding: '8px', background: '#00b14f', borderColor: '#00b14f' }}
-                                onClick={() => handleUpdateOrderStatus(ord.orderId, 'DELIVERED')}
-                              >
-                                📦 Đã bàn giao cho Shipper &rarr; Hoàn tất đơn
-                              </button>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                <div style={{ textAlign: 'center', padding: '8px', background: '#fff7ed', borderRadius: '8px', fontSize: '0.82rem', color: '#c2410c', fontWeight: 700, border: '1px solid #fed7aa' }}>
+                                  ⏳ Chờ Tài xế nhận đơn...
+                                </div>
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ width: '100%', padding: '6px', fontSize: '0.8rem' }}
+                                  onClick={() => handleUpdateOrderStatus(ord.orderId, 'READY')}
+                                >
+                                  Gọi lại Tài xế
+                                </button>
+                              </div>
+                            )}
+                            {isDelivering && (
+                              <div style={{ textAlign: 'center', padding: '8px', background: '#e0f2fe', borderRadius: '8px', fontSize: '0.82rem', color: '#0369a1', fontWeight: 700, border: '1px solid #bae6fd' }}>
+                                🛵 Tài xế {ord.shipper?.name || 'GrabFood'} đang giao
+                              </div>
                             )}
                             {isDelivered && (
                               <div style={{ textAlign: 'center', fontSize: '0.82rem', color: '#059669', fontWeight: 600 }}>
-                                ✓ Đơn hàng đã giao thành công và tiền đã cộng vào ví quán.
+                                ✓ Đã giao xong
                               </div>
                             )}
                           </div>
@@ -4708,7 +6663,14 @@ Quy tắc giao tiếp:
               <div className="card-title">Ví điện tử RideEat</div>
             </div>
 
-            <div className="info-box" style={{ background: '#ecfdf5', borderColor: '#a7f3d0', marginBottom: '14px' }}>
+            <div
+              className="info-box"
+              style={{
+                background: themeMode === 'dark' ? 'rgba(0, 177, 79, 0.14)' : '#ecfdf5',
+                borderColor: themeMode === 'dark' ? 'rgba(16, 185, 129, 0.35)' : '#a7f3d0',
+                marginBottom: '14px'
+              }}
+            >
               <div className="price-sub">Số dư khả dụng</div>
               <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#00b14f', margin: '4px 0' }}>
                 {walletBalance.toLocaleString('vi-VN')} đ
@@ -4723,24 +6685,21 @@ Quy tắc giao tiếp:
               <button className="btn-secondary" onClick={() => setWalletBalance(500000)} style={{ color: '#00b14f', fontWeight: 700 }} title="Đặt lại số dư ví mẫu ban đầu">🔄 Khôi phục 500k</button>
             </div>
 
-            <div className="form-label">Phương thức thanh toán mặc định</div>
+            <div className="form-label">Phương thức thanh toán</div>
             <div className="vehicle-list">
               {[
-                { code: 'WALLET', name: 'Ví RideEatPay', desc: 'Thanh toán tức thì từ số dư ví' },
-                { code: 'VNPAY', name: 'VNPay QR', desc: 'Cổng thanh toán quét mã QR đa ngân hàng' },
-                { code: 'MOMO', name: 'Ví MoMo', desc: 'Liên kết ứng dụng ví điện tử MoMo' },
-                { code: 'CREDIT_CARD', name: 'Thẻ Quốc Tế', desc: 'Visa / Mastercard / JCB' },
-                { code: 'CASH', name: 'Tiền mặt', desc: 'Trả trực tiếp khi hoàn tất' }
+                { code: 'WALLET', name: 'Ví RideEatPay' },
+                { code: 'VNPAY', name: 'VNPay QR' },
+                { code: 'MOMO', name: 'Ví MoMo' },
+                { code: 'CREDIT_CARD', name: 'Thẻ Quốc Tế' },
+                { code: 'CASH', name: 'Tiền mặt' }
               ].map((pm) => (
                 <div
                   key={pm.code}
                   className={`vehicle-item ${paymentMethod === pm.code ? 'selected' : ''}`}
                   onClick={() => setPaymentMethod(pm.code)}
                 >
-                  <div>
-                    <div style={{ fontWeight: 600 }}>{pm.name}</div>
-                    <div className="price-sub">{pm.desc}</div>
-                  </div>
+                  <div style={{ fontWeight: 600 }}>{pm.name}</div>
                   <span className="badge-soa">{paymentMethod === pm.code ? 'Đang dùng' : 'Chọn'}</span>
                 </div>
               ))}
@@ -4792,7 +6751,14 @@ Quy tắc giao tiếp:
               <div className="card-title">Hạng thành viên & Điểm tích lũy</div>
               <span className="badge-soa">Hạng Vàng (Gold)</span>
             </div>
-            <div className="info-box" style={{ background: '#ecfdf5', borderColor: '#a7f3d0', marginBottom: '16px' }}>
+            <div
+              className="info-box"
+              style={{
+                background: themeMode === 'dark' ? 'rgba(0, 177, 79, 0.14)' : '#ecfdf5',
+                borderColor: themeMode === 'dark' ? 'rgba(16, 185, 129, 0.35)' : '#a7f3d0',
+                marginBottom: '16px'
+              }}
+            >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <div className="price-sub">Điểm Loyalty khả dụng</div>
@@ -4812,8 +6778,10 @@ Quy tắc giao tiếp:
                 </div>
               </div>
             </div>
-            <div className="price-sub" style={{ lineHeight: 1.5 }}>
-              Quyền lợi Hạng Vàng: Giảm 10% phí dịch vụ vào giờ cao điểm, ưu tiên ghép tài xế trong 15 giây và miễn phí giao hàng cho đơn từ 150.000đ.
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+              <span className="badge-soa">-10% giờ cao điểm</span>
+              <span className="badge-soa">Ưu tiên ghép xe</span>
+              <span className="badge-soa">Freeship từ 150k</span>
             </div>
           </div>
 
@@ -4844,7 +6812,7 @@ Quy tắc giao tiếp:
                     </button>
                   </div>
                   <div className="price-sub">
-                    {v.specRule} • {v.strategyClass}
+                    Đơn từ {(v.minOrder || 0).toLocaleString('vi-VN')} đ
                   </div>
                 </div>
               ))}
@@ -4854,12 +6822,11 @@ Quy tắc giao tiếp:
       )}
 
       {/* MÀN HÌNH ĐÁNH GIÁ & XẾP HẠNG UY TÍN */}
-      {activeTab === 'RATING' && (
+      {activeTab === 'RATING' && currentUser?.role !== 'DRIVER' && currentUser?.role !== 'RESTAURANT' && (
         <div className="grid-2">
           <div className="card">
             <div className="card-header">
-              <div className="card-title">Gửi đánh giá dịch vụ</div>
-              <span className="oop-tag">Bayesian Rating Engine</span>
+              <div className="card-title">Đánh giá dịch vụ</div>
             </div>
             <div className="form-group">
               <label className="form-label">Đối tượng đánh giá</label>
@@ -4898,7 +6865,7 @@ Quy tắc giao tiếp:
 
             <button type="button" className="btn-primary" onClick={handleSubmitRating}>
               <Star className="w-4 h-4 fill-white" />
-              <span>Gửi đánh giá & Nhận 5 điểm thưởng</span>
+              <span>Gửi đánh giá</span>
             </button>
           </div>
 
@@ -4970,37 +6937,16 @@ Quy tắc giao tiếp:
 
       {/* FLOATING AI CHAT WIDGET */}
       <button className="ai-fab" onClick={() => setAiOpen(!aiOpen)}>
-        <img src={iconAi3D} alt="AI" style={{ width: 22, height: 22, objectFit: 'contain' }} />
-        <span>{aiOpen ? 'Đóng Trợ lý AI' : 'Trợ lý AI RideEat'}</span>
+        <img src={iconAi3D} alt="AI" style={{ width: 20, height: 20, objectFit: 'contain' }} />
+        <span>{aiOpen ? 'Đóng' : 'AI'}</span>
       </button>
 
       {aiOpen && (
         <div className="ai-chat-panel">
           <div className="ai-chat-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Bot className="w-4 h-4 text-emerald-400" />
+              <Bot className="w-4 h-4 text-emerald-100" />
               <span>Trợ lý AI</span>
-              <button
-                type="button"
-                onClick={() => setShowAiKeyModal(true)}
-                style={{
-                  background: aiKey ? 'rgba(16, 185, 129, 0.25)' : 'rgba(245, 158, 11, 0.25)',
-                  border: `1px solid ${aiKey ? '#34d399' : '#fbbf24'}`,
-                  color: '#ffffff',
-                  borderRadius: '12px',
-                  padding: '2px 8px',
-                  fontSize: '0.68rem',
-                  fontWeight: 700,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  cursor: 'pointer'
-                }}
-                title="Cài đặt khóa Gemini API"
-              >
-                <KeyRound className="w-3 h-3 text-emerald-300" />
-                <span>{aiKey ? 'Gemini Flash ✓' : 'Cài Key'}</span>
-              </button>
             </div>
             <button
               type="button"
@@ -5220,7 +7166,7 @@ Quy tắc giao tiếp:
               <div className="ai-msg bot" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <Bot className="w-4 h-4 text-emerald-500 animate-spin" />
-                  <span>Trợ lý Gemini đang soạn câu trả lời...</span>
+                  <span>Trợ lý AI đang soạn câu trả lời...</span>
                 </div>
                 <div style={{ padding: '2px 0 4px 6px' }}>
                   <Loader text="thinking" />
@@ -5286,8 +7232,8 @@ Quy tắc giao tiếp:
       )}
 
       {/* MODAL ĐÁNH GIÁ CHUYẾN ĐI (COMPLETED RIDE FEEDBACK & REWARD) */}
-      {showRatingModal && (
-        <div className="modal-backdrop" onClick={() => setShowRatingModal(false)}>
+      {showRatingModal && currentUser?.role !== 'DRIVER' && currentUser?.role !== 'RESTAURANT' && (
+        <div className="modal-backdrop" onClick={() => { setShowRatingModal(false); setRatingTargetRide(null); }}>
           <div className="modal-card" style={{ maxWidth: '440px' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ textAlign: 'center', marginBottom: '14px' }}>
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '8px' }}>
@@ -5297,7 +7243,7 @@ Quy tắc giao tiếp:
               </div>
               <h3 style={{ fontSize: '1.2rem', fontWeight: 800 }}>Chuyến đi đã hoàn thành!</h3>
               <p className="price-sub" style={{ marginTop: '2px' }}>
-                Bạn cảm thấy chuyến đi với tài xế <strong>{assignedDriverInfo?.name || 'Trần Minh Tài'}</strong> thế nào?
+                Bạn cảm thấy chuyến đi với tài xế <strong>{ratingTargetRide?.driver?.name || assignedDriverInfo?.name || 'Trần Minh Tài'}</strong> thế nào?
               </p>
             </div>
 
@@ -5340,6 +7286,7 @@ Quy tắc giao tiếp:
                 style={{ flex: 1 }}
                 onClick={() => {
                   setShowRatingModal(false);
+                  setRatingTargetRide(null);
                   const latestTx = transactions[0];
                   if (latestTx) handleViewInvoice(latestTx);
                 }}
@@ -5354,6 +7301,7 @@ Quy tắc giao tiếp:
                 onClick={async () => {
                   await handleSubmitRating();
                   setShowRatingModal(false);
+                  setRatingTargetRide(null);
                 }}
               >
                 <span>Gửi (+5.000đ vào ví)</span>
@@ -5362,6 +7310,137 @@ Quy tắc giao tiếp:
           </div>
         </div>
       )}
+
+      {/* MODAL CHAT TRỰC TIẾP GIỮA KHÁCH HÀNG & TÀI XẾ */}
+      {chatModalRide && (() => {
+        const messages = rideChatsMap[chatModalRide.rideId] || [];
+        const myRole = String(currentUser?.role || 'CUSTOMER').toUpperCase();
+        const isDriverSelf = myRole === 'DRIVER';
+        const quickReplies = isDriverSelf
+          ? [
+              'Tôi đang trên đường tới điểm đón',
+              'Tôi đã tới nơi rồi ạ',
+              'Bạn mặc áo màu gì để mình dễ nhận?'
+            ]
+          : [
+              'Tôi đang đứng đợi ở điểm đón',
+              'Bác tài sắp tới chưa ạ?',
+              'Tôi ra ngay đây, chờ chút nhé!'
+            ];
+
+        return (
+          <div className="modal-backdrop" onClick={() => setChatModalRide(null)}>
+            <div className="modal-card ride-chat-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="ride-chat-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                  <div
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: '50%',
+                      background: '#ecfdf5',
+                      border: '1px solid #86efac',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0
+                    }}
+                  >
+                    <MessageSquare className="w-4 h-4 text-emerald-600" />
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontWeight: 800, fontSize: '0.94rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {chatModalRide.partnerName}
+                    </div>
+                    <div className="price-sub" style={{ fontSize: '0.74rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {(chatModalRide.pickupName || '').split(',')[0]} &rarr; {(chatModalRide.dropoffName || '').split(',')[0]}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-icon-action"
+                  onClick={() => setChatModalRide(null)}
+                  title="Đóng cửa sổ chat"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="ride-chat-messages">
+                {messages.length === 0 ? (
+                  <div style={{ textAlign: 'center', margin: 'auto 0', padding: '24px 12px', color: '#64748b', fontSize: '0.84rem' }}>
+                    <MessageSquare className="w-8 h-8 text-slate-300" style={{ margin: '0 auto 8px' }} />
+                    <div>Chưa có tin nhắn nào.</div>
+                    <div style={{ fontSize: '0.76rem', marginTop: '4px' }}>
+                      Hãy nhắn tin trực tiếp với {chatModalRide.partnerRole === 'DRIVER' ? 'tài xế' : 'khách hàng'} cho cuốc xe này.
+                    </div>
+                  </div>
+                ) : (
+                  messages.map((m) => {
+                    const isSelf =
+                      (currentUser?.id && m.sender_id === currentUser.id && m.sender_role === myRole) ||
+                      (m.sender_role === myRole && myRole !== 'ADMIN');
+                    const timeStr = m.created_at
+                      ? new Date(m.created_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+                      : '';
+                    return (
+                      <div key={m.id} className={`ride-chat-bubble-row ${isSelf ? 'self' : 'partner'}`}>
+                        <div className="ride-chat-bubble">{m.content}</div>
+                        <div className="ride-chat-meta">
+                          {isSelf ? 'Bạn' : m.sender_name || (m.sender_role === 'DRIVER' ? 'Tài xế' : 'Khách hàng')}
+                          {timeStr ? ` • ${timeStr}` : ''}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+                <div ref={chatListEndRef} />
+              </div>
+
+              <div className="ride-chat-quick-replies">
+                {quickReplies.map((qr) => (
+                  <button
+                    key={qr}
+                    type="button"
+                    className="ride-chat-chip"
+                    onClick={() => handleSendRideChat(qr)}
+                  >
+                    {qr}
+                  </button>
+                ))}
+              </div>
+
+              <form
+                className="ride-chat-input-bar"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSendRideChat();
+                }}
+              >
+                <input
+                  type="text"
+                  className="form-input"
+                  value={chatDraft}
+                  onChange={(e) => setChatDraft(e.target.value)}
+                  placeholder="Nhập tin nhắn..."
+                  maxLength={500}
+                  style={{ flex: 1, margin: 0 }}
+                />
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={chatSending || !chatDraft.trim()}
+                  style={{ padding: '10px 14px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                >
+                  <Send className="w-4 h-4" />
+                  <span>Gửi</span>
+                </button>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* MODAL XEM HÓA ĐƠN THUẾ ĐIỆN TỬ VAT 8% (OOP INVOICE GENERATOR) */}
       {selectedInvoice && (
@@ -5439,13 +7518,13 @@ Quy tắc giao tiếp:
       {showAddDishModal && (
         <div className="modal-backdrop" onClick={() => setShowAddDishModal(false)}>
           <div className="modal-card" style={{ maxWidth: '520px' }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', borderBottom: '1px solid #f1f5f9', paddingBottom: '10px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#ecfdf5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <CookingPot className="w-5 h-5 text-emerald-600" />
+                <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: themeMode === 'dark' ? 'rgba(0, 177, 79, 0.18)' : '#ecfdf5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <CookingPot className="w-5 h-5 text-emerald-500" />
                 </div>
                 <div>
-                  <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: '#0f172a' }}>Thêm món ăn mới vào thực đơn</h3>
+                  <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>Thêm món ăn mới vào thực đơn</h3>
                   <p className="price-sub" style={{ margin: 0, fontSize: '0.78rem' }}>
                     Quán: <strong>{selectedRestaurant?.name || 'Gian hàng ẩm thực'}</strong>
                   </p>

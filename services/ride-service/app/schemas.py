@@ -60,6 +60,8 @@ class AcceptRideRequest(BaseModel):
     """Optional request body when a driver accepts a ride."""
 
     driver_id: Optional[str] = Field(default=None)
+    driver_lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    driver_lng: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
 
 
 class StartRideRequest(BaseModel):
@@ -75,6 +77,13 @@ class UpdateRideLocationRequest(BaseModel):
     longitude: float = Field(..., ge=-180.0, le=180.0)
     heading: Optional[float] = Field(default=None)
     speed_kmh: Optional[float] = Field(default=None)
+
+
+class UpdateCustomerLocationRequest(BaseModel):
+    """Request payload to stream live customer GPS coordinates."""
+
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
 
 
 class CancelRideRequest(BaseModel):
@@ -119,6 +128,8 @@ class RideResponse(BaseModel):
     cancel_reason: Optional[str] = None
     current_lat: Optional[float] = None
     current_lng: Optional[float] = None
+    customer_lat: Optional[float] = None
+    customer_lng: Optional[float] = None
     promo_code: Optional[str] = None
     payment_method: str = "wallet"
     created_at: datetime
@@ -144,3 +155,24 @@ class SharedRideTrackingResponse(BaseModel):
     duration_minutes: float
     updated_at: datetime
     safety_note: str = "Live RideEat Safety Share Link"
+
+
+class CreateRideMessageRequest(BaseModel):
+    """Request payload to send a chat message inside a ride."""
+
+    content: str = Field(..., min_length=1, max_length=1000)
+    sender_name: Optional[str] = Field(default=None, max_length=120)
+
+
+class RideMessageResponse(BaseModel):
+    """Serialized chat message belonging to a ride."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    ride_id: str
+    sender_id: str
+    sender_role: str
+    sender_name: str
+    content: str
+    created_at: datetime

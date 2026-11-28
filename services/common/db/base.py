@@ -1,10 +1,12 @@
 """OOP Database Manager and Base ORM Entity Classes."""
 
+import os
+import re
 import uuid
 from datetime import datetime, timezone
-from typing import Any, AsyncGenerator, Dict
+from typing import Any, AsyncGenerator, Dict, Optional
 
-from sqlalchemy import DateTime, String
+from sqlalchemy import DateTime, String, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -12,6 +14,17 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+_SERVICE_SCHEMA_MAP: Dict[str, str] = {
+    "auth-service": "auth_schema",
+    "user-service": "user_schema",
+    "ride-service": "ride_schema",
+    "food-service": "food_schema",
+    "payment-service": "payment_schema",
+    "rating-service": "rating_schema",
+    "promo-service": "promo_schema",
+    "notification-service": "notification_schema",
+}
 
 
 def utc_now() -> datetime:
@@ -49,11 +62,35 @@ class TimestampMixin:
 
 
 class DatabaseManager:
-    """Encapsulates async SQLAlchemy engine and session lifecycle management."""
+    """Encapsulates async SQLAlchemy engine, per-service schema isolation, and session lifecycle."""
 
-    def __init__(self, database_url: str, echo: bool = False) -> None:
+    def __init__(
+        self,
+        database_url: str,
+        echo: bool = False,
+        schema: Optional[str] = None,
+    ) -> None:
+        if database_url.startswith("postgresql://"):
+            database_url = database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+        elif database_url.startswith("postgres://"):
+            database_url = database_url.replace("postgres://", "postgresql+asyncpg://", 1)
+
         self._database_url = database_url
-        connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
+        self._schema: Optional[str] = None
+
+        if database_url.startswith("sqlite"):
+            connect_args: Dict[str, Any] = {"check_same_thread": False}
+        else:
+            connect_args = {}
+            resolved_schema = (
+                schema
+                or os.getenv("DB_SCHEMA")
+                or _SERVICE_SCHEMA_MAP.get(os.getenv("SERVICE_NAME", ""))
+            )
+            if resolved_schema and re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", resolved_schema):
+                self._schema = resolved_schema
+                connect_args["server_settings"] = {"search_path": resolved_schema}
+
         self._engine: AsyncEngine = create_async_engine(
             database_url,
             echo=echo,
@@ -71,9 +108,16 @@ class DatabaseManager:
     def engine(self) -> AsyncEngine:
         return self._engine
 
+    @property
+    def schema(self) -> Optional[str]:
+        return self._schema
+
     async def create_tables(self) -> None:
-        """Create all registered ORM tables if they do not exist."""
+        """Create service schema (if PostgreSQL) and all registered ORM tables if they do not exist."""
         async with self._engine.begin() as conn:
+            if self._schema:
+                await conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{self._schema}"'))
+                await conn.execute(text(f'SET search_path TO "{self._schema}"'))
             await conn.run_sync(BaseORMModel.metadata.create_all)
 
     async def dispose(self) -> None:

@@ -136,6 +136,10 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
         email: Optional[str] = payload.email.strip().lower() if payload.email else None
         full_name: Optional[str] = payload.full_name
         role_str: str = payload.role.strip().lower() if payload.role else UserRole.CUSTOMER.value
+        if role_str == UserRole.ADMIN.value:
+            raise ForbiddenAccessException(
+                "Quản trị viên (Admin) không được phép đăng nhập qua Google/Firebase. Vui lòng dùng tài khoản và mật khẩu."
+            )
 
         if payload.id_token:
             try:
@@ -149,6 +153,11 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
                 if not email and not fb_uid:
                     raise
 
+        if role_str == UserRole.ADMIN.value:
+            raise ForbiddenAccessException(
+                "Quản trị viên (Admin) không được phép đăng nhập qua Google/Firebase. Vui lòng dùng tài khoản và mật khẩu."
+            )
+
         if not email and not fb_uid:
             raise BusinessRuleViolationException(
                 "Firebase login requires either a valid id_token or (email / firebase_uid)."
@@ -161,6 +170,10 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
             user = await self.repository.get_by_email(email)
 
         if user is None:
+            if role_str == UserRole.ADMIN.value:
+                raise ForbiddenAccessException(
+                    "Quản trị viên (Admin) không được phép đăng nhập qua Google/Firebase. Vui lòng dùng tài khoản và mật khẩu."
+                )
             generated_uid = fb_uid or f"fb-{uuid.uuid4().hex[:12]}"
             resolved_email = email or f"{generated_uid}@firebase.rideeat.vn"
             user = UserAccount(
@@ -187,6 +200,10 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
                 source_service="auth-service",
             )
         else:
+            if user.role == UserRole.ADMIN.value:
+                raise ForbiddenAccessException(
+                    "Tài khoản Quản trị viên (Admin) chỉ được đăng nhập bằng Email & Mật khẩu."
+                )
             if fb_uid and not user.firebase_uid:
                 user.firebase_uid = fb_uid
                 user = await self.repository.save(user)

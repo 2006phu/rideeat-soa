@@ -4,6 +4,8 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from services.common.exceptions import ForbiddenAccessException
+from services.common.security.firebase_auth import CurrentUser, RequireRole, UserRole, get_current_user
 from app.repositories import PaymentTransactionRepository, WalletRepository
 from app.schemas import (
     PaymentTransactionResponse,
@@ -39,11 +41,15 @@ def get_payment_service(
 
 
 @router.get("/wallet/{user_id}", response_model=WalletResponse)
+@router.get("/wallets/{user_id}", response_model=WalletResponse)
 async def get_user_wallet(
     user_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
     service: PaymentApplicationService = Depends(get_payment_service),
 ) -> WalletResponse:
     """Get wallet balance and metadata for a user (auto-creates with 500,000 VND if new)."""
+    if current_user.role != UserRole.ADMIN and user_id != current_user.uid:
+        raise ForbiddenAccessException("You can only view your own wallet.")
     wallet = await service.get_wallet(user_id)
     return WalletResponse.model_validate(wallet)
 
@@ -51,9 +57,12 @@ async def get_user_wallet(
 @router.post("/wallet/topup", response_model=WalletResponse)
 async def topup_wallet(
     payload: WalletTopupRequest,
+    current_user: CurrentUser = Depends(get_current_user),
     service: PaymentApplicationService = Depends(get_payment_service),
 ) -> WalletResponse:
-    """Deposit funds into a user's wallet."""
+    """Deposit funds into a user's wallet (requires authentication and ownership or admin role)."""
+    if current_user.role != UserRole.ADMIN and payload.user_id != current_user.uid:
+        raise ForbiddenAccessException("You can only top up your own wallet.")
     wallet = await service.topup_wallet(payload)
     return WalletResponse.model_validate(wallet)
 
@@ -61,19 +70,28 @@ async def topup_wallet(
 @router.post("/wallet/withdraw", response_model=WalletResponse)
 async def withdraw_wallet(
     payload: WalletWithdrawRequest,
+    current_user: CurrentUser = Depends(get_current_user),
     service: PaymentApplicationService = Depends(get_payment_service),
 ) -> WalletResponse:
-    """Withdraw funds from a user's wallet."""
+    """Withdraw funds from a user's wallet (requires authentication and ownership or admin role)."""
+    if current_user.role != UserRole.ADMIN and payload.user_id != current_user.uid:
+        raise ForbiddenAccessException("You can only withdraw from your own wallet.")
     wallet = await service.withdraw_wallet(payload)
     return WalletResponse.model_validate(wallet)
 
 
 @router.post("/process", response_model=PaymentTransactionResponse)
+@router.post("/charge", response_model=PaymentTransactionResponse)
 async def process_payment(
     payload: ProcessPaymentRequest,
+    current_user: CurrentUser = Depends(get_current_user),
     service: PaymentApplicationService = Depends(get_payment_service),
 ) -> PaymentTransactionResponse:
-    """Process a ride or food order payment using the selected strategy (cash, wallet, mock_gateway)."""
+    """Process a ride or food order payment using the selected strategy (cash, wallet, vnpay, momo)."""
+    if not payload.user_id:
+        payload.user_id = current_user.uid
+    elif current_user.role != UserRole.ADMIN and payload.user_id != current_user.uid:
+        raise ForbiddenAccessException("Cannot charge another user's wallet.")
     tx = await service.process_payment(payload)
     return PaymentTransactionResponse.model_validate(tx)
 
@@ -82,11 +100,15 @@ async def process_payment(
 async def refund_payment(
     tx_id: str,
     payload: RefundPaymentRequest = RefundPaymentRequest(),
+    current_user: CurrentUser = Depends(RequireRole(UserRole.ADMIN, UserRole.CUSTOMER)),
     service: PaymentApplicationService = Depends(get_payment_service),
 ) -> PaymentTransactionResponse:
     """Refund a settled payment transaction back to the customer's wallet."""
-    tx = await service.refund_payment(tx_id, payload)
-    return PaymentTransactionResponse.model_validate(tx)
+    tx = await service.repository.get_by_id_or_raise(tx_id)
+    if current_user.role != UserRole.ADMIN and tx.user_id != current_user.uid:
+        raise ForbiddenAccessException("Cannot refund another user's transaction.")
+    refunded = await service.refund_payment(tx_id, payload)
+    return PaymentTransactionResponse.model_validate(refunded)
 
 
 @router.get("/transactions/{user_id}", response_model=List[PaymentTransactionResponse])
@@ -94,9 +116,12 @@ async def list_user_transactions(
     user_id: str,
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
+    current_user: CurrentUser = Depends(get_current_user),
     service: PaymentApplicationService = Depends(get_payment_service),
 ) -> List[PaymentTransactionResponse]:
     """List transaction history for a specific user."""
+    if current_user.role != UserRole.ADMIN and user_id != current_user.uid:
+        raise ForbiddenAccessException("You can only view your own transaction history.")
     txs = await service.list_user_transactions(user_id=user_id, skip=skip, limit=limit)
     return [PaymentTransactionResponse.model_validate(t) for t in txs]
 

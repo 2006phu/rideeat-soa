@@ -4,6 +4,8 @@ from typing import List
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from services.common.exceptions import ForbiddenAccessException
+from services.common.security.firebase_auth import CurrentUser, UserRole, get_current_user
 from app.repositories import ReviewRepository
 from app.schemas import CreateReviewRequest, RatingSummaryResponse, ReviewResponse
 from app.service import RatingApplicationService
@@ -34,9 +36,13 @@ def get_rating_service(
 @router.post("", response_model=ReviewResponse, status_code=status.HTTP_201_CREATED)
 async def create_review(
     payload: CreateReviewRequest,
+    current_user: CurrentUser = Depends(get_current_user),
     service: RatingApplicationService = Depends(get_rating_service),
 ) -> ReviewResponse:
-    """Submit a 1..5 star review for a driver or restaurant."""
+    """Submit a 1..5 star review for a driver or restaurant (authenticated reviewer)."""
+    if current_user.role != UserRole.ADMIN and payload.reviewer_id and payload.reviewer_id != current_user.uid:
+        raise ForbiddenAccessException("Reviewer ID must match the authenticated user.")
+    payload.reviewer_id = current_user.uid
     review = await service.create_review(payload)
     return ReviewResponse.model_validate(review)
 
@@ -57,6 +63,7 @@ async def list_target_reviews(
 
 
 @router.get("/summary/{target_type}/{target_id}", response_model=RatingSummaryResponse)
+@router.get("/{target_type}/{target_id}/summary", response_model=RatingSummaryResponse)
 async def get_target_rating_summary(
     target_type: str,
     target_id: str,

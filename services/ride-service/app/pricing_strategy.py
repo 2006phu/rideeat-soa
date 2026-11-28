@@ -117,6 +117,22 @@ class Car7PricingStrategy(BaseVehiclePricingStrategy):
         )
 
 
+class LuxuryPricingStrategy(BaseVehiclePricingStrategy):
+    """Concrete Strategy for Luxury VIP (Xe sang): base 65,000 VND + 21,000/km + 1,800/min (*1.15 + 15,000)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            vehicle_type="luxury",
+            base_fare=65000.0,
+            per_km_rate=21000.0,
+            per_minute_rate=1800.0,
+        )
+
+    def calculate_fare(self, distance_km: float, duration_minutes: float) -> float:
+        raw_total = super().calculate_fare(distance_km, duration_minutes)
+        return round(raw_total * 1.15 + 15000.0, 0)
+
+
 class SurgePricingDecorator(IRidePricingStrategy):
     """Decorator Pattern wrapping any IRidePricingStrategy to apply peak/rain surge multipliers."""
 
@@ -166,6 +182,10 @@ class RidePricingFactory:
         "car_7": Car7PricingStrategy,
         "car7": Car7PricingStrategy,
         "suv": Car7PricingStrategy,
+        "luxury": LuxuryPricingStrategy,
+        "luxury_vip": LuxuryPricingStrategy,
+        "vip": LuxuryPricingStrategy,
+        "limousine": LuxuryPricingStrategy,
     }
 
     @classmethod
@@ -178,7 +198,7 @@ class RidePricingFactory:
         strategy_cls = cls._STRATEGY_REGISTRY.get(normalized)
         if strategy_cls is None:
             raise BusinessRuleViolationException(
-                f"Unsupported vehicle_type '{vehicle_type}'. Supported types: motorbike, car_4, car_7.",
+                f"Unsupported vehicle_type '{vehicle_type}'. Supported types: motorbike, car_4, car_7, luxury.",
                 details={"vehicle_type": vehicle_type},
             )
         base_strategy = strategy_cls()

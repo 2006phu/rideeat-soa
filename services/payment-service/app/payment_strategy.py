@@ -36,17 +36,20 @@ class CashPaymentStrategy(IPaymentStrategy):
 
 
 class WalletPaymentStrategy(IPaymentStrategy):
-    """Concrete Strategy debiting the customer's digital RideEat Wallet."""
+    """Concrete Strategy debiting the customer's digital RideEat Wallet atomically."""
 
     async def execute_payment(
         self, tx: PaymentTransaction, wallet_repo: WalletRepository
     ) -> bool:
-        wallet = await wallet_repo.get_or_create_wallet(tx.user_id)
-        logger.info(
-            f"[WalletPaymentStrategy] Debiting {tx.amount:,.0f} VND from wallet={wallet.id} (balance={wallet.balance:,.0f})"
-        )
-        wallet.debit(tx.amount)
-        await wallet_repo.save(wallet)
+        if hasattr(wallet_repo, "atomic_debit"):
+            wallet = await wallet_repo.atomic_debit(tx.user_id, tx.amount)
+            logger.info(
+                f"[WalletPaymentStrategy] Atomically debited {tx.amount:,.0f} VND from wallet={wallet.id} (new_balance={wallet.balance:,.0f})"
+            )
+        else:
+            wallet = await wallet_repo.get_or_create_wallet(tx.user_id)
+            wallet.debit(tx.amount)
+            await wallet_repo.save(wallet)
         tx.mark_success()
         return True
 

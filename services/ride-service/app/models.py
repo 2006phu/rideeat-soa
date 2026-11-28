@@ -80,12 +80,19 @@ class Ride(BaseORMModel, TimestampMixin):
     cancel_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     current_lat: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     current_lng: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    customer_lat: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    customer_lng: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     promo_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     payment_method: Mapped[str] = mapped_column(String(32), nullable=False, default="wallet")
 
     # --- Encapsulated Domain State Machine Transitions ---
 
-    def accept(self, driver_id: str) -> None:
+    def accept(
+        self,
+        driver_id: str,
+        driver_lat: Optional[float] = None,
+        driver_lng: Optional[float] = None,
+    ) -> None:
         """Transition ride from 'searching' -> 'accepted' and assign driver."""
         if self.status != RideStatus.SEARCHING.value:
             raise InvalidStateTransitionException(
@@ -97,10 +104,9 @@ class Ride(BaseORMModel, TimestampMixin):
             raise BusinessRuleViolationException("Valid driver_id is required to accept a ride.")
         self.driver_id = driver_id.strip()
         self.status = RideStatus.ACCEPTED.value
-        if self.current_lat is None:
-            self.current_lat = self.pickup_lat
-        if self.current_lng is None:
-            self.current_lng = self.pickup_lng
+        if driver_lat is not None and driver_lng is not None:
+            self.current_lat = float(driver_lat)
+            self.current_lng = float(driver_lng)
 
     def start_ride(self, otp_code: Optional[str] = None) -> None:
         """Transition ride from 'accepted' -> 'in_progress' after verifying OTP or QR code."""
@@ -127,6 +133,15 @@ class Ride(BaseORMModel, TimestampMixin):
             )
         self.current_lat = float(latitude)
         self.current_lng = float(longitude)
+
+    def update_customer_location(self, latitude: float, longitude: float) -> None:
+        """Update live GPS coordinates of the booking customer."""
+        if self.status in (RideStatus.COMPLETED.value, RideStatus.CANCELLED.value):
+            raise BusinessRuleViolationException(
+                f"Cannot update customer GPS while ride is in '{self.status}' state."
+            )
+        self.customer_lat = float(latitude)
+        self.customer_lng = float(longitude)
 
     def complete_ride(self) -> None:
         """Transition ride from 'in_progress' -> 'completed'."""
@@ -163,6 +178,8 @@ class Ride(BaseORMModel, TimestampMixin):
             v_type = VehicleType.CAR_4
         elif self.vehicle_type == "car7":
             v_type = VehicleType.CAR_7
+        elif self.vehicle_type in ("luxury", "luxury_vip", "vip", "limousine"):
+            v_type = VehicleType.LUXURY
 
         return RideEstimateDTO(
             origin=GeoCoordinateDTO(lat=self.pickup_lat, lng=self.pickup_lng, address=self.pickup_address),
@@ -176,3 +193,15 @@ class Ride(BaseORMModel, TimestampMixin):
             surge_multiplier=1.0,
             total_fare=self.final_price or self.estimated_price,
         )
+
+
+class RideMessage(BaseORMModel, TimestampMixin):
+    """Persistent chat message exchanged between customer and driver on a ride."""
+
+    __tablename__ = "ride_messages"
+
+    ride_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    sender_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    sender_role: Mapped[str] = mapped_column(String(24), nullable=False, default="CUSTOMER")
+    sender_name: Mapped[str] = mapped_column(String(120), nullable=False, default="Người dùng")
+    content: Mapped[str] = mapped_column(String(1000), nullable=False)

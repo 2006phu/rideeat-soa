@@ -4,6 +4,8 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from services.common.exceptions import ForbiddenAccessException
+from services.common.security.firebase_auth import CurrentUser, RequireRole, UserRole, get_current_user
 from app.repositories import LoyaltyAccountRepository, VoucherRepository
 from app.schemas import (
     ApplyVoucherRequest,
@@ -54,9 +56,10 @@ async def list_vouchers(
 @router.post("/vouchers", response_model=VoucherResponse, status_code=status.HTTP_201_CREATED)
 async def create_voucher(
     payload: CreateVoucherRequest,
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
     service: PromoApplicationService = Depends(get_promo_service),
 ) -> VoucherResponse:
-    """Create a new promotional voucher."""
+    """Create a new promotional voucher (Admin RBAC)."""
     voucher = await service.create_voucher(payload)
     return VoucherResponse.model_validate(voucher)
 
@@ -67,6 +70,15 @@ async def apply_voucher(
     service: PromoApplicationService = Depends(get_promo_service),
 ) -> ApplyVoucherResponse:
     """Validate and apply a voucher code to an order/ride amount using polymorphic discount strategies."""
+    return await service.apply_voucher(payload)
+
+
+@router.post("/validate", response_model=ApplyVoucherResponse)
+async def validate_voucher(
+    payload: ApplyVoucherRequest,
+    service: PromoApplicationService = Depends(get_promo_service),
+) -> ApplyVoucherResponse:
+    """Inter-service & client endpoint to validate a voucher code and return discount breakdown."""
     return await service.apply_voucher(payload)
 
 
@@ -81,9 +93,10 @@ async def get_flash_sale(
 @router.post("/flash-sale")
 async def configure_flash_sale(
     payload: FlashSaleConfigRequest = FlashSaleConfigRequest(),
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
     service: PromoApplicationService = Depends(get_promo_service),
 ) -> Dict[str, Any]:
-    """Start or update a Redis TTL-backed Flash Sale campaign."""
+    """Start or update a Redis TTL-backed Flash Sale campaign (Admin RBAC)."""
     return await service.activate_flash_sale(payload)
 
 
@@ -100,17 +113,23 @@ async def get_loyalty_account(
 @router.post("/loyalty/earn")
 async def earn_loyalty_points(
     payload: LoyaltyEarnRequest,
+    current_user: CurrentUser = Depends(get_current_user),
     service: PromoApplicationService = Depends(get_promo_service),
 ) -> Dict[str, Any]:
     """Award loyalty points (+1 point per 10,000 VND spent) and upgrade tier automatically."""
+    if current_user.role != UserRole.ADMIN and payload.user_id != current_user.uid:
+        raise ForbiddenAccessException("Cannot award loyalty points to another user account.")
     return await service.earn_loyalty_points(payload)
 
 
 @router.post("/loyalty/redeem", response_model=LoyaltyAccountResponse)
 async def redeem_loyalty_points(
     payload: LoyaltyRedeemRequest,
+    current_user: CurrentUser = Depends(get_current_user),
     service: PromoApplicationService = Depends(get_promo_service),
 ) -> LoyaltyAccountResponse:
     """Redeem loyalty points from a customer's loyalty balance."""
+    if current_user.role != UserRole.ADMIN and payload.user_id != current_user.uid:
+        raise ForbiddenAccessException("Cannot redeem loyalty points from another user account.")
     account = await service.redeem_loyalty_points(payload)
     return LoyaltyAccountResponse.model_validate(account)

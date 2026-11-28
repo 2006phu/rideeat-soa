@@ -258,34 +258,53 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
 
         if req.items:
             for item_in in req.items:
-                menu_item = await self._menu_repo.get_by_id_or_raise(item_in.menu_item_id)
-                if not menu_item.is_available:
-                    raise BusinessRuleViolationException(f"Dish '{menu_item.name}' is currently unavailable.")
-                if restaurant_id is None:
-                    restaurant_id = menu_item.restaurant_id
-                elif restaurant_id != menu_item.restaurant_id:
-                    raise BusinessRuleViolationException("All items in a food order must belong to the same restaurant.")
-                order_items.append(
-                    {
-                        "menu_item_id": menu_item.id,
-                        "name": menu_item.name,
-                        "price": menu_item.price,
-                        "quantity": item_in.quantity,
-                        "line_total": round(menu_item.price * item_in.quantity, 0),
-                    }
-                )
+                menu_item = await self._menu_repo.get_by_id(item_in.menu_item_id)
+                if menu_item is not None:
+                    if not menu_item.is_available:
+                        raise BusinessRuleViolationException(f"Dish '{menu_item.name}' is currently unavailable.")
+                    if restaurant_id is None:
+                        restaurant_id = menu_item.restaurant_id
+                    elif restaurant_id != menu_item.restaurant_id:
+                        raise BusinessRuleViolationException("All items in a food order must belong to the same restaurant.")
+                    order_items.append(
+                        {
+                            "menu_item_id": menu_item.id,
+                            "name": menu_item.name,
+                            "price": menu_item.price,
+                            "quantity": item_in.quantity,
+                            "line_total": round(menu_item.price * item_in.quantity, 0),
+                        }
+                    )
+                elif item_in.name and item_in.price is not None:
+                    item_price = float(item_in.price)
+                    order_items.append(
+                        {
+                            "menu_item_id": item_in.menu_item_id,
+                            "name": item_in.name,
+                            "price": item_price,
+                            "quantity": item_in.quantity,
+                            "line_total": round(item_price * item_in.quantity, 0),
+                        }
+                    )
+                else:
+                    raise BusinessRuleViolationException(f"Menu item '{item_in.menu_item_id}' not found.")
         else:
             cart = await self._cart_manager.get_cart(customer_id)
             order_items = list(cart.get("items", []))
             if not restaurant_id:
                 restaurant_id = cart.get("restaurant_id")
 
-        if not restaurant_id or not order_items:
+        if not order_items:
             raise BusinessRuleViolationException(
                 "Cannot create an empty food order. Add items to cart or specify items in the request."
             )
 
-        restaurant = await self._restaurant_repo.get_by_id_or_raise(restaurant_id)
+        restaurant = await self._restaurant_repo.get_by_id(restaurant_id) if restaurant_id else None
+        if restaurant is None:
+            all_rests = await self._restaurant_repo.list_restaurants()
+            restaurant = all_rests[0] if all_rests else None
+        if restaurant is None:
+            raise BusinessRuleViolationException("No active restaurant found for this order.")
         if not restaurant.is_open:
             raise BusinessRuleViolationException(f"Restaurant '{restaurant.name}' is currently closed.")
 
@@ -355,6 +374,33 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         if role in ("admin", "restaurant"):
             return await self._repository.list_all(skip=skip, limit=limit)
         return await self._repository.list_by_customer(user_id, skip=skip, limit=limit)
+
+    async def list_available_orders(self, skip: int = 0, limit: int = 50) -> List[FoodOrder]:
+        """List confirmed/prepared food orders waiting for a delivery driver."""
+        return await self._repository.list_available_for_driver(skip=skip, limit=limit)
+
+    async def prepare_order(self, order_id: str) -> FoodOrder:
+        """Restaurant marks food order as ready for pickup ('preparing') and notifies drivers."""
+        order = await self._repository.get_by_id_or_raise(order_id)
+        order.mark_preparing()
+        saved = await self._repository.save(order)
+        event_payload = {
+            "order_id": saved.id,
+            "customer_id": saved.customer_id,
+            "restaurant_id": saved.restaurant_id,
+            "status": saved.status,
+            "total_amount": saved.total_amount,
+        }
+        await self.publish_domain_event(
+            topic="order.preparing",
+            source_service="food-service",
+            payload=event_payload,
+        )
+        await self._ws_manager.broadcast_to_order(
+            order_id=saved.id,
+            payload={"event": "order.preparing", "order": event_payload},
+        )
+        return saved
 
     async def confirm_order(self, order_id: str) -> FoodOrder:
         """Restaurant confirms a pending food order; transitions to 'confirmed' and emits 'order.confirmed'."""

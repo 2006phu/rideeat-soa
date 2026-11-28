@@ -1,15 +1,16 @@
 """Repositories for Wallet and PaymentTransaction Persistence (Repository Pattern & Inheritance)."""
 
 from typing import List, Optional
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.common.domain.base_repository import SqlAlchemyRepository
-from app.models import PaymentTransaction, Wallet
+from services.common.exceptions import BusinessRuleViolationException, InsufficientBalanceException
+from app.models import PaymentTransaction, TransactionStatus, Wallet
 
 
 class WalletRepository(SqlAlchemyRepository[Wallet]):
-    """Concrete repository managing Wallet persistence."""
+    """Concrete repository managing Wallet persistence with atomic SQL balance updates."""
 
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(session, Wallet)
@@ -31,6 +32,48 @@ class WalletRepository(SqlAlchemyRepository[Wallet]):
                 currency="VND",
             )
             wallet = await self.save(wallet)
+        return wallet
+
+    async def atomic_deposit(self, user_id: str, amount: float) -> Wallet:
+        """Atomically credit funds to a user's wallet in SQL to prevent lost updates."""
+        if amount <= 0:
+            raise BusinessRuleViolationException(
+                "Deposit amount must be strictly greater than 0 VND.",
+                details={"amount": amount},
+            )
+        wallet = await self.get_or_create_wallet(user_id)
+        stmt = (
+            update(Wallet)
+            .where(Wallet.id == wallet.id)
+            .values(balance=Wallet.balance + amount)
+        )
+        await self._session.execute(stmt)
+        await self._session.commit()
+        await self._session.refresh(wallet)
+        return wallet
+
+    async def atomic_debit(self, user_id: str, amount: float) -> Wallet:
+        """Atomically debit funds from a user's wallet only if balance >= amount (prevents race condition)."""
+        if amount <= 0:
+            raise BusinessRuleViolationException(
+                "Debit amount must be strictly greater than 0 VND.",
+                details={"amount": amount},
+            )
+        wallet = await self.get_or_create_wallet(user_id)
+        stmt = (
+            update(Wallet)
+            .where(Wallet.id == wallet.id, Wallet.balance >= amount)
+            .values(balance=Wallet.balance - amount)
+        )
+        result = await self._session.execute(stmt)
+        if (result.rowcount or 0) == 0:
+            await self._session.refresh(wallet)
+            raise InsufficientBalanceException(
+                current_balance=wallet.balance,
+                required_amount=amount,
+            )
+        await self._session.commit()
+        await self._session.refresh(wallet)
         return wallet
 
 

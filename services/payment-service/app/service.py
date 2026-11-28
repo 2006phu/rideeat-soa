@@ -47,10 +47,13 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
         return await self._wallet_repo.get_or_create_wallet(user_id, initial_balance=500_000.0)
 
     async def topup_wallet(self, payload: WalletTopupRequest) -> Wallet:
-        """Deposit funds into user's wallet and record a TOPUP ledger transaction."""
-        wallet = await self._wallet_repo.get_or_create_wallet(payload.user_id)
-        wallet.deposit(payload.amount)
-        wallet = await self._wallet_repo.save(wallet)
+        """Deposit funds into user's wallet atomically and record a TOPUP ledger transaction."""
+        if hasattr(self._wallet_repo, "atomic_deposit"):
+            wallet = await self._wallet_repo.atomic_deposit(payload.user_id, payload.amount)
+        else:
+            wallet = await self._wallet_repo.get_or_create_wallet(payload.user_id)
+            wallet.deposit(payload.amount)
+            wallet = await self._wallet_repo.save(wallet)
 
         tx = PaymentTransaction(
             user_id=payload.user_id,
@@ -64,24 +67,30 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
         )
         await self.repository.save(tx)
 
-        await self.publish_domain_event(
-            topic="payment.wallet_topup",
-            payload={
-                "user_id": payload.user_id,
-                "wallet_id": wallet.id,
-                "amount": payload.amount,
-                "new_balance": wallet.balance,
-                "transaction_id": tx.id,
-            },
-            source_service="payment-service",
-        )
+        try:
+            await self.publish_domain_event(
+                topic="payment.wallet_topup",
+                payload={
+                    "user_id": payload.user_id,
+                    "wallet_id": wallet.id,
+                    "amount": payload.amount,
+                    "new_balance": wallet.balance,
+                    "transaction_id": tx.id,
+                },
+                source_service="payment-service",
+            )
+        except Exception as exc:
+            self.logger.warning(f"Non-fatal Kafka publish error on payment.wallet_topup: {exc}")
         return wallet
 
     async def withdraw_wallet(self, payload: WalletWithdrawRequest) -> Wallet:
-        """Debit funds from user's wallet and record a WITHDRAW ledger transaction."""
-        wallet = await self._wallet_repo.get_or_create_wallet(payload.user_id)
-        wallet.debit(payload.amount)
-        wallet = await self._wallet_repo.save(wallet)
+        """Debit funds from user's wallet atomically and record a WITHDRAW ledger transaction."""
+        if hasattr(self._wallet_repo, "atomic_debit"):
+            wallet = await self._wallet_repo.atomic_debit(payload.user_id, payload.amount)
+        else:
+            wallet = await self._wallet_repo.get_or_create_wallet(payload.user_id)
+            wallet.debit(payload.amount)
+            wallet = await self._wallet_repo.save(wallet)
 
         tx = PaymentTransaction(
             user_id=payload.user_id,
@@ -98,12 +107,16 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
 
     async def process_payment(self, payload: ProcessPaymentRequest) -> PaymentTransaction:
         """Execute a payment polymorphically via PaymentStrategyFactory and emit payment.success."""
+        payer_id = payload.user_id or "demo-customer-001"
+        method_str = payload.resolved_payment_method
+        strategy = PaymentStrategyFactory.get_strategy(method_str)
+
         tx = PaymentTransaction(
-            user_id=payload.user_id,
+            user_id=payer_id,
             reference_id=payload.reference_id,
-            reference_type=payload.reference_type,
+            reference_type=payload.reference_type.lower(),
             transaction_type=TransactionType.PAYMENT.value,
-            payment_method=payload.payment_method.lower(),
+            payment_method=method_str,
             amount=payload.amount,
             status=TransactionStatus.PENDING.value,
             description=payload.description
@@ -111,36 +124,44 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
         )
         tx = await self.repository.save(tx)
 
-        strategy = PaymentStrategyFactory.get_strategy(payload.payment_method)
-        settled = await strategy.execute_payment(tx, self._wallet_repo)
+        try:
+            settled = await strategy.execute_payment(tx, self._wallet_repo)
+        except Exception:
+            tx.mark_failed()
+            await self.repository.save(tx)
+            raise
+
         tx = await self.repository.save(tx)
 
-        if settled and tx.status == TransactionStatus.SUCCESS.value:
-            await self.publish_domain_event(
-                topic="payment.success",
-                payload={
-                    "transaction_id": tx.id,
-                    "user_id": tx.user_id,
-                    "reference_id": tx.reference_id,
-                    "reference_type": tx.reference_type,
-                    "payment_method": tx.payment_method,
-                    "amount": tx.amount,
-                    "status": tx.status,
-                },
-                source_service="payment-service",
-            )
-        else:
-            await self.publish_domain_event(
-                topic="payment.failed",
-                payload={
-                    "transaction_id": tx.id,
-                    "user_id": tx.user_id,
-                    "reference_id": tx.reference_id,
-                    "amount": tx.amount,
-                    "status": tx.status,
-                },
-                source_service="payment-service",
-            )
+        try:
+            if settled and tx.status == TransactionStatus.SUCCESS.value:
+                await self.publish_domain_event(
+                    topic="payment.success",
+                    payload={
+                        "transaction_id": tx.id,
+                        "user_id": tx.user_id,
+                        "reference_id": tx.reference_id,
+                        "reference_type": tx.reference_type,
+                        "payment_method": tx.payment_method,
+                        "amount": tx.amount,
+                        "status": tx.status,
+                    },
+                    source_service="payment-service",
+                )
+            else:
+                await self.publish_domain_event(
+                    topic="payment.failed",
+                    payload={
+                        "transaction_id": tx.id,
+                        "user_id": tx.user_id,
+                        "reference_id": tx.reference_id,
+                        "amount": tx.amount,
+                        "status": tx.status,
+                    },
+                    source_service="payment-service",
+                )
+        except Exception as exc:
+            self.logger.warning(f"Non-fatal Kafka publish error after payment settlement: {exc}")
         return tx
 
     async def refund_payment(
@@ -157,10 +178,13 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
         tx.mark_refunded()
         tx = await self.repository.save(tx)
 
-        # Credit refunded amount back to user's wallet
-        wallet = await self._wallet_repo.get_or_create_wallet(tx.user_id)
-        wallet.deposit(tx.amount)
-        await self._wallet_repo.save(wallet)
+        # Credit refunded amount back to user's wallet atomically
+        if hasattr(self._wallet_repo, "atomic_deposit"):
+            wallet = await self._wallet_repo.atomic_deposit(tx.user_id, tx.amount)
+        else:
+            wallet = await self._wallet_repo.get_or_create_wallet(tx.user_id)
+            wallet.deposit(tx.amount)
+            wallet = await self._wallet_repo.save(wallet)
 
         refund_reason = (
             payload.reason if payload and payload.reason else f"Refund for tx {tx.id}"
@@ -177,18 +201,21 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
         )
         await self.repository.save(refund_record)
 
-        await self.publish_domain_event(
-            topic="payment.refunded",
-            payload={
-                "original_transaction_id": tx.id,
-                "refund_transaction_id": refund_record.id,
-                "user_id": tx.user_id,
-                "reference_id": tx.reference_id,
-                "amount": tx.amount,
-                "wallet_balance": wallet.balance,
-            },
-            source_service="payment-service",
-        )
+        try:
+            await self.publish_domain_event(
+                topic="payment.refunded",
+                payload={
+                    "original_transaction_id": tx.id,
+                    "refund_transaction_id": refund_record.id,
+                    "user_id": tx.user_id,
+                    "reference_id": tx.reference_id,
+                    "amount": tx.amount,
+                    "wallet_balance": wallet.balance,
+                },
+                source_service="payment-service",
+            )
+        except Exception as exc:
+            self.logger.warning(f"Non-fatal Kafka publish error on payment.refunded: {exc}")
         return tx
 
     async def list_user_transactions(

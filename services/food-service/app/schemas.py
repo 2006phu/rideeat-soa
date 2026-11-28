@@ -94,6 +94,8 @@ class OrderItemInput(BaseModel):
 
     menu_item_id: str
     quantity: int = Field(default=1, ge=1, le=50)
+    name: Optional[str] = Field(default=None, max_length=180)
+    price: Optional[float] = Field(default=None, gt=0)
 
 
 class CreateFoodOrderRequest(BaseModel):

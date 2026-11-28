@@ -1,0 +1,35 @@
+# ==============================================================================
+# RideEat SOA - Production Custom Domain Override (Cloudflare Tunnel + Static SPA)
+# Run: docker compose -f docker-compose.yml -f docker-compose.domain.yml up -d --build
+# ==============================================================================
+
+services:
+  web-admin:
+    build:
+      context: ./web-admin
+      dockerfile: Dockerfile.prod
+      args:
+        VITE_API_BASE_URL: ""
+        VITE_WS_BASE_URL: ""
+        VITE_FIREBASE_API_KEY: "${VITE_FIREBASE_API_KEY:-}"
+    environment:
+      - VITE_API_BASE_URL=
+      - VITE_WS_BASE_URL=
+      - VITE_FIREBASE_API_KEY=${VITE_FIREBASE_API_KEY:-}
+
+  ngrok:
+    profiles:
+      - legacy-ngrok
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: rideeat-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - api-gateway
+      - web-admin
+    networks:
+      - rideeat-net

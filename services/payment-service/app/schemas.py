@@ -18,12 +18,17 @@ class WalletWithdrawRequest(BaseModel):
 
 
 class ProcessPaymentRequest(BaseModel):
-    user_id: str = Field(..., description="Payer user ID")
+    user_id: Optional[str] = Field(default=None, description="Payer user ID")
     reference_id: str = Field(..., description="Ride ID or Food Order ID")
     reference_type: str = Field(default="ride", description="ride | food_order | wallet")
-    payment_method: str = Field(default="wallet", description="cash | wallet | mock_gateway")
+    payment_method: str = Field(default="wallet", description="cash | wallet | mock_gateway | vnpay | momo | credit_card")
+    method: Optional[str] = Field(default=None, description="Optional alias for payment_method from frontend")
     amount: float = Field(..., gt=0, description="Payment amount in VND")
     description: Optional[str] = Field(default=None)
+
+    @property
+    def resolved_payment_method(self) -> str:
+        return (self.method or self.payment_method or "wallet").lower().strip()
 
 
 class RefundPaymentRequest(BaseModel):

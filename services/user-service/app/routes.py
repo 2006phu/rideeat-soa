@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Body, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from services.common.exceptions import ForbiddenAccessException
 from services.common.security.firebase_auth import CurrentUser, RequireRole, UserRole, get_current_user
 
 from app.repositories import AddressRepository, DriverProfileRepository, UserProfileRepository
@@ -82,9 +83,12 @@ async def get_profile_by_user_id(
 async def update_profile_by_user_id(
     user_id: str,
     payload: UserProfileUpdateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
     service: UserApplicationService = Depends(get_user_service),
 ) -> UserProfileResponse:
-    """Update a user profile by user_id."""
+    """Update a user profile by user_id (requires ownership or admin)."""
+    if current_user.role != UserRole.ADMIN and current_user.uid != user_id:
+        raise ForbiddenAccessException("You can only update your own user profile.")
     return await service.update_profile(user_id=user_id, payload=payload)
 
 
@@ -130,9 +134,12 @@ async def list_user_addresses(
 async def add_user_address(
     user_id: str,
     payload: SavedAddressCreateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
     service: UserApplicationService = Depends(get_user_service),
 ) -> SavedAddressResponse:
-    """Add a saved address for a specific user_id."""
+    """Add a saved address for a specific user_id (requires ownership or admin)."""
+    if current_user.role != UserRole.ADMIN and current_user.uid != user_id:
+        raise ForbiddenAccessException("You can only add saved addresses to your own account.")
     return await service.add_saved_address(user_id=user_id, payload=payload)
 
 
@@ -222,10 +229,13 @@ async def reject_driver_profile(
 async def set_driver_online_status(
     driver_id: str,
     payload: DriverOnlineToggleRequest,
-    _user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
     service: UserApplicationService = Depends(get_user_service),
 ) -> DriverProfileResponse:
-    """Toggle a driver's online status (only allowed if driver is approved)."""
+    """Toggle a driver's online status (only allowed if driver is approved and matches owner/admin)."""
+    profile = await service.get_driver_profile(identifier=driver_id)
+    if current_user.role != UserRole.ADMIN and current_user.uid not in (profile.user_id, profile.id):
+        raise ForbiddenAccessException("You can only toggle your own driver online status.")
     return await service.set_driver_online(identifier=driver_id, is_online=payload.is_online)
 
 

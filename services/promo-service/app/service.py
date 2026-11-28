@@ -84,8 +84,16 @@ class PromoApplicationService(BaseApplicationService[VoucherRepository]):
         final_amount = round(max(0.0, payload.order_amount - discount_amount), 2)
 
         if payload.consume_voucher:
-            voucher.consume(payload.order_amount)
-            voucher = await self.repository.save(voucher)
+            if hasattr(self.repository, "atomic_consume"):
+                consumed = await self.repository.atomic_consume(voucher.id)
+                if not consumed:
+                    raise BusinessRuleViolationException(
+                        f"Voucher '{voucher.code}' usage quota has been exhausted."
+                    )
+                voucher = await self.repository.get_by_code(code) or voucher
+            else:
+                voucher.consume(payload.order_amount)
+                voucher = await self.repository.save(voucher)
 
         await self.publish_domain_event(
             topic="promo.voucher_applied",

@@ -8,17 +8,21 @@ from app.repositories import RideRepository
 from app.schemas import (
     AcceptRideRequest,
     CancelRideRequest,
+    CreateRideMessageRequest,
     CreateRideRequest,
     RideAISupportRequest,
     RideEstimateRequest,
     RideEstimateResponse,
+    RideMessageResponse,
     RideResponse,
     SharedRideTrackingResponse,
     StartRideRequest,
+    UpdateCustomerLocationRequest,
     UpdateRideLocationRequest,
 )
 from app.service import RideApplicationService
-from services.common.security.firebase_auth import CurrentUser, get_current_user
+from services.common.exceptions import ForbiddenAccessException
+from services.common.security.firebase_auth import CurrentUser, RequireRole, UserRole, get_current_user
 
 router = APIRouter(tags=["Rides"])
 
@@ -57,6 +61,11 @@ async def estimate_ride_fare(
 
 @router.post(
     "/api/rides",
+    response_model=RideResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@router.post(
+    "/api/rides/book",
     response_model=RideResponse,
     status_code=status.HTTP_201_CREATED,
 )
@@ -151,12 +160,20 @@ async def get_ride_by_id(
 async def accept_ride(
     ride_id: str,
     payload: Optional[AcceptRideRequest] = None,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
     service: RideApplicationService = Depends(get_ride_service),
 ) -> RideResponse:
-    """Driver accepts an available ride."""
-    driver_id = (payload.driver_id if payload and payload.driver_id else None) or current_user.uid
-    ride = await service.accept_ride(ride_id=ride_id, driver_id=driver_id)
+    """Driver accepts an available ride (enforces DRIVER/ADMIN role and prevents driver_id spoofing)."""
+    if current_user.role == UserRole.ADMIN and payload and payload.driver_id:
+        driver_id = payload.driver_id
+    else:
+        driver_id = current_user.uid
+    ride = await service.accept_ride(
+        ride_id=ride_id,
+        driver_id=driver_id,
+        driver_lat=payload.driver_lat if payload else None,
+        driver_lng=payload.driver_lng if payload else None,
+    )
     return RideResponse.model_validate(ride)
 
 
@@ -164,9 +181,13 @@ async def accept_ride(
 async def start_ride(
     ride_id: str,
     payload: Optional[StartRideRequest] = None,
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
     service: RideApplicationService = Depends(get_ride_service),
 ) -> RideResponse:
     """Start an accepted ride after verifying OTP or QR code."""
+    existing = await service.get_ride(ride_id)
+    if current_user.role != UserRole.ADMIN and existing.driver_id and existing.driver_id != current_user.uid:
+        raise ForbiddenAccessException("Only the assigned driver can start this ride.")
     otp_code = payload.otp_code if payload else None
     ride = await service.start_ride(ride_id=ride_id, otp_code=otp_code)
     return RideResponse.model_validate(ride)
@@ -176,9 +197,13 @@ async def start_ride(
 async def update_ride_location(
     ride_id: str,
     payload: UpdateRideLocationRequest,
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
     service: RideApplicationService = Depends(get_ride_service),
 ) -> Dict[str, Any]:
     """Update live GPS location of a ride and broadcast over WebSocket."""
+    existing = await service.get_ride(ride_id)
+    if current_user.role != UserRole.ADMIN and existing.driver_id and existing.driver_id != current_user.uid:
+        raise ForbiddenAccessException("Only the assigned driver can update ride GPS coordinates.")
     return await service.update_ride_location(
         ride_id=ride_id,
         latitude=payload.latitude,
@@ -188,12 +213,34 @@ async def update_ride_location(
     )
 
 
+@router.post("/api/rides/{ride_id}/customer-location")
+async def update_customer_location(
+    ride_id: str,
+    payload: UpdateCustomerLocationRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    service: RideApplicationService = Depends(get_ride_service),
+) -> Dict[str, Any]:
+    """Update live GPS location of the booking customer and broadcast over WebSocket."""
+    existing = await service.get_ride(ride_id)
+    if current_user.role != UserRole.ADMIN and existing.customer_id != current_user.uid:
+        raise ForbiddenAccessException("Only the booking customer can update customer GPS coordinates.")
+    return await service.update_customer_location(
+        ride_id=ride_id,
+        latitude=payload.latitude,
+        longitude=payload.longitude,
+    )
+
+
 @router.post("/api/rides/{ride_id}/complete", response_model=RideResponse)
 async def complete_ride(
     ride_id: str,
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
     service: RideApplicationService = Depends(get_ride_service),
 ) -> RideResponse:
     """Mark an in-progress ride as completed and emit Kafka 'ride.completed' event."""
+    existing = await service.get_ride(ride_id)
+    if current_user.role != UserRole.ADMIN and existing.driver_id and existing.driver_id != current_user.uid:
+        raise ForbiddenAccessException("Only the assigned driver can complete this ride.")
     ride = await service.complete_ride(ride_id=ride_id)
     return RideResponse.model_validate(ride)
 
@@ -202,12 +249,74 @@ async def complete_ride(
 async def cancel_ride(
     ride_id: str,
     payload: Optional[CancelRideRequest] = None,
+    current_user: CurrentUser = Depends(get_current_user),
     service: RideApplicationService = Depends(get_ride_service),
 ) -> RideResponse:
-    """Cancel a searching or accepted ride."""
+    """Cancel a searching or accepted ride (only customer, assigned driver, or admin)."""
+    existing = await service.get_ride(ride_id)
+    if (
+        current_user.role != UserRole.ADMIN
+        and existing.customer_id != current_user.uid
+        and existing.driver_id != current_user.uid
+    ):
+        raise ForbiddenAccessException("Only the booking customer or assigned driver can cancel this ride.")
     reason = payload.reason if payload else "Cancelled by user"
     ride = await service.cancel_ride(ride_id=ride_id, reason=reason)
     return RideResponse.model_validate(ride)
+
+
+@router.get("/api/rides/{ride_id}/messages", response_model=List[RideMessageResponse])
+async def list_ride_messages(
+    ride_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+    service: RideApplicationService = Depends(get_ride_service),
+) -> List[RideMessageResponse]:
+    """List live chat messages between customer and assigned driver for a ride."""
+    existing = await service.get_ride(ride_id)
+    if (
+        current_user.role != UserRole.ADMIN
+        and existing.customer_id != current_user.uid
+        and existing.driver_id != current_user.uid
+    ):
+        raise ForbiddenAccessException("Only the customer or assigned driver of this ride can view chat.")
+    messages = await service.list_ride_messages(ride_id=ride_id)
+    return [RideMessageResponse.model_validate(m) for m in messages]
+
+
+@router.post(
+    "/api/rides/{ride_id}/messages",
+    response_model=RideMessageResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def send_ride_message(
+    ride_id: str,
+    payload: CreateRideMessageRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    service: RideApplicationService = Depends(get_ride_service),
+) -> RideMessageResponse:
+    """Send a chat message on a ride and stream it immediately via WebSocket."""
+    existing = await service.get_ride(ride_id)
+    if (
+        current_user.role != UserRole.ADMIN
+        and existing.customer_id != current_user.uid
+        and existing.driver_id != current_user.uid
+    ):
+        raise ForbiddenAccessException("Only the customer or assigned driver of this ride can send chat messages.")
+    if current_user.role == UserRole.DRIVER or (existing.driver_id and existing.driver_id == current_user.uid):
+        sender_role = "DRIVER"
+    elif current_user.role == UserRole.ADMIN:
+        sender_role = "ADMIN"
+    else:
+        sender_role = "CUSTOMER"
+    sender_name = payload.sender_name or current_user.name or ("Tài xế RideEat" if sender_role == "DRIVER" else "Khách hàng")
+    saved = await service.send_ride_message(
+        ride_id=ride_id,
+        sender_id=current_user.uid,
+        sender_role=sender_role,
+        sender_name=sender_name,
+        content=payload.content,
+    )
+    return RideMessageResponse.model_validate(saved)
 
 
 @router.websocket("/ws/rides/{ride_id}")

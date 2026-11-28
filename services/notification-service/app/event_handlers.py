@@ -76,12 +76,22 @@ class KafkaTopicNotificationHandler(IEventHandler):
         self._topic = topic
         self._session_factory = session_factory
         self._dispatcher = dispatcher
+        self._processed_event_ids: set[str] = set()
 
     @property
     def subscribed_topic(self) -> str:
         return self._topic
 
     async def handle(self, event: DomainEvent) -> None:
+        if event.event_id and event.event_id != "unknown":
+            if event.event_id in self._processed_event_ids:
+                logger.info(
+                    f"[KafkaTopicNotificationHandler] Duplicate event_id={event.event_id} on {self._topic}; skipping."
+                )
+                return
+            self._processed_event_ids.add(event.event_id)
+            if len(self._processed_event_ids) > 2000:
+                self._processed_event_ids.pop()
         payload = event.payload or {}
         recipient_id = str(
             payload.get("user_id")

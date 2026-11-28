@@ -7,6 +7,8 @@
 import { initializeApp, getApps, deleteApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
 
+const DEFAULT_FIREBASE_WEB_API_KEY = 'AIzaSyC4V0-Mh8t9d6m8g_geOQ6YNl4fmoSsWXI';
+
 export const getFirebaseWebApiKey = () => {
   const envKey = import.meta.env.VITE_FIREBASE_API_KEY;
   if (envKey) return envKey;
@@ -17,10 +19,10 @@ export const getFirebaseWebApiKey = () => {
   // Prevent using the Gemini API key (which belongs to a different GCP project) for Firebase
   if (storedKey && geminiKey && storedKey === geminiKey) {
     localStorage.removeItem('RIDEEAT_FIREBASE_API_KEY');
-    return '';
+    return DEFAULT_FIREBASE_WEB_API_KEY;
   }
 
-  return storedKey || '';
+  return storedKey || DEFAULT_FIREBASE_WEB_API_KEY;
 };
 
 export const setFirebaseWebApiKey = (key) => {
@@ -49,12 +51,12 @@ export const getFirebaseApp = async () => {
   }
 
   const firebaseConfig = {
-    apiKey: apiKey || 'AIzaSyPlaceholderKeyForInit',
+    apiKey: apiKey || DEFAULT_FIREBASE_WEB_API_KEY,
     authDomain: 'rideate-project.firebaseapp.com',
     projectId: 'rideate-project',
-    storageBucket: 'rideate-project.appspot.com',
-    messagingSenderId: '107127608434',
-    appId: '1:107127608434:web:rideeat-soa'
+    storageBucket: 'rideate-project.firebasestorage.app',
+    messagingSenderId: '801964787310',
+    appId: '1:801964787310:web:rideeat-soa'
   };
 
   return initializeApp(firebaseConfig);
@@ -70,6 +72,13 @@ export const getFirebaseAuth = async () => {
  * Returns real Google user profile and Firebase ID Token.
  */
 export const signInWithGooglePopup = async () => {
+  const configuredKey = getFirebaseWebApiKey();
+  if (!configuredKey || configuredKey === 'AIzaSyPlaceholderKeyForInit') {
+    const err = new Error('Chưa cấu hình Firebase Web API Key (VITE_FIREBASE_API_KEY) cho project rideate-project.');
+    err.code = 'firebase/missing-api-key';
+    throw err;
+  }
+
   const auth = await getFirebaseAuth();
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });

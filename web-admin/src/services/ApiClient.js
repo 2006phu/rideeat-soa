@@ -8,7 +8,62 @@
  * ============================================================================
  */
 
-const DEFAULT_GATEWAY_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
+const ENV_GATEWAY_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+
+export function getGatewayBaseUrl() {
+  if (typeof window !== 'undefined') {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const apiParam = params.get('api');
+      if (apiParam && /^https?:\/\//i.test(apiParam.trim())) {
+        const cleaned = apiParam.trim().replace(/\/+$/, '');
+        window.localStorage?.setItem('RIDEEAT_API_BASE_URL', cleaned);
+        return cleaned;
+      }
+      const saved = window.localStorage?.getItem('RIDEEAT_API_BASE_URL');
+      if (saved && /^https?:\/\//i.test(saved.trim())) {
+        return saved.trim().replace(/\/+$/, '');
+      }
+
+      // When served via Reverse Proxy / Cloudflare Tunnel on a real custom domain (not localhost / github.io),
+      // use same-origin HTTPS/WSS automatically so zero CORS or manual URL setup is required.
+      const host = window.location.hostname || '';
+      const isLocalDev = host === 'localhost' || host === '127.0.0.1';
+      const isStaticHost = host.endsWith('.github.io');
+      if (ENV_GATEWAY_URL && (!isLocalDev || window.location.port !== '8080')) {
+        if (!ENV_GATEWAY_URL.includes('localhost') || isLocalDev || isStaticHost) {
+          return ENV_GATEWAY_URL;
+        }
+      }
+      if (!isLocalDev && !isStaticHost) {
+        return window.location.origin.replace(/\/+$/, '');
+      }
+      if (isLocalDev && window.location.port === '8080') {
+        return window.location.origin.replace(/\/+$/, '');
+      }
+    } catch (_) {}
+  }
+  return ENV_GATEWAY_URL || 'http://localhost:8080';
+}
+
+export function setGatewayBaseUrl(url) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const trimmed = (url || '').trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    window.localStorage.removeItem('RIDEEAT_API_BASE_URL');
+  } else if (/^https?:\/\//i.test(trimmed)) {
+    window.localStorage.setItem('RIDEEAT_API_BASE_URL', trimmed);
+  }
+}
+
+export function getGatewayWsBaseUrl() {
+  const httpBase = getGatewayBaseUrl();
+  if (httpBase.startsWith('https://')) return `wss://${httpBase.slice(8)}`;
+  if (httpBase.startsWith('http://')) return `ws://${httpBase.slice(7)}`;
+  return import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8080';
+}
+
+const DEFAULT_GATEWAY_URL = getGatewayBaseUrl();
 
 /**
  * Observer Pattern: Client-side Real-Time Cross-Tab / Cross-Role Event Bus
@@ -194,16 +249,26 @@ export const VEHICLE_CATALOG = [
  * ============================================================================
  */
 export class BaseApiClient {
-  #baseUrl;
+  #basePath;
+  #customBaseUrl;
   #authToken;
   #timeoutMs;
   #serviceName;
 
-  constructor(serviceName, basePath = '', baseUrl = DEFAULT_GATEWAY_URL, timeoutMs = 2800) {
+  constructor(serviceName, basePath = '', baseUrl = null, timeoutMs = 4500) {
     this.#serviceName = serviceName;
-    this.#baseUrl = `${baseUrl}${basePath}`;
-    this.#authToken = localStorage.getItem('rideeat_jwt_token') || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.rideeat-demo-jwt';
+    this.#basePath = basePath;
+    this.#customBaseUrl = baseUrl;
+    this.#authToken =
+      (typeof window !== 'undefined' && window.localStorage
+        ? localStorage.getItem('rideeat_jwt_token')
+        : null) || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.rideeat-demo-jwt';
     this.#timeoutMs = timeoutMs;
+  }
+
+  get baseUrl() {
+    const root = this.#customBaseUrl ? this.#customBaseUrl.replace(/\/+$/, '') : getGatewayBaseUrl();
+    return `${root}${this.#basePath}`;
   }
 
   get serviceName() {
@@ -218,15 +283,20 @@ export class BaseApiClient {
   }
 
   getAuthHeaders() {
+    const activeToken =
+      (typeof window !== 'undefined' && window.localStorage
+        ? localStorage.getItem('rideeat_jwt_token')
+        : null) || this.#authToken;
     return {
       'Content-Type': 'application/json',
-      ...(this.#authToken ? { Authorization: `Bearer ${this.#authToken}` } : {}),
+      ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
+      'ngrok-skip-browser-warning': 'true',
       'X-Client-Architecture': 'RideEat-OOP-WebAdmin'
     };
   }
 
   async request(endpoint, options = {}, fallbackFactory = null) {
-    const url = `${this.#baseUrl}${endpoint}`;
+    const url = `${this.baseUrl}${endpoint}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
     const startTime = performance.now();
@@ -244,7 +314,20 @@ export class BaseApiClient {
       const latencyMs = Math.round(performance.now() - startTime);
 
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
+        let errorDetail = `HTTP ${response.status}`;
+        try {
+          const errJson = await response.json();
+          errorDetail =
+            errJson?.error?.message ||
+            (typeof errJson?.detail === 'string' ? errJson.detail : JSON.stringify(errJson?.detail)) ||
+            errorDetail;
+        } catch (_) {}
+        const httpErr = new Error(errorDetail);
+        httpErr.status = response.status;
+        if (options.strict && response.status >= 400 && response.status < 500) {
+          httpErr.isBusinessError = true;
+        }
+        throw httpErr;
       }
 
       const data = await response.json();
@@ -255,10 +338,17 @@ export class BaseApiClient {
         mode: 'LIVE_BACKEND',
         latencyMs
       });
+      if (Array.isArray(data)) {
+        return { items: data, _mode: 'LIVE_BACKEND', _latencyMs: latencyMs };
+      }
       return { ...(data.data || data), _mode: 'LIVE_BACKEND', _latencyMs: latencyMs };
     } catch (error) {
       clearTimeout(timer);
       const latencyMs = Math.round(performance.now() - startTime);
+
+      if (error?.isBusinessError) {
+        throw error;
+      }
 
       if (typeof fallbackFactory === 'function') {
         const fallbackData = await fallbackFactory();
@@ -284,44 +374,90 @@ export class AuthApiService extends BaseApiClient {
     super('auth-service:8001', '/api/auth');
   }
 
+  async register({ email, phone, fullName, password, role = 'CUSTOMER' }) {
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    const res = await this.request(
+      '/register',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          email: normalizedEmail,
+          phone: phone || undefined,
+          full_name: fullName || normalizedEmail.split('@')[0],
+          password,
+          role: role.toLowerCase()
+        })
+      },
+      () => ({
+        access_token: `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${btoa(
+          JSON.stringify({ sub: normalizedEmail, role, iat: Date.now() })
+        )}.sig`,
+        user: {
+          id: `${role.toLowerCase()}-${Date.now().toString().slice(-6)}`,
+          full_name: fullName || 'Người dùng mới',
+          email: normalizedEmail,
+          role: role.toLowerCase()
+        }
+      })
+    );
+    if (res?.access_token) {
+      this.setAuthToken(res.access_token);
+    }
+    return res;
+  }
+
   async login(identifier, password, role = 'CUSTOMER') {
-    return this.request(
+    const normalizedEmail =
+      identifier && identifier.includes('@') ? identifier.trim() : `${(identifier || 'customer').trim()}@rideeat.vn`;
+    const res = await this.request(
       '/login',
       {
         method: 'POST',
-        body: JSON.stringify({ identifier, secret: password, auth_type: 'password', role })
+        body: JSON.stringify({
+          email: normalizedEmail,
+          password,
+          identifier: normalizedEmail,
+          secret: password,
+          auth_type: 'password',
+          role: role.toLowerCase()
+        })
       },
       () => {
         const token = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${btoa(
-          JSON.stringify({ sub: identifier, role, iat: Date.now() })
+          JSON.stringify({ sub: normalizedEmail, role, iat: Date.now() })
         )}.sig`;
         this.setAuthToken(token);
         soaEventBus.publish('KAFKA_EVENT', {
           topic: 'auth.events',
           service: 'auth-service',
           eventName: 'UserAuthenticatedEvent',
-          payload: { identifier, role, strategy: 'PasswordAuthStrategy' }
+          payload: { identifier: normalizedEmail, role, strategy: 'PasswordAuthStrategy' }
         });
         return {
           access_token: token,
           user: {
             id: role === 'DRIVER' ? 'drv-partner-001' : 'usr-customer-001',
             full_name: role === 'DRIVER' ? 'Trần Minh Tài (Tài Xế 5★)' : 'Nguyễn Văn A (Hạng Vàng)',
-            email: identifier,
+            email: normalizedEmail,
             role
           }
         };
       }
     );
+    if (res?.access_token) {
+      this.setAuthToken(res.access_token);
+    }
+    return res;
   }
 
   async googleOAuthExchange({ idToken, code, role = 'CUSTOMER' }) {
-    return this.request(
+    const res = await this.request(
       '/google/exchange',
       {
         method: 'POST',
         body: JSON.stringify({
           id_token: idToken || undefined,
+          auth_code: code || undefined,
           code: code || undefined,
           role: role.toLowerCase()
         })
@@ -344,10 +480,14 @@ export class AuthApiService extends BaseApiClient {
         };
       }
     );
+    if (res?.access_token) {
+      this.setAuthToken(res.access_token);
+    }
+    return res;
   }
 
   async refreshToken(refreshToken) {
-    return this.request(
+    const res = await this.request(
       '/refresh',
       {
         method: 'POST',
@@ -360,11 +500,15 @@ export class AuthApiService extends BaseApiClient {
         expires_in: 86400
       })
     );
+    if (res?.access_token) {
+      this.setAuthToken(res.access_token);
+    }
+    return res;
   }
 
   async firebaseLogin({ email, fullName, role = 'CUSTOMER', idToken = null, firebaseUid = null }) {
     const resolvedUid = firebaseUid || `fb-${btoa(email).replace(/[^a-zA-Z0-9]/g, '').slice(0, 10)}`;
-    return this.request(
+    const res = await this.request(
       '/firebase-login',
       {
         method: 'POST',
@@ -407,6 +551,10 @@ export class AuthApiService extends BaseApiClient {
         };
       }
     );
+    if (res?.access_token) {
+      this.setAuthToken(res.access_token);
+    }
+    return res;
   }
 }
 
@@ -962,6 +1110,52 @@ export class MapApiService extends BaseApiClient {
       lng
     };
   }
+
+  /**
+   * Push Driver real-time GPS coordinate into map-service Redis Geo index
+   */
+  async updateDriverLocation({ driverId, latitude, longitude, vehicleType = 'motorbike' }) {
+    const normalizedVehicle =
+      vehicleType === 'BIKE' ? 'motorbike' : vehicleType === 'CAR' || vehicleType === 'CAR_4' ? 'car4' : vehicleType === 'CAR_7' ? 'car7' : (vehicleType || 'motorbike').toLowerCase();
+    return this.request(
+      '/drivers/location',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          driver_id: driverId,
+          latitude,
+          longitude,
+          vehicle_type: normalizedVehicle
+        })
+      },
+      () => ({
+        driver_id: driverId,
+        latitude,
+        longitude,
+        vehicle_type: normalizedVehicle
+      })
+    );
+  }
+
+  async findNearbyDrivers({ lat, lng, radiusKm = 5.0, vehicleType = null }) {
+    const params = new URLSearchParams({
+      lat: String(lat),
+      lng: String(lng),
+      radius_km: String(radiusKm)
+    });
+    if (vehicleType) params.set('vehicle_type', vehicleType);
+    return this.request(
+      `/drivers/nearby?${params.toString()}`,
+      { method: 'GET' },
+      () => ({
+        center_latitude: lat,
+        center_longitude: lng,
+        radius_km: radiusKm,
+        count: 0,
+        drivers: this.generateNearbyDrivers({ lat, lng })
+      })
+    );
+  }
 }
 
 /**
@@ -981,79 +1175,109 @@ export class RideApiService extends BaseApiClient {
     isPeakHour = false,
     includeInsurance = true,
     priorityDispatch = false,
-    voucherDiscount = 0
+    voucherDiscount = 0,
+    promoCode = null
   }) {
-    return this.request(
+    const computeCatalogEstimates = () => {
+      let surgeMultiplier = 1.0;
+      let strategyName = 'NormalPricingStrategy';
+      if (weather === 'RAIN' && isPeakHour) {
+        surgeMultiplier = 1.45;
+        strategyName = 'RainyWeatherPricingStrategy + SurgePricingStrategy';
+      } else if (weather === 'RAIN') {
+        surgeMultiplier = 1.25;
+        strategyName = 'RainyWeatherPricingStrategy';
+      } else if (isPeakHour) {
+        surgeMultiplier = 1.2;
+        strategyName = 'SurgePricingStrategy (Peak Hour)';
+      }
+
+      const insuranceFee = includeInsurance ? 3000 : 0;
+      const priorityFee = priorityDispatch ? 10000 : 0;
+      const decorators = [];
+      if (includeInsurance) decorators.push('InsuranceFeeDecorator (+3.000đ)');
+      if (priorityDispatch) decorators.push('PriorityDispatchDecorator (+10.000đ)');
+
+      const estimates = VEHICLE_CATALOG.map((vehicle) => {
+        const rawBase = vehicle.calculateBaseFare(distanceKm, durationMinutes);
+        const afterStrategy = Math.round(rawBase * surgeMultiplier);
+        const totalBeforePromo = afterStrategy + insuranceFee + priorityFee;
+        const finalFare = Math.max(10000, Math.round((totalBeforePromo - voucherDiscount) / 1000) * 1000);
+
+        return {
+          code: vehicle.code,
+          vehicleCode: vehicle.code,
+          vehicleName: vehicle.name,
+          icon: vehicle.icon,
+          capacity: vehicle.capacity,
+          className: vehicle.constructor.name,
+          baseCalculated: Math.round(rawBase),
+          surgeMultiplier,
+          strategyName,
+          decorators,
+          insuranceFee,
+          priorityFee,
+          voucherDiscount,
+          finalFare
+        };
+      });
+
+      return { estimates, strategyName, surgeMultiplier, decorators };
+    };
+
+    const res = await this.request(
       '/estimate',
       {
         method: 'POST',
         body: JSON.stringify({
-          pickup,
-          dropoff,
-          distance_km: distanceKm,
-          duration_minutes: durationMinutes,
-          weather,
-          is_peak_hour: isPeakHour,
-          include_insurance: includeInsurance,
-          priority_dispatch: priorityDispatch
+          pickup_lat: pickup?.lat ?? 10.7726,
+          pickup_lng: pickup?.lng ?? 106.698,
+          dropoff_lat: dropoff?.lat ?? 10.795,
+          dropoff_lng: dropoff?.lng ?? 106.7218,
+          vehicle_type: 'BIKE',
+          weather: weather === 'RAIN' ? 'RAINY' : 'CLEAR',
+          is_raining: weather === 'RAIN',
+          surge_multiplier: isPeakHour ? 1.2 : 1.0,
+          has_insurance: Boolean(includeInsurance),
+          is_priority: Boolean(priorityDispatch),
+          promo_code: promoCode || null
         })
       },
-      () => {
-        // Strategy Pattern Multiplier
-        let surgeMultiplier = 1.0;
-        let strategyName = 'NormalPricingStrategy';
-        if (weather === 'RAIN' && isPeakHour) {
-          surgeMultiplier = 1.45;
-          strategyName = 'RainyWeatherPricingStrategy + SurgePricingStrategy';
-        } else if (weather === 'RAIN') {
-          surgeMultiplier = 1.25;
-          strategyName = 'RainyWeatherPricingStrategy';
-        } else if (isPeakHour) {
-          surgeMultiplier = 1.2;
-          strategyName = 'SurgePricingStrategy (Peak Hour)';
-        }
-
-        // Decorator Pattern Add-ons
-        const insuranceFee = includeInsurance ? 3000 : 0;
-        const priorityFee = priorityDispatch ? 10000 : 0;
-        const decorators = [];
-        if (includeInsurance) decorators.push('InsuranceFeeDecorator (+3.000đ)');
-        if (priorityDispatch) decorators.push('PriorityDispatchDecorator (+10.000đ)');
-
-        const estimates = VEHICLE_CATALOG.map((vehicle) => {
-          const rawBase = vehicle.calculateBaseFare(distanceKm, durationMinutes);
-          const afterStrategy = Math.round(rawBase * surgeMultiplier);
-          const totalBeforePromo = afterStrategy + insuranceFee + priorityFee;
-          const finalFare = Math.max(10000, Math.round((totalBeforePromo - voucherDiscount) / 1000) * 1000);
-
-          return {
-            vehicleCode: vehicle.code,
-            vehicleName: vehicle.name,
-            icon: vehicle.icon,
-            capacity: vehicle.capacity,
-            className: vehicle.constructor.name,
-            baseCalculated: Math.round(rawBase),
-            surgeMultiplier,
-            strategyName,
-            decorators,
-            insuranceFee,
-            priorityFee,
-            voucherDiscount,
-            finalFare
-          };
-        });
-
-        return { estimates, strategyName, surgeMultiplier, decorators };
-      }
+      computeCatalogEstimates
     );
+
+    if (!res.estimates) {
+      const catalog = computeCatalogEstimates();
+      return { ...catalog, backendEstimate: res, _mode: res._mode };
+    }
+    return res;
   }
 
   async bookRide(bookingPayload) {
-    return this.request(
+    const normalizedPayload = {
+      customer_id: bookingPayload.customer_id || bookingPayload.customerId || 'demo-customer-001',
+      pickup_address: bookingPayload.pickup_address || bookingPayload.pickupName || bookingPayload.pickup?.name || 'Điểm đón TP.HCM',
+      pickup_lat: bookingPayload.pickup_lat ?? bookingPayload.pickup?.lat ?? 10.7726,
+      pickup_lng: bookingPayload.pickup_lng ?? bookingPayload.pickup?.lng ?? 106.698,
+      dropoff_address: bookingPayload.dropoff_address || bookingPayload.dropoffName || bookingPayload.dropoff?.name || 'Điểm đến TP.HCM',
+      dropoff_lat: bookingPayload.dropoff_lat ?? bookingPayload.dropoff?.lat ?? 10.795,
+      dropoff_lng: bookingPayload.dropoff_lng ?? bookingPayload.dropoff?.lng ?? 106.7218,
+      vehicle_type: bookingPayload.vehicle_type || bookingPayload.vehicleCode || 'BIKE',
+      weather: bookingPayload.weather === 'RAIN' ? 'RAINY' : bookingPayload.weather || 'CLEAR',
+      is_raining: bookingPayload.weather === 'RAIN',
+      surge_multiplier: bookingPayload.surge_multiplier || 1.0,
+      has_insurance: Boolean(bookingPayload.has_insurance ?? bookingPayload.includeInsurance),
+      is_priority: Boolean(bookingPayload.is_priority ?? bookingPayload.priorityDispatch),
+      promo_code: bookingPayload.promo_code || bookingPayload.voucherCode || null,
+      payment_method: bookingPayload.payment_method || bookingPayload.paymentMethod || 'WALLET',
+      scheduled_at: bookingPayload.scheduled_at || bookingPayload.scheduledAt || null
+    };
+
+    const res = await this.request(
       '/book',
       {
         method: 'POST',
-        body: JSON.stringify(bookingPayload)
+        body: JSON.stringify(normalizedPayload)
       },
       () => {
         const otpCode = String(Math.floor(100000 + Math.random() * 900000));
@@ -1088,6 +1312,155 @@ export class RideApiService extends BaseApiClient {
         };
       }
     );
+
+    if (res && !res.ride_id && res.id) {
+      const otpCode = res.verification_otp || res.otp_code || String(Math.floor(1000 + Math.random() * 9000));
+      return {
+        ...res,
+        ride_id: res.id,
+        state: res.status || 'searching',
+        otp_code: otpCode,
+        qr_payload: res.qr_code_token || res.share_token || `RIDEEAT|${res.id}|OTP:${otpCode}|FARE:${res.final_price || bookingPayload.fare}`,
+        driver: res.driver || null
+      };
+    }
+    return res;
+  }
+
+  async getAvailableRides(vehicleType = null) {
+    const query = vehicleType ? `?vehicle_type=${encodeURIComponent(vehicleType)}` : '';
+    return this.request(`/available${query}`, { method: 'GET' }, () => ({ items: [] }));
+  }
+
+  async getRideById(rideId) {
+    return this.request(`/${encodeURIComponent(rideId)}`, { method: 'GET' }, () => null);
+  }
+
+  async acceptRide(rideId, driverId = null, driverCoord = null) {
+    const body = {};
+    if (driverId) body.driver_id = driverId;
+    if (driverCoord && driverCoord.lat != null && driverCoord.lng != null) {
+      body.driver_lat = driverCoord.lat;
+      body.driver_lng = driverCoord.lng;
+    }
+    return this.request(
+      `/${encodeURIComponent(rideId)}/accept`,
+      {
+        method: 'POST',
+        strict: true,
+        body: JSON.stringify(body)
+      },
+      () => ({
+        id: rideId,
+        status: 'accepted',
+        driver_id: driverId || 'demo-driver-001',
+        current_lat: driverCoord?.lat ?? null,
+        current_lng: driverCoord?.lng ?? null
+      })
+    );
+  }
+
+  async startRide(rideId, otpCode = null) {
+    return this.request(
+      `/${encodeURIComponent(rideId)}/start`,
+      {
+        method: 'POST',
+        strict: true,
+        body: JSON.stringify(otpCode ? { otp_code: otpCode } : {})
+      },
+      () => ({ id: rideId, status: 'in_progress' })
+    );
+  }
+
+  async updateRideLocation(rideId, { latitude, longitude, heading = null, speedKmh = null }) {
+    return this.request(
+      `/${encodeURIComponent(rideId)}/location`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ latitude, longitude, heading, speed_kmh: speedKmh })
+      },
+      () => ({ ride_id: rideId, latitude, longitude, ws_clients_notified: 0 })
+    );
+  }
+
+  async updateCustomerLocation(rideId, { latitude, longitude }) {
+    return this.request(
+      `/${encodeURIComponent(rideId)}/customer-location`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ latitude, longitude })
+      },
+      () => ({ ride_id: rideId, latitude, longitude, ws_clients_notified: 0 })
+    );
+  }
+
+  async completeRide(rideId) {
+    return this.request(
+      `/${encodeURIComponent(rideId)}/complete`,
+      {
+        method: 'POST',
+        strict: true
+      },
+      () => ({ id: rideId, status: 'completed' })
+    );
+  }
+
+  async cancelRide(rideId, reason = 'Cancelled by user') {
+    return this.request(
+      `/${encodeURIComponent(rideId)}/cancel`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      },
+      () => ({ id: rideId, status: 'cancelled', cancel_reason: reason })
+    );
+  }
+
+  async getRideMessages(rideId) {
+    if (!rideId) return { items: [] };
+    const res = await this.request(`/${encodeURIComponent(rideId)}/messages`, { method: 'GET' }, () => ({ items: [] }));
+    if (Array.isArray(res)) {
+      return { items: res, _mode: 'LIVE_BACKEND' };
+    }
+    return res;
+  }
+
+  async sendRideMessage(rideId, { content, senderName = null, senderRole = 'CUSTOMER', senderId = 'user' }) {
+    return this.request(
+      `/${encodeURIComponent(rideId)}/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ content, sender_name: senderName })
+      },
+      () => ({
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        ride_id: rideId,
+        sender_id: senderId,
+        sender_role: senderRole,
+        sender_name: senderName || (senderRole === 'DRIVER' ? 'Tài xế RideEat' : 'Khách hàng'),
+        content,
+        created_at: new Date().toISOString()
+      })
+    );
+  }
+
+  openRideWebSocket(rideId, onMessage) {
+    if (typeof window === 'undefined' || !('WebSocket' in window) || !rideId) {
+      return null;
+    }
+    try {
+      const wsUrl = `${getGatewayWsBaseUrl()}/ws/rides/${encodeURIComponent(rideId)}`;
+      const ws = new WebSocket(wsUrl);
+      ws.onmessage = (evt) => {
+        try {
+          const data = JSON.parse(evt.data);
+          onMessage?.(data);
+        } catch (_) {}
+      };
+      return ws;
+    } catch (_) {
+      return null;
+    }
   }
 }
 
@@ -1100,7 +1473,7 @@ export class FoodApiService extends BaseApiClient {
   }
 
   async getRestaurants() {
-    return this.request('/restaurants', { method: 'GET' }, () => ({
+    const defaultCatalog = () => ({
       restaurants: [
         {
           id: 'rest-pho-thin-01',
@@ -1211,15 +1584,47 @@ export class FoodApiService extends BaseApiClient {
           ]
         }
       ]
-    }));
+    });
+    const res = await this.request('/restaurants', { method: 'GET' }, defaultCatalog);
+    if (res && (!res.restaurants || res.restaurants.length === 0)) {
+      const fallback = defaultCatalog();
+      return { ...res, restaurants: fallback.restaurants };
+    }
+    return res;
   }
 
   async createOrder(orderPayload) {
-    return this.request(
+    const mapBackendStatus = (st) => {
+      const s = String(st || '').toLowerCase();
+      if (s === 'confirmed') return 'PREPARING';
+      if (s === 'preparing') return 'READY';
+      if (s === 'delivering') return 'DELIVERING';
+      if (s === 'completed') return 'DELIVERED';
+      return 'CONFIRMED';
+    };
+
+    const requestBody = {
+      restaurant_id: orderPayload.restaurantId || orderPayload.restaurant_id || 'rest-pho-thin-01',
+      items: Array.isArray(orderPayload.items)
+        ? orderPayload.items.map((item) => ({
+            menu_item_id: item.menu_item_id || item.id,
+            name: item.name,
+            price: item.price,
+            quantity: item.quantity || 1
+          }))
+        : undefined,
+      delivery_address: orderPayload.deliveryAddress || orderPayload.delivery_address || 'Chợ Bến Thành, Quận 1, TP.HCM',
+      delivery_lat: orderPayload.deliveryLat ?? orderPayload.delivery_lat ?? 10.7726,
+      delivery_lng: orderPayload.deliveryLng ?? orderPayload.delivery_lng ?? 106.698,
+      payment_method: String(orderPayload.paymentMethod || orderPayload.payment_method || 'wallet').toLowerCase(),
+      promo_code: orderPayload.voucherCode || orderPayload.promo_code || null
+    };
+
+    const res = await this.request(
       '/orders',
       {
         method: 'POST',
-        body: JSON.stringify(orderPayload)
+        body: JSON.stringify(requestBody)
       },
       () => {
         const orderId = `ORD-${Date.now().toString().slice(-6)}`;
@@ -1238,13 +1643,69 @@ export class FoodApiService extends BaseApiClient {
           order_id: orderId,
           state: 'CONFIRMED',
           estimated_minutes: 18,
-          shipper: {
-            name: 'Lê Hoàng Nam (Shipper Pro)',
-            phone: '0988.777.666',
-            plate: '59-S2 686.86'
-          }
+          shipper: null
         };
       }
+    );
+
+    if (res && !res.order_id && res.id) {
+      return {
+        ...res,
+        order_id: res.id,
+        state: mapBackendStatus(res.status),
+        shipper: null,
+        fromBackend: true
+      };
+    }
+    return res;
+  }
+
+  async listOrders(restaurantId = null) {
+    const query = restaurantId ? `?restaurant_id=${encodeURIComponent(restaurantId)}` : '';
+    return this.request(`/orders${query}`, { method: 'GET' }, () => []);
+  }
+
+  async getOrderById(orderId) {
+    return this.request(`/orders/${encodeURIComponent(orderId)}`, { method: 'GET' }, () => null);
+  }
+
+  async confirmOrder(orderId) {
+    return this.request(
+      `/orders/${encodeURIComponent(orderId)}/confirm`,
+      { method: 'POST', strict: true },
+      () => ({ id: orderId, status: 'confirmed' })
+    );
+  }
+
+  async prepareOrder(orderId) {
+    return this.request(
+      `/orders/${encodeURIComponent(orderId)}/prepare`,
+      { method: 'POST', strict: true },
+      () => ({ id: orderId, status: 'preparing' })
+    );
+  }
+
+  async getAvailableOrders() {
+    return this.request('/orders/available', { method: 'GET' }, () => []);
+  }
+
+  async acceptFoodDelivery(orderId, driverId = null) {
+    return this.request(
+      `/orders/${encodeURIComponent(orderId)}/assign-driver`,
+      {
+        method: 'POST',
+        strict: true,
+        body: JSON.stringify(driverId ? { driver_id: driverId } : {})
+      },
+      () => ({ id: orderId, status: 'delivering', driver_id: driverId || 'demo-driver-001' })
+    );
+  }
+
+  async completeFoodDelivery(orderId) {
+    return this.request(
+      `/orders/${encodeURIComponent(orderId)}/complete`,
+      { method: 'POST', strict: true },
+      () => ({ id: orderId, status: 'completed' })
     );
   }
 }
@@ -1258,7 +1719,7 @@ export class PromoApiService extends BaseApiClient {
   }
 
   async getVouchers() {
-    return this.request('/vouchers', { method: 'GET' }, () => ({
+    const defaultVouchers = () => ({
       vouchers: [
         {
           code: 'RIDEEAT50',
@@ -1294,7 +1755,26 @@ export class PromoApiService extends BaseApiClient {
           domain: 'ALL'
         }
       ]
-    }));
+    });
+    const res = await this.request('/vouchers', { method: 'GET' }, defaultVouchers);
+    if (res && !res.vouchers && Array.isArray(res.items) && res.items.length > 0) {
+      const mapped = res.items.map((v) => ({
+        code: v.code,
+        title: v.description || `Ưu đãi ${v.code}`,
+        strategyClass: v.discount_type === 'PERCENTAGE' ? 'PercentageDiscountStrategy' : 'FixedAmountDiscountStrategy',
+        specRule: `MinOrderAmountSpec(>= ${(v.min_order_amount || 0).toLocaleString('vi-VN')}đ)`,
+        type: v.discount_type === 'PERCENTAGE' ? 'PERCENT' : 'FIXED',
+        value: v.discount_value,
+        maxDiscount: v.max_discount_amount || v.discount_value,
+        minOrder: v.min_order_amount || 0,
+        domain: v.applicable_service || 'ALL'
+      }));
+      return { ...res, vouchers: mapped };
+    }
+    if (res && !res.vouchers) {
+      return { ...res, vouchers: defaultVouchers().vouchers };
+    }
+    return res;
   }
 
   calculateDiscount(voucher, orderAmount) {

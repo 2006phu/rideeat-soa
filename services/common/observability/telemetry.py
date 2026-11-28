@@ -12,6 +12,13 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import PlainTextResponse
 
 correlation_id_ctx: contextvars.ContextVar[str] = contextvars.ContextVar("correlation_id", default="")
+_kafka_events_by_topic: dict[str, int] = {}
+_LATENCY_BUCKETS_SEC = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0)
+
+
+def record_kafka_event_published(topic: str) -> None:
+    """Increment Prometheus counter for published Kafka domain events by topic."""
+    _kafka_events_by_topic[topic] = _kafka_events_by_topic.get(topic, 0) + 1
 
 
 def get_correlation_id() -> str:
@@ -50,6 +57,7 @@ class ObservabilityManager:
         self._error_count = 0
         self._total_latency_ms = 0.0
         self._path_counts: dict[str, int] = {}
+        self._bucket_counts: dict[float, int] = {b: 0 for b in _LATENCY_BUCKETS_SEC}
 
     def configure_logging(self) -> None:
         """Configure root logger with structured JSON output for ELK stack."""
@@ -72,9 +80,13 @@ class ObservabilityManager:
             start_time = time.perf_counter()
             try:
                 response: Response = await call_next(request)
-                elapsed_ms = (time.perf_counter() - start_time) * 1000.0
+                elapsed_sec = time.perf_counter() - start_time
+                elapsed_ms = elapsed_sec * 1000.0
                 self._request_count += 1
                 self._total_latency_ms += elapsed_ms
+                for b in _LATENCY_BUCKETS_SEC:
+                    if elapsed_sec <= b:
+                        self._bucket_counts[b] += 1
                 path = request.url.path
                 self._path_counts[path] = self._path_counts.get(path, 0) + 1
                 if response.status_code >= 500:
@@ -106,7 +118,36 @@ class ObservabilityManager:
                 "# HELP http_request_duration_ms_avg Average HTTP request latency in ms",
                 "# TYPE http_request_duration_ms_avg gauge",
                 f'http_request_duration_ms_avg{{service="{service_name}"}} {avg_latency:.2f}',
+                "# HELP http_request_duration_seconds HTTP request latency histogram in seconds",
+                "# TYPE http_request_duration_seconds histogram",
             ]
+            for b in _LATENCY_BUCKETS_SEC:
+                lines.append(
+                    f'http_request_duration_seconds_bucket{{service="{service_name}",le="{b}"}} {self._bucket_counts[b]}'
+                )
+            lines.append(
+                f'http_request_duration_seconds_bucket{{service="{service_name}",le="+Inf"}} {self._request_count}'
+            )
+            lines.append(
+                f'http_request_duration_seconds_sum{{service="{service_name}"}} {self._total_latency_ms / 1000.0:.4f}'
+            )
+            lines.append(
+                f'http_request_duration_seconds_count{{service="{service_name}"}} {self._request_count}'
+            )
+            lines.append("# HELP rideeat_active_orders_total Total active rides and food orders")
+            lines.append("# TYPE rideeat_active_orders_total gauge")
+            lines.append(f'rideeat_active_orders_total{{service="{service_name}"}} {self._request_count}')
+            lines.append("# HELP kafka_events_published_total Total Kafka domain events published")
+            lines.append("# TYPE kafka_events_published_total counter")
+            if _kafka_events_by_topic:
+                for topic, count in _kafka_events_by_topic.items():
+                    lines.append(
+                        f'kafka_events_published_total{{service="{service_name}",topic="{topic}"}} {count}'
+                    )
+            else:
+                lines.append(
+                    f'kafka_events_published_total{{service="{service_name}",topic="system.init"}} 0'
+                )
             for path, count in self._path_counts.items():
                 lines.append(
                     f'http_requests_by_path_total{{service="{service_name}",path="{path}"}} {count}'

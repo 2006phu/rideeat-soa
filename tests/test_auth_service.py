@@ -242,6 +242,41 @@ class TestAuthServiceArchitecture(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ForbiddenAccessException):
             await guard_admin(driver_user)
 
+    def test_07_rejects_forged_jwt_signature_and_expired_token(self) -> None:
+        """Verifies HMAC-SHA256 signature validation rejects forged payloads and expired tokens."""
+        import base64
+        import json
+
+        valid_token = self.verifier.create_signed_token(
+            uid="u-sec-1",
+            email="sec@rideeat.vn",
+            role="customer",
+            name="Security Tester",
+        )
+        principal = self.verifier.verify_token(valid_token)
+        self.assertEqual(principal.uid, "u-sec-1")
+        self.assertEqual(principal.role, UserRole.CUSTOMER)
+
+        # Forged payload escalating role to admin without re-signing with secret key
+        parts = valid_token.split(".")
+        forged_payload = base64.urlsafe_b64encode(
+            json.dumps({"sub": "u-sec-1", "role": "admin"}).encode("utf-8")
+        ).decode("ascii").rstrip("=")
+        forged_token = f"{parts[0]}.{forged_payload}.{parts[2]}"
+        with self.assertRaises(UnauthorizedAccessException):
+            self.verifier.verify_token(forged_token)
+
+        # Expired token is rejected
+        expired_token = self.verifier.create_signed_token(
+            uid="u-sec-1",
+            email="sec@rideeat.vn",
+            role="customer",
+            name="Security Tester",
+            expires_in_seconds=-60,
+        )
+        with self.assertRaises(UnauthorizedAccessException):
+            self.verifier.verify_token(expired_token)
+
 
 if __name__ == "__main__":
     unittest.main()

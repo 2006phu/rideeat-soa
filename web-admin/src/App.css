@@ -536,6 +536,11 @@ code, pre, .mono {
 }
 
 .chip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
   padding: 6px 12px;
   border-radius: 99px;
   font-size: 0.8rem;
@@ -771,20 +776,20 @@ code, pre, .mono {
 /* Floating AI Chat Widget */
 .ai-fab {
   position: fixed;
-  bottom: 24px;
-  right: 24px;
+  bottom: 20px;
+  right: 20px;
   background: var(--primary);
   color: #ffffff;
   border: none;
   border-radius: 99px;
-  padding: 12px 20px;
-  font-size: 0.92rem;
+  padding: 10px 14px;
+  font-size: 0.85rem;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 6px 20px rgba(0, 177, 79, 0.32);
+  box-shadow: 0 6px 18px rgba(0, 177, 79, 0.3);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   z-index: 999;
 }
 
@@ -993,6 +998,51 @@ code, pre, .mono {
   grid-template-columns: 390px 1fr;
   gap: 20px;
   align-items: start;
+}
+
+.ride-hero-container.tracking-only {
+  grid-template-columns: 1fr;
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.ride-wizard-steps {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-tag, #f1f5f9);
+}
+
+.ride-wizard-step {
+  flex: 1;
+  text-align: center;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted, #64748b);
+  white-space: nowrap;
+}
+
+.ride-wizard-step.active {
+  background: #00b14f;
+  color: #ffffff;
+}
+
+.ride-wizard-step.done {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+[data-theme="dark"] .ride-wizard-steps {
+  background: #1e293b;
+}
+
+[data-theme="dark"] .ride-wizard-step.done {
+  background: rgba(0, 177, 79, 0.2);
+  color: #34d399;
 }
 
 @media (max-width: 1024px) {
@@ -1296,21 +1346,37 @@ code, pre, .mono {
   position: relative;
   background: #f8fafc;
   border: 1px solid var(--border-color);
-  border-radius: 12px;
-  padding: 10px 14px;
-  margin-bottom: 14px;
+  border-radius: 14px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.location-connect-grid {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.location-stops-col {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .location-stop-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 4px 0;
+  position: relative;
+  z-index: 2;
 }
 
 .stop-indicator {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -1320,22 +1386,23 @@ code, pre, .mono {
 
 .stop-indicator.pickup {
   background: #00b14f;
-  box-shadow: 0 0 0 3px rgba(0, 177, 79, 0.2);
+  box-shadow: 0 0 0 3px rgba(0, 177, 79, 0.18);
 }
 
 .stop-indicator.dropoff {
   background: #e11d48;
   border-radius: 3px;
-  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.2);
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.18);
 }
 
 .stop-connector-line {
   position: absolute;
-  top: 24px;
-  bottom: 24px;
-  left: 20px;
+  top: 20px;
+  bottom: 20px;
+  left: 5px;
   width: 2px;
   border-left: 2px dashed #cbd5e1;
+  z-index: 1;
 }
 
 /* Vehicle Selector Pro Cards */
@@ -1374,6 +1441,8 @@ code, pre, .mono {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  flex: 1;
 }
 
 .vehicle-pro-icon-box {
@@ -1385,10 +1454,16 @@ code, pre, .mono {
   align-items: center;
   justify-content: center;
   font-size: 22px;
+  flex-shrink: 0;
 }
 
 .vehicle-card-pro.selected .vehicle-pro-icon-box {
   background: #dcfce7;
+}
+
+.vehicle-pro-info {
+  min-width: 0;
+  flex: 1;
 }
 
 .vehicle-pro-info h4 {
@@ -1397,6 +1472,7 @@ code, pre, .mono {
   color: #0f172a;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 2px;
 }
@@ -1408,6 +1484,8 @@ code, pre, .mono {
   border-radius: 4px;
   background: #e2e8f0;
   color: #475569;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .vehicle-card-pro.selected .vehicle-eta-badge {
@@ -1417,18 +1495,22 @@ code, pre, .mono {
 
 .vehicle-pro-pricing {
   text-align: right;
+  flex-shrink: 0;
+  margin-left: 10px;
 }
 
 .price-pro-main {
   font-size: 1.05rem;
   font-weight: 800;
   color: #00b14f;
+  white-space: nowrap;
 }
 
 .price-pro-original {
   font-size: 0.78rem;
   color: #94a3b8;
   text-decoration: line-through;
+  white-space: nowrap;
 }
 
 /* Driver Profile Floating Bottom Sheet */
@@ -1916,6 +1998,7 @@ code, pre, .mono {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
 }
 
 .uiv-dish-title-row {
@@ -1936,7 +2019,7 @@ code, pre, .mono {
   color: var(--text-secondary);
   line-height: 1.35;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -2384,9 +2467,9 @@ code, pre, .mono {
 
   /* Mobile AI Assistant */
   .ai-fab {
-    bottom: calc(66px + env(safe-area-inset-bottom, 6px));
-    right: 10px;
-    padding: 8px 14px;
+    bottom: calc(78px + env(safe-area-inset-bottom, 6px));
+    right: 12px;
+    padding: 8px 12px;
     font-size: 0.78rem;
     box-shadow: 0 4px 16px rgba(0, 177, 79, 0.35);
   }
@@ -3087,56 +3170,69 @@ code, pre, .mono {
 .address-search-box {
   display: flex;
   align-items: center;
-  position: relative;
+  gap: 6px;
   width: 100%;
+  padding: 4px 6px 4px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color, #e2e8f0);
+  background: var(--bg-card, #ffffff);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.address-search-box:focus-within {
+  border-color: #00b14f;
+  box-shadow: 0 0 0 3px rgba(0, 177, 79, 0.14);
 }
 
 .address-search-input {
-  width: 100%;
-  padding: 8px 32px 8px 30px;
+  flex: 1;
+  min-width: 0;
+  padding: 5px 4px;
   font-size: 0.85rem;
   font-weight: 600;
-  border-radius: 8px;
-  border: 1px solid var(--border-color, #e2e8f0);
-  background: var(--bg-card, #ffffff);
+  border: none;
+  background: transparent;
   color: var(--text-main, #0f172a);
-  transition: all 0.2s ease;
   outline: none;
 }
 
-.address-search-input:focus {
-  border-color: #00b14f;
-  box-shadow: 0 0 0 3px rgba(0, 177, 79, 0.15);
-}
-
 .address-search-icon-left {
-  position: absolute;
-  left: 9px;
-  top: 50%;
-  transform: translateY(-50%);
-  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
   color: var(--text-muted, #64748b);
 }
 
-.address-search-clear-btn {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  color: #94a3b8;
-  padding: 4px;
-  border-radius: 50%;
-  display: flex;
+.address-search-clear-btn,
+.address-inline-action-btn {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  color: #64748b;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
 }
 
 .address-search-clear-btn:hover {
   color: #ef4444;
   background: rgba(239, 68, 68, 0.1);
+}
+
+.address-inline-action-btn {
+  border-color: var(--border-color, #e2e8f0);
+  background: #f8fafc;
+}
+
+.address-inline-action-btn:hover {
+  border-color: #00b14f;
+  color: #00b14f;
+  background: #ecfdf5;
 }
 
 .address-dropdown-popover {
@@ -3271,10 +3367,59 @@ code, pre, .mono {
   font-weight: 600;
 }
 
-[data-theme="dark"] .address-search-input {
+[data-theme="dark"] .address-search-box {
   background: #1e293b;
   border-color: #334155;
+}
+
+[data-theme="dark"] .address-search-input {
+  background: transparent;
   color: #f8fafc;
+}
+
+[data-theme="dark"] .address-inline-action-btn {
+  background: #0f172a;
+  border-color: #334155;
+  color: #cbd5e1;
+}
+
+.ride-submit-btn {
+  width: 100%;
+  height: 48px;
+  border-radius: 12px;
+  font-size: 0.96rem;
+  font-weight: 700;
+  margin-top: 8px;
+  box-shadow: 0 4px 12px rgba(0, 177, 79, 0.22);
+}
+
+.food-cart-floating-bar {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 140px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #0f172a;
+  color: #ffffff;
+  padding: 10px 18px;
+  border-radius: 14px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.28);
+  z-index: 998;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+@media (max-width: 768px) {
+  .food-cart-floating-bar {
+    bottom: calc(14px + env(safe-area-inset-bottom, 6px));
+    left: 12px;
+    right: 12px;
+    width: auto;
+    transform: none;
+  }
 }
 
 [data-theme="dark"] .address-dropdown-popover {
@@ -3456,4 +3601,571 @@ code, pre, .mono {
   .top-header {
     padding-right: 86px;
   }
+}
+
+/* ==========================================================================
+   MULTI-RIDE HEADER ICON, POPOVER & TRACKING SWITCH BAR
+   ========================================================================== */
+.header-rides-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.header-rides-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid #86efac;
+  background: #ecfdf5;
+  color: #065f46;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.header-rides-pill:hover,
+.header-rides-pill.open {
+  background: #d1fae5;
+  border-color: #00b14f;
+}
+
+.rides-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #00b14f;
+  box-shadow: 0 0 0 0 rgba(0, 177, 79, 0.6);
+  animation: rideLivePulse 1.6s infinite;
+}
+
+@keyframes rideLivePulse {
+  0% { box-shadow: 0 0 0 0 rgba(0, 177, 79, 0.55); }
+  70% { box-shadow: 0 0 0 6px rgba(0, 177, 79, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(0, 177, 79, 0); }
+}
+
+.rides-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #00b14f;
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.header-rides-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.16);
+  padding: 12px;
+  z-index: 1200;
+}
+
+.header-rides-popover-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.header-rides-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.header-rides-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.header-rides-item:hover {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.header-rides-item.active {
+  border-color: #00b14f;
+  background: #ecfdf5;
+}
+
+.header-rides-stage-tag {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tracking-multi-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--border-color, #e2e8f0);
+}
+
+.tracking-ride-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tracking-ride-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tracking-ride-chip.active {
+  border-color: #00b14f;
+  background: #ecfdf5;
+  color: #065f46;
+  font-weight: 700;
+}
+
+[data-theme="dark"] .header-rides-pill {
+  background: rgba(0, 177, 79, 0.16);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #34d399;
+}
+
+[data-theme="dark"] .header-rides-pill:hover,
+[data-theme="dark"] .header-rides-pill.open {
+  background: rgba(0, 177, 79, 0.28);
+}
+
+[data-theme="dark"] .header-rides-popover {
+  background: #0f172a;
+  border-color: #334155;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme="dark"] .header-rides-popover-head {
+  border-bottom-color: #1e293b;
+}
+
+[data-theme="dark"] .header-rides-item {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .header-rides-item:hover,
+[data-theme="dark"] .header-rides-item.active {
+  background: rgba(0, 177, 79, 0.18);
+  border-color: #10b981;
+}
+
+[data-theme="dark"] .tracking-ride-chip {
+  background: #1e293b;
+  border-color: #334155;
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .tracking-ride-chip.active {
+  background: rgba(0, 177, 79, 0.22);
+  border-color: #10b981;
+  color: #34d399;
+}
+
+/* ==========================================================================
+   CUSTOMER <-> DRIVER LIVE RIDE CHAT MODAL
+   ========================================================================== */
+.ride-chat-modal {
+  max-width: 460px !important;
+  width: 100%;
+  padding: 0 !important;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: 82vh;
+}
+
+.ride-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-color, #e2e8f0);
+  background: var(--bg-subtle, #f8fafc);
+}
+
+.ride-chat-messages {
+  flex: 1;
+  min-height: 240px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-card, #ffffff);
+}
+
+.ride-chat-bubble-row {
+  display: flex;
+  flex-direction: column;
+  max-width: 82%;
+}
+
+.ride-chat-bubble-row.self {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.ride-chat-bubble-row.partner {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+
+.ride-chat-bubble {
+  padding: 9px 13px;
+  border-radius: 14px;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.ride-chat-bubble-row.self .ride-chat-bubble {
+  background: #00b14f;
+  color: #ffffff;
+  border-bottom-right-radius: 4px;
+}
+
+.ride-chat-bubble-row.partner .ride-chat-bubble {
+  background: #f1f5f9;
+  color: #0f172a;
+  border-bottom-left-radius: 4px;
+}
+
+.ride-chat-meta {
+  font-size: 0.68rem;
+  color: var(--text-secondary, #64748b);
+  margin-top: 3px;
+}
+
+.ride-chat-quick-replies {
+  display: flex;
+  gap: 6px;
+  padding: 8px 14px;
+  overflow-x: auto;
+  border-top: 1px solid var(--border-color, #f1f5f9);
+  background: var(--bg-subtle, #f8fafc);
+}
+
+.ride-chat-chip {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ride-chat-chip:hover {
+  border-color: #00b14f;
+  color: #00b14f;
+}
+
+.ride-chat-input-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border-color, #e2e8f0);
+  background: var(--bg-card, #ffffff);
+}
+
+.unread-chat-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #ffffff;
+}
+
+[data-theme="dark"] .ride-chat-bubble-row.partner .ride-chat-bubble {
+  background: #1e293b;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .ride-chat-chip {
+  background: #1e293b;
+  border-color: #334155;
+  color: #cbd5e1;
+}
+
+/* ==========================================================================
+   FULL DARK MODE CONTRAST & SURFACE FIXES (AI CHAT, RIDE, FOOD, WALLET, PORTALS)
+   ========================================================================== */
+[data-theme="dark"] .ai-chat-panel {
+  background: #0f172a;
+  border-color: #334155;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+}
+
+[data-theme="dark"] .ai-chat-messages {
+  background: #0b0f19;
+}
+
+[data-theme="dark"] .ai-msg.bot {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .ai-action-chip {
+  background: rgba(0, 177, 79, 0.18);
+  border-color: #10b981;
+  color: #34d399;
+}
+
+[data-theme="dark"] .ai-chat-footer {
+  background: #0f172a;
+  border-top-color: #334155;
+}
+
+[data-theme="dark"] .ai-key-modal-box {
+  background: #151c2c;
+  border: 1px solid #334155;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .location-connect-card {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+[data-theme="dark"] .btn-swap-location {
+  background: #1e293b;
+  border-color: #475569;
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .vehicle-card-pro,
+[data-theme="dark"] .vehicle-item {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .vehicle-card-pro:hover,
+[data-theme="dark"] .vehicle-item:hover {
+  background: #25334a;
+  border-color: #475569;
+}
+
+[data-theme="dark"] .vehicle-card-pro.selected,
+[data-theme="dark"] .vehicle-item.selected {
+  background: rgba(0, 177, 79, 0.18);
+  border-color: #00b14f;
+}
+
+[data-theme="dark"] .vehicle-pro-info h4 {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .vehicle-pro-icon-box {
+  background: #0f172a;
+}
+
+[data-theme="dark"] .vehicle-eta-badge {
+  background: #334155;
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .vehicle-card-pro.selected .vehicle-eta-badge {
+  background: rgba(0, 177, 79, 0.3);
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .hud-standalone-card,
+[data-theme="dark"] .driver-sheet-card,
+[data-theme="dark"] .invoice-modal {
+  background: #151c2c;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .metric-pill {
+  background: #1e293b;
+  color: #cbd5e1;
+  border: 1px solid #334155;
+}
+
+[data-theme="dark"] .metric-pill strong {
+  color: #ffffff;
+}
+
+[data-theme="dark"] .btn-icon-action {
+  background: #1e293b;
+  border-color: #334155;
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .btn-icon-action:hover {
+  background: rgba(0, 177, 79, 0.2);
+  border-color: #10b981;
+  color: #34d399;
+}
+
+[data-theme="dark"] .stepper-timeline::before {
+  background: #334155;
+}
+
+[data-theme="dark"] .step-circle {
+  background: #1e293b;
+  border-color: #475569;
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .step-label {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .uiv-btn-danger {
+  background: rgba(225, 29, 72, 0.16);
+  border-color: rgba(244, 63, 94, 0.4);
+  color: #fda4af;
+}
+
+[data-theme="dark"] .uiv-btn-danger:hover {
+  background: rgba(225, 29, 72, 0.28);
+}
+
+[data-theme="dark"] .uiv-restaurant-icon-circle {
+  background: rgba(0, 177, 79, 0.16);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #34d399;
+}
+
+[data-theme="dark"] .uiv-restaurant-meta {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .uiv-dish-add-btn {
+  background: rgba(0, 177, 79, 0.18);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #34d399;
+}
+
+[data-theme="dark"] .invoice-table th,
+[data-theme="dark"] .invoice-table td {
+  color: #e2e8f0;
+  border-color: #334155;
+}
+
+/* ==========================================================================
+   MUTUAL LIVE GPS MARKERS (CUSTOMER BLUE DOT & DRIVER VEHICLE + MAP LEGEND)
+   ========================================================================== */
+.leaflet-customer-gps-marker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #ffffff;
+  color: #1d4ed8;
+  border: 2px solid #2563eb;
+  border-radius: 9999px;
+  padding: 3px 9px 3px 5px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+}
+
+.customer-gps-pulse-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #2563eb;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.65);
+  animation: customerGpsPulse 1.6s infinite;
+  flex-shrink: 0;
+}
+
+@keyframes customerGpsPulse {
+  0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.65); }
+  70% { box-shadow: 0 0 0 9px rgba(37, 99, 235, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+}
+
+.map-gps-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle, #f8fafc);
+  border: 1px solid var(--border-color, #e2e8f0);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-secondary, #475569);
+}
+
+.map-gps-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }

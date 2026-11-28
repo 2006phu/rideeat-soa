@@ -20,7 +20,8 @@ from app.schemas import (
     UpdateMenuItemRequest,
 )
 from app.service import FoodApplicationService
-from services.common.security.firebase_auth import CurrentUser, get_current_user
+from services.common.exceptions import ForbiddenAccessException
+from services.common.security.firebase_auth import CurrentUser, RequireRole, UserRole, get_current_user
 
 router = APIRouter(tags=["Food & Restaurants"])
 
@@ -98,9 +99,13 @@ async def get_restaurant(
 async def toggle_restaurant_open(
     restaurant_id: str,
     payload: ToggleRestaurantOpenRequest,
+    current_user: CurrentUser = Depends(RequireRole(UserRole.RESTAURANT, UserRole.ADMIN)),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> RestaurantResponse:
-    """Toggle open/closed state of a restaurant."""
+    """Toggle open/closed state of a restaurant (requires owner or admin)."""
+    rest = await service.get_restaurant(restaurant_id)
+    if current_user.role != UserRole.ADMIN and rest.owner_id and rest.owner_id != current_user.uid:
+        raise ForbiddenAccessException("Only the restaurant owner or admin can toggle open state.")
     restaurant = await service.toggle_restaurant_open(restaurant_id, payload.is_open)
     return RestaurantResponse.model_validate(restaurant)
 
@@ -122,9 +127,13 @@ async def get_restaurant_menu(
 async def add_menu_item(
     restaurant_id: str,
     payload: CreateMenuItemRequest,
+    current_user: CurrentUser = Depends(RequireRole(UserRole.RESTAURANT, UserRole.ADMIN)),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> MenuItemResponse:
     """Add a new dish/beverage to a restaurant's menu and invalidate Redis menu cache."""
+    rest = await service.get_restaurant(restaurant_id)
+    if current_user.role != UserRole.ADMIN and rest.owner_id and rest.owner_id != current_user.uid:
+        raise ForbiddenAccessException("Only the restaurant owner or admin can add menu items.")
     item = await service.add_menu_item(restaurant_id, payload)
     return MenuItemResponse.model_validate(item)
 
@@ -137,9 +146,13 @@ async def update_menu_item(
     restaurant_id: str,
     item_id: str,
     payload: UpdateMenuItemRequest,
+    current_user: CurrentUser = Depends(RequireRole(UserRole.RESTAURANT, UserRole.ADMIN)),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> MenuItemResponse:
     """Update dish price or availability and invalidate Redis menu cache."""
+    rest = await service.get_restaurant(restaurant_id)
+    if current_user.role != UserRole.ADMIN and rest.owner_id and rest.owner_id != current_user.uid:
+        raise ForbiddenAccessException("Only the restaurant owner or admin can update menu items.")
     item = await service.update_menu_item(restaurant_id, item_id, payload)
     return MenuItemResponse.model_validate(item)
 
@@ -222,6 +235,18 @@ async def list_food_orders(
     return [FoodOrderResponse.model_validate(o) for o in orders]
 
 
+@router.get("/api/food/orders/available", response_model=List[FoodOrderResponse])
+async def list_available_food_orders(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
+    service: FoodApplicationService = Depends(get_food_service),
+) -> List[FoodOrderResponse]:
+    """List food orders ready for driver pickup (unassigned confirmed/preparing orders)."""
+    orders = await service.list_available_orders(skip=skip, limit=limit)
+    return [FoodOrderResponse.model_validate(o) for o in orders]
+
+
 @router.get("/api/food/orders/{order_id}", response_model=FoodOrderResponse)
 async def get_food_order(
     order_id: str,
@@ -235,6 +260,7 @@ async def get_food_order(
 @router.post("/api/food/orders/{order_id}/confirm", response_model=FoodOrderResponse)
 async def confirm_food_order(
     order_id: str,
+    current_user: CurrentUser = Depends(RequireRole(UserRole.RESTAURANT, UserRole.ADMIN)),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> FoodOrderResponse:
     """Restaurant confirms a pending food order and publishes 'order.confirmed'."""
@@ -242,15 +268,29 @@ async def confirm_food_order(
     return FoodOrderResponse.model_validate(order)
 
 
+@router.post("/api/food/orders/{order_id}/prepare", response_model=FoodOrderResponse)
+async def prepare_food_order(
+    order_id: str,
+    current_user: CurrentUser = Depends(RequireRole(UserRole.RESTAURANT, UserRole.ADMIN)),
+    service: FoodApplicationService = Depends(get_food_service),
+) -> FoodOrderResponse:
+    """Restaurant marks food order as ready for driver pickup ('preparing')."""
+    order = await service.prepare_order(order_id)
+    return FoodOrderResponse.model_validate(order)
+
+
 @router.post("/api/food/orders/{order_id}/assign-driver", response_model=FoodOrderResponse)
 async def assign_driver_to_order(
     order_id: str,
     payload: Optional[AssignDriverRequest] = None,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> FoodOrderResponse:
     """Assign delivery driver and transition order to 'delivering'."""
-    driver_id = (payload.driver_id if payload and payload.driver_id else None) or current_user.uid
+    if current_user.role == UserRole.ADMIN and payload and payload.driver_id:
+        driver_id = payload.driver_id
+    else:
+        driver_id = current_user.uid
     order = await service.assign_driver(order_id=order_id, driver_id=driver_id)
     return FoodOrderResponse.model_validate(order)
 
@@ -258,9 +298,13 @@ async def assign_driver_to_order(
 @router.post("/api/food/orders/{order_id}/complete", response_model=FoodOrderResponse)
 async def complete_food_order(
     order_id: str,
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> FoodOrderResponse:
     """Complete food delivery and publish 'order.completed'."""
+    existing = await service.get_order(order_id)
+    if current_user.role != UserRole.ADMIN and existing.driver_id and existing.driver_id != current_user.uid:
+        raise ForbiddenAccessException("Only the assigned delivery driver can complete this order.")
     order = await service.complete_order(order_id)
     return FoodOrderResponse.model_validate(order)
 
@@ -269,9 +313,17 @@ async def complete_food_order(
 async def cancel_food_order(
     order_id: str,
     payload: Optional[CancelFoodOrderRequest] = None,
+    current_user: CurrentUser = Depends(get_current_user),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> FoodOrderResponse:
     """Cancel a pending/confirmed/preparing food order and publish 'order.cancelled'."""
+    existing = await service.get_order(order_id)
+    if (
+        current_user.role not in (UserRole.ADMIN, UserRole.RESTAURANT)
+        and existing.customer_id != current_user.uid
+        and existing.driver_id != current_user.uid
+    ):
+        raise ForbiddenAccessException("Only the customer, restaurant, or assigned driver can cancel this order.")
     reason = payload.reason if payload else "Cancelled by customer"
     order = await service.cancel_order(order_id=order_id, reason=reason)
     return FoodOrderResponse.model_validate(order)

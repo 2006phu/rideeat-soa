@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "f0ba8543-8a83-4664-887c-b64ecee3426b",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "D:\\University\\SOA\\Dự án cuối kỳ SOA\\rideeat-soa\\.archify\\workflow-rideeat-soa-20261127-135900\\candidate.json",
+  "output": "D:\\University\\SOA\\Dự án cuối kỳ SOA\\rideeat-soa\\docs\\diagrams\\rideeat-workflow.html",
+  "specification": {
+    "sha256": "3218b64c7c47f5e1e85fa103e8c55d8b4bf0d2a7e73fde30e1890094d8967d84",
+    "bytes": 7431
+  },
+  "artifact": {
+    "sha256": "a75f4854018a82af972a4eb2c770027ace716c95374a643a6d6d1f64318c5bb2",
+    "bytes": 838166
+  }
+}

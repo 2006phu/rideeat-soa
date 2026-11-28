@@ -1,8 +1,8 @@
 """Pydantic Schemas (DTOs) for Auth Service API Requests and Responses."""
 
 from datetime import datetime
-from typing import Optional
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from typing import Any, Dict, Optional
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 class RegisterRequest(BaseModel):
@@ -20,6 +20,17 @@ class LoginRequest(BaseModel):
 
     email: EmailStr
     password: str = Field(..., min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_legacy_login_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("email") and data.get("identifier"):
+                ident = str(data["identifier"]).strip()
+                data["email"] = ident if "@" in ident else f"{ident}@rideeat.vn"
+            if not data.get("password") and data.get("secret"):
+                data["password"] = str(data["secret"])
+        return data
 
 
 class FirebaseLoginRequest(BaseModel):
@@ -73,8 +84,16 @@ class GoogleOAuthExchangeRequest(BaseModel):
 
     id_token: Optional[str] = Field(default=None, description="Google Identity ID Token from popup/mobile")
     auth_code: Optional[str] = Field(default=None, description="Google OAuth2 authorization code")
+    code: Optional[str] = Field(default=None, description="Alias for auth_code from frontend")
     redirect_uri: Optional[str] = Field(default=None, description="OAuth redirect URI if code flow")
     role: str = Field(default="customer", description="Target role if registering for the first time")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sync_code_alias(cls, data: Any) -> Any:
+        if isinstance(data, dict) and not data.get("auth_code") and data.get("code"):
+            data["auth_code"] = data["code"]
+        return data
 
 
 class AuthTokenResponse(BaseModel):

@@ -67,18 +67,30 @@ async def reverse_geocode_post(
 
 @router.get("/route", response_model=RouteResponse)
 async def calculate_route_get(
-    pickup_lat: float = Query(..., ge=-90.0, le=90.0),
-    pickup_lng: float = Query(..., ge=-180.0, le=180.0),
-    dropoff_lat: float = Query(..., ge=-90.0, le=90.0),
-    dropoff_lng: float = Query(..., ge=-180.0, le=180.0),
+    pickup_lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
+    pickup_lng: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
+    dropoff_lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
+    dropoff_lng: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
+    origin_lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
+    origin_lng: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
+    dest_lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
+    dest_lng: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
     service: MapApplicationService = Depends(get_map_service),
 ) -> RouteResponse:
     """Calculate driving route distance, duration, and polyline via GET query parameters."""
+    p_lat = pickup_lat if pickup_lat is not None else origin_lat
+    p_lng = pickup_lng if pickup_lng is not None else origin_lng
+    d_lat = dropoff_lat if dropoff_lat is not None else dest_lat
+    d_lng = dropoff_lng if dropoff_lng is not None else dest_lng
+    if p_lat is None or p_lng is None or d_lat is None or d_lng is None:
+        raise BusinessRuleViolationException(
+            "Route calculation requires (pickup_lat, pickup_lng, dropoff_lat, dropoff_lng) or (origin_lat, origin_lng, dest_lat, dest_lng)."
+        )
     return await service.calculate_route(
-        pickup_lat=pickup_lat,
-        pickup_lng=pickup_lng,
-        dropoff_lat=dropoff_lat,
-        dropoff_lng=dropoff_lng,
+        pickup_lat=p_lat,
+        pickup_lng=p_lng,
+        dropoff_lat=d_lat,
+        dropoff_lng=d_lng,
     )
 
 

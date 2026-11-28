@@ -50,7 +50,7 @@ observability = ObservabilityManager(
 
 
 async def seed_demo_vouchers() -> None:
-    """Seed demo vouchers (GIAM20, FREESHIP15K, GRAB50) and initial loyalty account on startup."""
+    """Seed demo vouchers (GIAM20, FREESHIP15K, GRAB50, RIDEEAT20, RIDEEAT50, FREESHIP) and initial loyalty accounts on startup."""
     expiry = datetime.now(timezone.utc) + timedelta(days=90)
     seed_items = [
         Voucher(
@@ -58,7 +58,7 @@ async def seed_demo_vouchers() -> None:
             title="Giảm 20% tối đa 30,000đ cho chuyến xe & đơn đồ ăn",
             discount_type=DiscountType.PERCENTAGE.value,
             discount_value=20.0,
-            min_order_value=30_000.0,
+            min_order_value=15_000.0,
             max_discount=30_000.0,
             usage_limit=1000,
             used_count=12,
@@ -66,11 +66,23 @@ async def seed_demo_vouchers() -> None:
             expires_at=expiry,
         ),
         Voucher(
+            code="RIDEEAT20",
+            title="Giảm 20% tối đa 30,000đ cho chuyến xe & đơn đồ ăn",
+            discount_type=DiscountType.PERCENTAGE.value,
+            discount_value=20.0,
+            min_order_value=15_000.0,
+            max_discount=30_000.0,
+            usage_limit=1000,
+            used_count=5,
+            is_active=True,
+            expires_at=expiry,
+        ),
+        Voucher(
             code="FREESHIP15K",
-            title="Miễn phí giao hàng 15,000đ cho đơn từ 40,000đ",
+            title="Miễn phí giao hàng 15,000đ cho đơn từ 30,000đ",
             discount_type=DiscountType.FIXED.value,
             discount_value=15_000.0,
-            min_order_value=40_000.0,
+            min_order_value=30_000.0,
             max_discount=15_000.0,
             usage_limit=2000,
             used_count=45,
@@ -78,14 +90,38 @@ async def seed_demo_vouchers() -> None:
             expires_at=expiry,
         ),
         Voucher(
+            code="FREESHIP",
+            title="Miễn phí giao hàng 15,000đ",
+            discount_type=DiscountType.FIXED.value,
+            discount_value=15_000.0,
+            min_order_value=20_000.0,
+            max_discount=15_000.0,
+            usage_limit=2000,
+            used_count=18,
+            is_active=True,
+            expires_at=expiry,
+        ),
+        Voucher(
             code="GRAB50",
-            title="Flash Sale Giảm 50% tối đa 50,000đ cho đơn từ 60,000đ",
+            title="Flash Sale Giảm 50% tối đa 50,000đ cho đơn từ 20,000đ",
             discount_type=DiscountType.PERCENTAGE.value,
             discount_value=50.0,
-            min_order_value=60_000.0,
+            min_order_value=20_000.0,
             max_discount=50_000.0,
             usage_limit=500,
             used_count=8,
+            is_active=True,
+            expires_at=expiry,
+        ),
+        Voucher(
+            code="RIDEEAT50",
+            title="Flash Sale Giảm 50% tối đa 30,000đ cho chuyến xe & đồ ăn",
+            discount_type=DiscountType.PERCENTAGE.value,
+            discount_value=50.0,
+            min_order_value=15_000.0,
+            max_discount=30_000.0,
+            usage_limit=500,
+            used_count=3,
             is_active=True,
             expires_at=expiry,
         ),
@@ -98,8 +134,8 @@ async def seed_demo_vouchers() -> None:
                 await voucher_repo.save(item)
 
         loyalty_repo = LoyaltyAccountRepository(session)
-        await loyalty_repo.get_or_create("customer-001", initial_points=65)
-        await loyalty_repo.get_or_create("user-customer-1", initial_points=65)
+        for uid in ("demo-customer-001", "customer-001", "user-customer-1"):
+            await loyalty_repo.get_or_create(uid, initial_points=65)
         break
 
 

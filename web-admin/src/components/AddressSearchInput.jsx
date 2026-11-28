@@ -85,66 +85,13 @@ export default function AddressSearchInput({
 
   return (
     <div className="address-autocomplete-container" ref={wrapperRef}>
-      {/* Header Row: Label & Actions */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-        <label
-          className="form-label"
-          style={{
-            fontSize: '0.75rem',
-            marginBottom: 0,
-            color: accentColor,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontWeight: 700
-          }}
-        >
-          {icon3D ? (
-            <img src={icon3D} alt={label} style={{ width: 16, height: 16, objectFit: 'contain' }} />
-          ) : (
-            <MapPin className="w-3.5 h-3.5" style={{ color: accentColor }} />
-          )}
-          <span>{label}</span>
-        </label>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          {extraActionBtn}
-
-          {onStartMapPick && (
-            <button
-              type="button"
-              onClick={onStartMapPick}
-              disabled={disabled}
-              style={{
-                background: isMapPickingActive ? accentColor : 'rgba(100, 116, 139, 0.1)',
-                color: isMapPickingActive ? '#ffffff' : (themeMode === 'dark' ? '#94a3b8' : '#475569'),
-                border: `1px solid ${isMapPickingActive ? accentColor : 'rgba(100, 116, 139, 0.25)'}`,
-                borderRadius: '6px',
-                padding: '2px 8px',
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                transition: 'all 0.2s'
-              }}
-              title="Nhấn để click trực tiếp vào vị trí bất kỳ trên bản đồ"
-            >
-              <Compass className="w-3 h-3" />
-              <span>{isMapPickingActive ? 'Đang chấm trên map...' : 'Chấm trên map'}</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Input Search Box */}
+      {/* Compact Single-Row Input + Inline Icon Controls */}
       <div className="address-search-box">
         <span className="address-search-icon-left">
           {isSearching ? (
-            <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
           ) : (
-            <Search className="w-4 h-4" />
+            <Search className="w-3.5 h-3.5" />
           )}
         </span>
 
@@ -175,10 +122,26 @@ export default function AddressSearchInput({
             type="button"
             className="address-search-clear-btn"
             onClick={handleClear}
-            title="Xóa tìm kiếm"
+            title="Xóa"
             aria-label="Xóa"
           >
             <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {extraActionBtn}
+
+        {onStartMapPick && (
+          <button
+            type="button"
+            className={`address-inline-action-btn ${isMapPickingActive ? 'active' : ''}`}
+            onClick={onStartMapPick}
+            disabled={disabled}
+            style={isMapPickingActive ? { background: accentColor, borderColor: accentColor, color: '#ffffff' } : undefined}
+            title="Chọn trên bản đồ"
+            aria-label="Chọn trên bản đồ"
+          >
+            <Compass className="w-3.5 h-3.5" />
           </button>
         )}
       </div>
@@ -187,18 +150,15 @@ export default function AddressSearchInput({
       {isOpen && !disabled && (
         <div className="address-dropdown-popover">
           {isSearching && suggestions.length === 0 && (
-            <div style={{ padding: '12px 14px', textAlign: 'center', fontSize: '0.8rem', color: '#64748b' }}>
-              <Loader2 className="w-4 h-4 animate-spin inline-block mr-2" style={{ color: accentColor }} />
-              Đang tìm kiếm địa chỉ trên bản đồ TP.HCM & Việt Nam...
+            <div style={{ padding: '10px 12px', textAlign: 'center', fontSize: '0.8rem', color: '#64748b' }}>
+              <Loader2 className="w-3.5 h-3.5 animate-spin inline-block mr-2" style={{ color: accentColor }} />
+              Đang tìm...
             </div>
           )}
 
           {!isSearching && query.trim().length >= 2 && suggestions.length === 0 && (
-            <div style={{ padding: '12px 14px', textAlign: 'center', fontSize: '0.8rem', color: '#64748b' }}>
-              Không tìm thấy địa chỉ nào khớp với "{query}".<br />
-              <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                💡 Hãy thử gõ tên đường, số nhà hoặc bấm "Chấm trên map" để chọn trực tiếp.
-              </span>
+            <div style={{ padding: '10px 12px', textAlign: 'center', fontSize: '0.8rem', color: '#64748b' }}>
+              Không tìm thấy "{query}"
             </div>
           )}
 
@@ -207,7 +167,7 @@ export default function AddressSearchInput({
               key={item.id}
               className="address-dropdown-item"
               onMouseDown={(e) => {
-                e.preventDefault(); // Prevent input blur before click registers
+                e.preventDefault();
                 handleSelect(item);
               }}
             >
@@ -218,20 +178,13 @@ export default function AddressSearchInput({
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <span className="address-item-name">{item.name}</span>
                   <span className={`address-item-tag ${item.source === 'OSM' ? 'osm' : ''}`}>
-                    {item.source === 'LOCAL' ? (item.category || 'Địa danh') : 'OSM Bản đồ'}
+                    {item.source === 'LOCAL' ? (item.category || 'Địa danh') : 'OSM'}
                   </span>
                 </div>
                 <div className="address-item-sub">{item.address}</div>
               </div>
             </div>
           ))}
-
-          {/* Quick helpful tip at bottom of dropdown */}
-          {suggestions.length > 0 && (
-            <div style={{ padding: '6px 10px', fontSize: '0.7rem', color: '#94a3b8', borderTop: '1px solid rgba(226, 232, 240, 0.4)', textAlign: 'right' }}>
-              ✓ Đã kết nối OpenStreetMap Geocoding
-            </div>
-          )}
         </div>
       )}
     </div>

@@ -37,12 +37,19 @@ const CustomerHome3D = ({
   setScheduledRide,
   setShowAiChatModal,
   rideStage,
+  customerRides = [],
+  onStartNewRide,
+  onOpenRideTracking,
   pickupLocation,
   dropoffLocation,
   foodCart,
   themeMode
 }) => {
-  const isOngoingRide = rideStage && rideStage !== 'IDLE' && rideStage !== 'COMPLETED' && rideStage !== 'CANCELLED';
+  const ongoingRides = (customerRides || []).filter(
+    (r) => r.stage && r.stage !== 'IDLE' && r.stage !== 'COMPLETED' && r.stage !== 'CANCELLED'
+  );
+  const latestOngoingRide = ongoingRides[0] || null;
+  const isOngoingRide = Boolean(latestOngoingRide) || (rideStage && rideStage !== 'IDLE' && rideStage !== 'COMPLETED' && rideStage !== 'CANCELLED');
 
   // Chốt 5 nghiệp vụ cốt lõi theo đúng yêu cầu: Bike, Car, Food, Giao hàng, Ride later
   const services = [
@@ -57,21 +64,23 @@ const CustomerHome3D = ({
         setDeliveryMode?.(false);
         setScheduledRide?.(false);
         setSelectedVehicleCode?.('BIKE');
-        setActiveTab('RIDE');
+        if (onStartNewRide) onStartNewRide();
+        else setActiveTab('RIDE');
       }
     },
     {
       id: 'car',
       name: 'Car',
-      sub: 'Ô tô GrabCar',
+      sub: 'Ô tô',
       badge: '4-7 chỗ',
       badgeColor: '#00b14f',
       img: iconCar,
       action: () => {
         setDeliveryMode?.(false);
         setScheduledRide?.(false);
-        setSelectedVehicleCode?.('CAR');
-        setActiveTab('RIDE');
+        setSelectedVehicleCode?.('CAR_4');
+        if (onStartNewRide) onStartNewRide();
+        else setActiveTab('RIDE');
       }
     },
     {
@@ -96,7 +105,8 @@ const CustomerHome3D = ({
         setDeliveryMode?.(true);
         setScheduledRide?.(false);
         setSelectedVehicleCode?.('BIKE');
-        setActiveTab('RIDE');
+        if (onStartNewRide) onStartNewRide();
+        else setActiveTab('RIDE');
       }
     },
     {
@@ -109,7 +119,8 @@ const CustomerHome3D = ({
       action: () => {
         setDeliveryMode?.(false);
         setScheduledRide?.(true);
-        setActiveTab('RIDE');
+        if (onStartNewRide) onStartNewRide();
+        else setActiveTab('RIDE');
       }
     }
   ];
@@ -124,25 +135,18 @@ const CustomerHome3D = ({
         transition={{ duration: 0.3 }}
       >
         <div className="hero-left">
-          <div className="badge-welcome">
-            <span className="dot-pulse" />
-            <span>Super-App Mobility & Delivery</span>
-          </div>
           <h2 className="hero-greeting">
             Xin chào, <strong>{currentUser?.name || 'Khách hàng'}</strong> 👋
           </h2>
-          <p className="hero-subtext">
-            Chạm vào biểu tượng 3D để mở ngay nghiệp vụ bạn cần
-          </p>
 
           <div className="hero-chips">
             <div className="loyalty-pill">
               <img src={iconCrown3D} alt="VIP" style={{ width: 20, height: 20, objectFit: 'contain' }} />
-              <span>Hạng Vàng VIP (210 / 500 điểm)</span>
+              <span>Hạng Vàng (210/500)</span>
             </div>
             <div className="wallet-pill-hero" onClick={() => setActiveTab('WALLET')}>
               <img src={iconWallet3D} alt="Wallet" style={{ width: 20, height: 20, objectFit: 'contain' }} />
-              <span>Số dư: <strong>{walletBalance?.toLocaleString('vi-VN')} đ</strong></span>
+              <span><strong>{walletBalance?.toLocaleString('vi-VN')} đ</strong></span>
               <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
             </div>
           </div>
@@ -150,16 +154,15 @@ const CustomerHome3D = ({
 
         <div className="hero-right">
           <div className="promo-highlight-box">
-            <div className="promo-badge">Ưu đãi hôm nay</div>
             <div className="promo-code">RIDEEAT50</div>
-            <div className="promo-desc">Giảm ngay 50% (Tối đa 30.000đ) cho tất cả dịch vụ Bike, Car & Food</div>
+            <div className="promo-desc">Giảm 50% (tối đa 30k)</div>
             <button
               type="button"
               className="btn-use-promo"
               onClick={() => setActiveTab('PROMO')}
             >
               <img src={iconGift3D} alt="Gift" style={{ width: 18, height: 18, objectFit: 'contain' }} />
-              <span>Kho ưu đãi</span>
+              <span>Ưu đãi</span>
             </button>
           </div>
         </div>
@@ -171,23 +174,42 @@ const CustomerHome3D = ({
           className="ongoing-tracker-card"
           initial={{ opacity: 0, scale: 0.98 }}
           animate={{ opacity: 1, scale: 1 }}
-          onClick={() => setActiveTab('RIDE')}
+          onClick={() => {
+            if (latestOngoingRide && onOpenRideTracking) {
+              onOpenRideTracking(latestOngoingRide.ride_id);
+            } else {
+              setActiveTab('RIDE');
+            }
+          }}
         >
           <div className="tracker-icon-box">
             <Bike className="w-5 h-5 text-emerald-600 animate-bounce" />
           </div>
           <div className="tracker-details">
             <div className="tracker-header">
-              <span className="tracker-status-tag">CHUYẾN ĐI ĐANG DIỄN RA</span>
-              <span className="tracker-stage">{rideStage}</span>
+              <span className="tracker-status-tag">
+                CHUYẾN ĐI ĐANG DIỄN RA{ongoingRides.length > 1 ? ` (${ongoingRides.length} cuốc)` : ''}
+              </span>
+              <span className="tracker-stage">{latestOngoingRide?.stage || rideStage}</span>
             </div>
             <div className="tracker-route">
-              <span className="route-pickup">{pickupLocation?.name || 'Điểm đón'}</span>
+              <span className="route-pickup">{latestOngoingRide?.pickupName || pickupLocation?.name || 'Điểm đón'}</span>
               <span className="route-arrow">➔</span>
-              <span className="route-dropoff">{dropoffLocation?.name || 'Điểm đến'}</span>
+              <span className="route-dropoff">{latestOngoingRide?.dropoffName || dropoffLocation?.name || 'Điểm đến'}</span>
             </div>
           </div>
-          <button className="btn-tracker-action" onClick={() => setActiveTab('RIDE')}>
+          <button
+            type="button"
+            className="btn-tracker-action"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (latestOngoingRide && onOpenRideTracking) {
+                onOpenRideTracking(latestOngoingRide.ride_id);
+              } else {
+                setActiveTab('RIDE');
+              }
+            }}
+          >
             <span>Xem trực tiếp</span>
             <ArrowRight className="w-4 h-4" />
           </button>
@@ -196,13 +218,10 @@ const CustomerHome3D = ({
 
       {/* 3. SECTION HEADER */}
       <div className="section-title-bar">
-        <div>
-          <h3 className="section-main-title">Dịch vụ chính RideEat</h3>
-          <p className="section-sub-title">Chọn dịch vụ di chuyển, ẩm thực hoặc giao hàng nhanh chóng</p>
-        </div>
+        <h3 className="section-main-title">Dịch vụ</h3>
         <div className="ai-helper-btn" onClick={() => setShowAiChatModal?.(true)}>
           <img src={iconAi3D} alt="AI" style={{ width: 20, height: 20, objectFit: 'contain' }} />
-          <span>Hỏi Trợ lý AI</span>
+          <span>Trợ lý AI</span>
         </div>
       </div>
 
@@ -219,7 +238,7 @@ const CustomerHome3D = ({
               whileHover={{ y: -8, scale: 1.06 }}
               whileTap={{ y: 2, scale: 0.95 }}
               onClick={srv.action}
-              title={`Mở dịch vụ: ${srv.name}`}
+              title={srv.name}
             >
               {/* Badge (e.g. Hot 15p, Nhanh 3p, Giao 30p) */}
               {srv.badge && (
@@ -245,9 +264,8 @@ const CustomerHome3D = ({
                 <div className="grab-3d-shadow" />
               </div>
 
-              {/* Title & Sub */}
+              {/* Title */}
               <span className="grab-3d-title">{srv.name}</span>
-              <span className="grab-3d-sub">{srv.sub}</span>
             </motion.div>
           ))}
         </div>
@@ -260,8 +278,8 @@ const CustomerHome3D = ({
             <img src={iconWallet3D} alt="Wallet" style={{ width: 34, height: 34, objectFit: 'contain' }} />
           </div>
           <div className="shortcut-info">
-            <span className="shortcut-label">Ví & Thẻ RidePay</span>
-            <span className="shortcut-val">Nạp rút tức thì • 0đ phí</span>
+            <span className="shortcut-label">Ví RidePay</span>
+            <span className="shortcut-val">{walletBalance?.toLocaleString('vi-VN')} đ</span>
           </div>
           <ChevronRight className="w-4 h-4 text-slate-400" />
         </div>
@@ -271,8 +289,8 @@ const CustomerHome3D = ({
             <img src={iconGift3D} alt="Gift" style={{ width: 34, height: 34, objectFit: 'contain' }} />
           </div>
           <div className="shortcut-info">
-            <span className="shortcut-label">Ưu đãi của tôi</span>
-            <span className="shortcut-val">4 voucher sẵn sàng dùng</span>
+            <span className="shortcut-label">Ưu đãi</span>
+            <span className="shortcut-val">4 mã giảm</span>
           </div>
           <ChevronRight className="w-4 h-4 text-slate-400" />
         </div>
@@ -282,8 +300,8 @@ const CustomerHome3D = ({
             <img src={iconStar3D} alt="Rating" style={{ width: 34, height: 34, objectFit: 'contain' }} />
           </div>
           <div className="shortcut-info">
-            <span className="shortcut-label">Đánh giá & Góp ý</span>
-            <span className="shortcut-val">Chia sẻ trải nghiệm tài xế & món ăn</span>
+            <span className="shortcut-label">Đánh giá</span>
+            <span className="shortcut-val">Góp ý</span>
           </div>
           <ChevronRight className="w-4 h-4 text-slate-400" />
         </div>

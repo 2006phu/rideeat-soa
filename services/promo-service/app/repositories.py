@@ -1,7 +1,7 @@
 """Repositories for Voucher and LoyaltyAccount Persistence (Repository Pattern)."""
 
 from typing import List, Optional
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.common.domain.base_repository import SqlAlchemyRepository
@@ -24,6 +24,21 @@ class VoucherRepository(SqlAlchemyRepository[Voucher]):
         stmt = select(Voucher).where(Voucher.is_active.is_(True)).order_by(Voucher.created_at)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
+
+    async def atomic_consume(self, voucher_id: str) -> bool:
+        """Atomically increment used_count only if voucher is active and under usage_limit."""
+        stmt = (
+            update(Voucher)
+            .where(
+                Voucher.id == voucher_id,
+                Voucher.is_active.is_(True),
+                Voucher.used_count < Voucher.usage_limit,
+            )
+            .values(used_count=Voucher.used_count + 1)
+        )
+        result = await self._session.execute(stmt)
+        await self._session.commit()
+        return (result.rowcount or 0) > 0
 
 
 class LoyaltyAccountRepository(SqlAlchemyRepository[LoyaltyAccount]):

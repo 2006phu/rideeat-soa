@@ -14,8 +14,9 @@ for _p in (str(_PROJECT_ROOT), str(_SERVICE_DIR)):
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from sqlalchemy import text
 from app.ai_assistant import RideAIAssistant
-from app.models import Ride  # noqa: F401 - register ORM metadata
+from app.models import Ride, RideMessage  # noqa: F401 - register ORM metadata
 from app.routes import router as ride_router
 from app.websocket_manager import RideTrackingWebSocketManager
 from services.common.config import BaseServiceSettings
@@ -42,6 +43,15 @@ async def lifespan(app: FastAPI):
     """Initialize and tear down DB, Kafka Event Bus, HTTP Clients, WebSocket Manager, and AI Assistant."""
     db_manager = DatabaseManager(database_url=settings.DATABASE_URL, echo=False)
     await db_manager.create_tables()
+    async with db_manager.engine.begin() as conn:
+        for col_sql in (
+            "ALTER TABLE rides ADD COLUMN IF NOT EXISTS customer_lat DOUBLE PRECISION",
+            "ALTER TABLE rides ADD COLUMN IF NOT EXISTS customer_lng DOUBLE PRECISION",
+        ):
+            try:
+                await conn.execute(text(col_sql))
+            except Exception:
+                pass
 
     event_bus = KafkaEventBus(
         bootstrap_servers=settings.KAFKA_BOOTSTRAP_SERVERS,

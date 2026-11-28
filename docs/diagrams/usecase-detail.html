@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RideEat · Sơ đồ Use Case Chi tiết Đặt xe &amp; Giao đồ ăn (UML 2.5)</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: #f5f5f2;
+    color: #0f172a;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page {
+    max-width: 1620px;
+    margin: 0 auto;
+    padding: 20px 24px;
+  }
+  .diagram-container {
+    width: 100%;
+    overflow-x: auto;
+    background: #ffffff;
+    border: 1px solid #d4d4d8;
+    border-radius: 10px;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  }
+  svg {
+    width: 100%;
+    min-width: 1560px;
+    display: block;
+    font-family: 'Inter', system-ui, sans-serif;
+  }
+  @media print {
+    body { background: #ffffff; }
+    .page { padding: 0; max-width: none; }
+    .diagram-container { overflow-x: visible; border: none; box-shadow: none; }
+    svg { min-width: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="diagram-container">
+    <svg viewBox="0 0 1560 1168" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="uc-detail-title uc-detail-desc">
+      <title id="uc-detail-title">RideEat — Sơ đồ Use Case Chi tiết Đặt xe &amp; Giao đồ ăn (UML 2.5)</title>
+      <desc id="uc-detail-desc">Sơ đồ Use Case chi tiết đơn sắc phân loại Primary Actors bên trái, Supporting Actors bên phải và Offstage Actors bên dưới.</desc>
+
+      <defs>
+        <marker id="uc-dt-dep" viewBox="0 0 12 10" refX="11" refY="5" markerWidth="10" markerHeight="9" orient="auto">
+          <path d="M 1,1 L 11,5 L 1,9" fill="none" stroke="#1e293b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </marker>
+      </defs>
+
+      <!-- Canvas Background -->
+      <rect x="0" y="0" width="1560" height="1168" fill="#ffffff"/>
+
+      <!-- Minimal Title -->
+      <text x="762" y="46" text-anchor="middle" font-size="19" font-weight="700" fill="#0f172a">Sơ đồ Use Case Chi tiết — Nghiệp vụ Đặt xe &amp; Giao đồ ăn</text>
+
+      <!-- System Boundary -->
+      <rect x="270" y="76" width="985" height="978" rx="4" fill="#ffffff" stroke="#1e293b" stroke-width="1.8"/>
+      <rect x="270" y="76" width="985" height="32" fill="#f8fafc" stroke="#1e293b" stroke-width="1.5"/>
+      <text x="762" y="97" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0f172a">RideEat — Hệ thống Vận hành Đặt xe &amp; Giao đồ ăn</text>
+
+      <!-- ================================================================
+           PRIMARY ACTORS (LEFT — MONOCHROME + EXPLICIT STEREOTYPE)
+           ================================================================ -->
+      <g id="dt-actor-customer" transform="translate(128, 305)">
+        <text x="0" y="-19" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#475569">&laquo;primary actor&raquo;</text>
+        <circle cx="0" cy="0" r="11" fill="#ffffff" stroke="#1e293b" stroke-width="1.7"/>
+        <line x1="0" y1="11" x2="0" y2="39" stroke="#1e293b" stroke-width="1.7"/>
+        <line x1="-16" y1="21" x2="16" y2="21" stroke="#1e293b" stroke-width="1.7"/>
+        <line x1="0" y1="39" x2="-13" y2="60" stroke="#1e293b" stroke-width="1.7"/>
+        <line x1="0" y1="39" x2="13" y2="60" stroke="#1e293b" stroke-width="1.7"/>
+        <text x="0" y="79" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0f172a">Khách hàng</text>
+      </g>
+
+      <g id="dt-actor-driver" transform="translate(128, 695)">
+        <text x="0" y="-19" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#475569">&laquo;primary actor&raquo;</text>
+        <circle cx="0" cy="0" r="11" fill="#ffffff" stroke="#1e293b" stroke-width="1.7"/>
+        <line x1="0" y1="11" x2="0" y2="39" stroke="#1e293b" stroke-width="1.7"/>
+        <line x1="-16" y1="21" x2="16" y2="21" stroke="#1e293b" stroke-width="1.7"/>
+        <line x1="0" y1="39" x2="-13" y2="60" stroke="#1e293b" stroke-width="1.7"/>
+        <line x1="0" y1="39" x2="13" y2="60" stroke="#1e293b" stroke-width="1.7"/>
+        <text x="0" y="79" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0f172a">Tài xế đối tác</text>
+      </g>
+
+      <g id="dt-actor-merchant" transform="translate(128, 915)">
+        <text x="0" y="-19" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#475569">&laquo;primary actor&raquo;</text>
+        <circle cx="0" cy="0" r="11" fill="#ffffff" stroke="#1e293b" stroke-width="1.7"/>
+        <line x1="0" y1="11" x2="0" y2="39" stroke="#1e293b" stroke-width="1.7"/>
+        <line x1="-16" y1="21" x2="16" y2="21" stroke="#1e293b" stroke-width="1.7"/>
+        <line x1="0" y1="39" x2="-13" y2="60" stroke="#1e293b" stroke-width="1.7"/>
+        <line x1="0" y1="39" x2="13" y2="60" stroke="#1e293b" stroke-width="1.7"/>
+        <text x="0" y="79" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0f172a">Chủ quán ăn</text>
+      </g>
+
+      <!-- ================================================================
+           SECONDARY ACTORS (RIGHT — MONOCHROME + EXPLICIT STEREOTYPE)
+           ================================================================ -->
+      <g id="dt-actor-osrm" transform="translate(1412, 138)">
+        <text x="0" y="-19" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#475569">&laquo;supporting &middot; system&raquo;</text>
+        <circle cx="0" cy="0" r="11" fill="#ffffff" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="0" y1="11" x2="0" y2="39" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="-16" y1="21" x2="16" y2="21" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="0" y1="39" x2="-13" y2="60" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="0" y1="39" x2="13" y2="60" stroke="#1e293b" stroke-width="1.6"/>
+        <text x="0" y="78" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">Dịch vụ Bản đồ</text>
+        <text x="0" y="94" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">&amp; Định vị OSRM</text>
+      </g>
+
+      <g id="dt-actor-payment" transform="translate(1412, 316)">
+        <text x="0" y="-19" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#475569">&laquo;supporting &middot; system&raquo;</text>
+        <circle cx="0" cy="0" r="11" fill="#ffffff" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="0" y1="11" x2="0" y2="39" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="-16" y1="21" x2="16" y2="21" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="0" y1="39" x2="-13" y2="60" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="0" y1="39" x2="13" y2="60" stroke="#1e293b" stroke-width="1.6"/>
+        <text x="0" y="78" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">Cổng thanh toán</text>
+        <text x="0" y="94" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">VNPay / MoMo</text>
+      </g>
+
+      <g id="dt-actor-notify" transform="translate(1412, 745)">
+        <text x="0" y="-19" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10" fill="#475569">&laquo;supporting &middot; system&raquo;</text>
+        <circle cx="0" cy="0" r="11" fill="#ffffff" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="0" y1="11" x2="0" y2="39" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="-16" y1="21" x2="16" y2="21" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="0" y1="39" x2="-13" y2="60" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="0" y1="39" x2="13" y2="60" stroke="#1e293b" stroke-width="1.6"/>
+        <text x="0" y="78" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">Dịch vụ Thông báo</text>
+        <text x="0" y="94" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">&amp; Thời gian thực</text>
+      </g>
+
+      <!-- ================================================================
+           ACTOR <-> USE CASE ASSOCIATIONS (PLAIN SOLID MONOCHROME LINES)
+           ================================================================ -->
+      <line x1="154" y1="322" x2="352" y2="225" stroke="#1e293b" stroke-width="1.35"/>
+      <line x1="154" y1="335" x2="352" y2="375" stroke="#1e293b" stroke-width="1.35"/>
+      <line x1="154" y1="346" x2="352" y2="452" stroke="#1e293b" stroke-width="1.35"/>
+      <line x1="154" y1="358" x2="352" y2="554" stroke="#1e293b" stroke-width="1.35"/>
+
+      <line x1="154" y1="704" x2="352" y2="564" stroke="#1e293b" stroke-width="1.35"/>
+      <line x1="154" y1="718" x2="352" y2="665" stroke="#1e293b" stroke-width="1.35"/>
+      <line x1="154" y1="730" x2="352" y2="758" stroke="#1e293b" stroke-width="1.35"/>
+      <line x1="154" y1="742" x2="352" y2="828" stroke="#1e293b" stroke-width="1.35"/>
+
+      <line x1="154" y1="936" x2="352" y2="914" stroke="#1e293b" stroke-width="1.35"/>
+      <line x1="154" y1="948" x2="352" y2="992" stroke="#1e293b" stroke-width="1.35"/>
+
+      <line x1="1182" y1="162" x2="1384" y2="162" stroke="#1e293b" stroke-width="1.35"/>
+      <line x1="1182" y1="336" x2="1384" y2="336" stroke="#1e293b" stroke-width="1.35"/>
+      <line x1="1182" y1="758" x2="1384" y2="764" stroke="#1e293b" stroke-width="1.35"/>
+      <line x1="1182" y1="965" x2="1384" y2="782" stroke="#1e293b" stroke-width="1.35"/>
+
+      <!-- ================================================================
+           UML <<include>> & <<extend>> DEPENDENCIES
+           ================================================================ -->
+      <line x1="490" y1="158" x2="490" y2="188" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="4,3" marker-end="url(#uc-dt-dep)"/>
+      <rect x="498" y="164" width="66" height="16" fill="#ffffff"/>
+      <text x="531" y="176" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10.5" font-weight="600" fill="#0f172a">&laquo;extend&raquo;</text>
+
+      <line x1="658" y1="146" x2="588" y2="196" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="5,4" marker-end="url(#uc-dt-dep)"/>
+      <rect x="598" y="160" width="66" height="16" fill="#ffffff"/>
+      <text x="631" y="172" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10.5" font-weight="600" fill="#0f172a">&laquo;extend&raquo;</text>
+
+      <line x1="628" y1="215" x2="900" y2="168" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="5,4" marker-end="url(#uc-dt-dep)"/>
+      <rect x="740" y="180" width="84" height="18" fill="#ffffff"/>
+      <text x="782" y="192" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="600" fill="#0f172a">&laquo;include&raquo;</text>
+
+      <line x1="686" y1="316" x2="594" y2="254" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="5,4" marker-end="url(#uc-dt-dep)"/>
+      <rect x="618" y="274" width="68" height="17" fill="#ffffff"/>
+      <text x="652" y="286" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10.5" font-weight="600" fill="#0f172a">&laquo;extend&raquo;</text>
+
+      <line x1="686" y1="354" x2="594" y2="424" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="5,4" marker-end="url(#uc-dt-dep)"/>
+      <rect x="618" y="382" width="68" height="17" fill="#ffffff"/>
+      <text x="652" y="394" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10.5" font-weight="600" fill="#0f172a">&laquo;extend&raquo;</text>
+
+      <line x1="628" y1="236" x2="914" y2="314" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="5,4" marker-end="url(#uc-dt-dep)"/>
+      <rect x="744" y="264" width="84" height="18" fill="#ffffff"/>
+      <text x="786" y="276" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="600" fill="#0f172a">&laquo;include&raquo;</text>
+
+      <line x1="628" y1="438" x2="914" y2="358" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="5,4" marker-end="url(#uc-dt-dep)"/>
+      <rect x="744" y="388" width="84" height="18" fill="#ffffff"/>
+      <text x="786" y="400" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="600" fill="#0f172a">&laquo;include&raquo;</text>
+
+      <line x1="636" y1="452" x2="896" y2="452" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="5,4" marker-end="url(#uc-dt-dep)"/>
+      <rect x="726" y="440" width="84" height="18" fill="#ffffff"/>
+      <text x="768" y="452" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="600" fill="#0f172a">&laquo;include&raquo;</text>
+
+      <line x1="896" y1="522" x2="626" y2="472" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="5,4" marker-end="url(#uc-dt-dep)"/>
+      <rect x="734" y="488" width="76" height="17" fill="#ffffff"/>
+      <text x="772" y="500" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10.5" font-weight="600" fill="#0f172a">&laquo;extend&raquo;</text>
+
+      <line x1="490" y1="635" x2="490" y2="590" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="4,3" marker-end="url(#uc-dt-dep)"/>
+      <rect x="498" y="602" width="80" height="16" fill="#ffffff"/>
+      <text x="538" y="614" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10.5" font-weight="600" fill="#0f172a">&laquo;include&raquo;</text>
+
+      <line x1="668" y1="665" x2="634" y2="665" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="4,3" marker-end="url(#uc-dt-dep)"/>
+      <rect x="632" y="638" width="60" height="16" fill="#ffffff"/>
+      <text x="662" y="650" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="10.5" font-weight="600" fill="#0f172a">&laquo;extend&raquo;</text>
+
+      <line x1="628" y1="678" x2="908" y2="742" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="5,4" marker-end="url(#uc-dt-dep)"/>
+      <rect x="726" y="700" width="84" height="18" fill="#ffffff"/>
+      <text x="768" y="712" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="600" fill="#0f172a">&laquo;include&raquo;</text>
+
+      <line x1="636" y1="758" x2="896" y2="758" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="5,4" marker-end="url(#uc-dt-dep)"/>
+      <rect x="726" y="746" width="84" height="18" fill="#ffffff"/>
+      <text x="768" y="758" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="600" fill="#0f172a">&laquo;include&raquo;</text>
+
+      <line x1="626" y1="820" x2="908" y2="774" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="5,4" marker-end="url(#uc-dt-dep)"/>
+      <rect x="726" y="788" width="84" height="18" fill="#ffffff"/>
+      <text x="768" y="800" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="600" fill="#0f172a">&laquo;include&raquo;</text>
+
+      <line x1="636" y1="986" x2="896" y2="968" stroke="#1e293b" stroke-width="1.35" stroke-dasharray="5,4" marker-end="url(#uc-dt-dep)"/>
+      <rect x="726" y="968" width="84" height="18" fill="#ffffff"/>
+      <text x="768" y="980" text-anchor="middle" font-family="'IBM Plex Mono', monospace" font-size="11" font-weight="600" fill="#0f172a">&laquo;include&raquo;</text>
+
+      <!-- ================================================================
+           USE CASE OVALS (CLASSIC MONOCHROME WHITE FILL / SLATE STROKE)
+           ================================================================ -->
+      <g>
+        <ellipse cx="490" cy="134" rx="126" ry="24" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="490" y="139" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">Hủy chuyến trước khi đón</text>
+      </g>
+
+      <g>
+        <ellipse cx="775" cy="134" rx="124" ry="24" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="775" y="139" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">Chia sẻ hành trình trực tiếp</text>
+      </g>
+
+      <g>
+        <ellipse cx="490" cy="225" rx="146" ry="37" fill="#ffffff" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="358" y1="227" x2="622" y2="227" stroke="#cbd5e1" stroke-width="1"/>
+        <text x="490" y="218" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">Đặt chuyến xe</text>
+        <text x="490" y="242" text-anchor="middle" font-size="10.5" fill="#475569">extension points: Hủy, Chia sẻ, Ưu đãi</text>
+      </g>
+
+      <g>
+        <ellipse cx="1040" cy="162" rx="142" ry="28" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="1040" y="167" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Chọn điểm đón &amp; ước tính cước</text>
+      </g>
+
+      <g>
+        <ellipse cx="775" cy="335" rx="112" ry="23" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="775" y="340" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">Áp dụng mã ưu đãi</text>
+      </g>
+
+      <g>
+        <ellipse cx="1040" cy="336" rx="142" ry="28" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="1040" y="341" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Thanh toán giao dịch</text>
+      </g>
+
+      <g>
+        <ellipse cx="490" cy="375" rx="138" ry="25" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="490" y="380" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Tìm quán ăn &amp; xem thực đơn</text>
+      </g>
+
+      <g>
+        <ellipse cx="490" cy="452" rx="146" ry="37" fill="#ffffff" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="358" y1="454" x2="622" y2="454" stroke="#cbd5e1" stroke-width="1"/>
+        <text x="490" y="445" text-anchor="middle" font-size="14" font-weight="600" fill="#0f172a">Đặt đơn đồ ăn</text>
+        <text x="490" y="469" text-anchor="middle" font-size="10.5" fill="#475569">extension points: Ưu đãi, Ghi chú món</text>
+      </g>
+
+      <g>
+        <ellipse cx="1040" cy="452" rx="142" ry="26" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="1040" y="457" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Quản lý giỏ hàng món ăn</text>
+      </g>
+
+      <g>
+        <ellipse cx="1040" cy="526" rx="142" ry="25" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="1040" y="531" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">Thêm ghi chú món &amp; giao hàng</text>
+      </g>
+
+      <g>
+        <ellipse cx="490" cy="558" rx="142" ry="28" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="490" y="563" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Theo dõi vị trí &amp; hành trình</text>
+      </g>
+
+      <g>
+        <ellipse cx="490" cy="665" rx="144" ry="34" fill="#ffffff" stroke="#1e293b" stroke-width="1.6"/>
+        <line x1="360" y1="667" x2="620" y2="667" stroke="#cbd5e1" stroke-width="1"/>
+        <text x="490" y="658" text-anchor="middle" font-size="13.5" font-weight="600" fill="#0f172a">Nhận &amp; thực hiện cuốc xe</text>
+        <text x="490" y="681" text-anchor="middle" font-size="10.5" fill="#475569">extension points: Xác thực OTP</text>
+      </g>
+
+      <g>
+        <ellipse cx="785" cy="665" rx="116" ry="24" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="785" y="670" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0f172a">Xác thực mã OTP lên xe</text>
+      </g>
+
+      <g>
+        <ellipse cx="490" cy="758" rx="144" ry="28" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="490" y="763" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Nhận &amp; giao đơn đồ ăn</text>
+      </g>
+
+      <g>
+        <ellipse cx="490" cy="830" rx="144" ry="26" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="490" y="835" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Hoàn tất chuyến &amp; nhận thu nhập</text>
+      </g>
+
+      <g>
+        <ellipse cx="1040" cy="758" rx="142" ry="28" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="1040" y="763" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Cập nhật trạng thái &amp; thông báo</text>
+      </g>
+
+      <g>
+        <ellipse cx="490" cy="914" rx="144" ry="25" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="490" y="919" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Quản lý thực đơn &amp; mở bán</text>
+      </g>
+
+      <g>
+        <ellipse cx="490" cy="992" rx="144" ry="27" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="490" y="997" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Xác nhận &amp; chuẩn bị đơn ăn</text>
+      </g>
+
+      <g>
+        <ellipse cx="1040" cy="965" rx="142" ry="27" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+        <text x="1040" y="970" text-anchor="middle" font-size="13" font-weight="600" fill="#0f172a">Điều phối tài xế giao món</text>
+      </g>
+
+      <!-- Actor Classification Note (Primary / Supporting / Offstage Stakeholders - Not Wired) -->
+      <g transform="translate(270, 1068)">
+        <rect x="0" y="0" width="985" height="82" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+        <text x="16" y="23" font-size="12" fill="#0f172a"><tspan font-weight="700">&#x2022; Primary Actors (Left):</tspan> Khách hàng, Tài xế đối tác, Chủ quán ăn — trực tiếp khởi tạo các giao dịch Đặt xe &amp; Giao đồ ăn.</text>
+        <text x="16" y="45" font-size="12" fill="#0f172a"><tspan font-weight="700">&#x2022; Supporting Actors (Right):</tspan> Dịch vụ Bản đồ &amp; Định vị OSRM, Cổng thanh toán VNPay / MoMo, Dịch vụ Thông báo qua Association nét liền.</text>
+        <text x="16" y="67" font-size="12" fill="#0f172a"><tspan font-weight="700">&#x2022; Offstage Actors (Stakeholders, not wired on diagram):</tspan> Cơ quan Thuế (VAT 8%), Sở GTVT, Bộ phận Kiểm toán Tài chính (an toàn số dư ví, chống double-pay, audit log).</text>
+      </g>
+    </svg>
+  </div>
+</div>
+</body>
+</html>

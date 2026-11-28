@@ -43,7 +43,7 @@ services:
       - rideeat-net
 
   kafka:
-    image: bitnami/kafka:3.6
+    image: bitnamilegacy/kafka:3.6
     container_name: rideeat-kafka
     restart: unless-stopped
     ports:
@@ -58,6 +58,11 @@ services:
       - KAFKA_CFG_CONTROLLER_LISTENER_NAMES=CONTROLLER
       - KAFKA_CFG_INTER_BROKER_LISTENER_NAME=PLAINTEXT
       - KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE=true
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/9092'"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     volumes:
       - kafka_data:/bitnami/kafka
     networks:
@@ -77,7 +82,8 @@ services:
     environment:
       - SERVICE_NAME=auth-service
       - SERVICE_PORT=8001
-      - DATABASE_URL=postgresql://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
+      - DB_SCHEMA=auth_schema
+      - DATABASE_URL=postgresql+asyncpg://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
@@ -88,6 +94,8 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     networks:
       - rideeat-net
@@ -103,14 +111,18 @@ services:
     environment:
       - SERVICE_NAME=user-service
       - SERVICE_PORT=8002
-      - DATABASE_URL=postgresql://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
+      - DB_SCHEMA=user_schema
+      - DATABASE_URL=postgresql+asyncpg://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
       - AUTH_SERVICE_URL=http://auth-service:8001
     depends_on:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     networks:
       - rideeat-net
@@ -126,9 +138,11 @@ services:
     environment:
       - SERVICE_NAME=ride-service
       - SERVICE_PORT=8003
-      - DATABASE_URL=postgresql://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
+      - DB_SCHEMA=ride_schema
+      - DATABASE_URL=postgresql+asyncpg://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
       - MAP_SERVICE_URL=http://map-service:8005
       - PAYMENT_SERVICE_URL=http://payment-service:8006
       - PROMO_SERVICE_URL=http://promo-service:8008
@@ -136,6 +150,8 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     networks:
       - rideeat-net
@@ -151,9 +167,11 @@ services:
     environment:
       - SERVICE_NAME=food-service
       - SERVICE_PORT=8004
-      - DATABASE_URL=postgresql://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
+      - DB_SCHEMA=food_schema
+      - DATABASE_URL=postgresql+asyncpg://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
       - MAP_SERVICE_URL=http://map-service:8005
       - PAYMENT_SERVICE_URL=http://payment-service:8006
       - PROMO_SERVICE_URL=http://promo-service:8008
@@ -161,6 +179,8 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     networks:
       - rideeat-net
@@ -178,6 +198,7 @@ services:
       - SERVICE_PORT=8005
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
     depends_on:
       redis:
         condition: service_healthy
@@ -195,13 +216,17 @@ services:
     environment:
       - SERVICE_NAME=payment-service
       - SERVICE_PORT=8006
-      - DATABASE_URL=postgresql://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
+      - DB_SCHEMA=payment_schema
+      - DATABASE_URL=postgresql+asyncpg://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     networks:
       - rideeat-net
@@ -217,11 +242,17 @@ services:
     environment:
       - SERVICE_NAME=rating-service
       - SERVICE_PORT=8007
-      - DATABASE_URL=postgresql://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
+      - DB_SCHEMA=rating_schema
+      - DATABASE_URL=postgresql+asyncpg://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     networks:
       - rideeat-net
@@ -237,13 +268,17 @@ services:
     environment:
       - SERVICE_NAME=promo-service
       - SERVICE_PORT=8008
-      - DATABASE_URL=postgresql://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
+      - DB_SCHEMA=promo_schema
+      - DATABASE_URL=postgresql+asyncpg://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     networks:
       - rideeat-net
@@ -259,14 +294,20 @@ services:
     environment:
       - SERVICE_NAME=notification-service
       - SERVICE_PORT=8009
-      - DATABASE_URL=postgresql://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
+      - DB_SCHEMA=notification_schema
+      - DATABASE_URL=postgresql+asyncpg://rideeat:rideeat_secret_pwd@postgres:5432/rideeat_db
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
       - FIREBASE_CREDENTIALS_PATH=/app/config/firebase/serviceAccountKey.json
     volumes:
       - ./config/firebase:/app/config/firebase:ro
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
     networks:
       - rideeat-net
@@ -306,6 +347,7 @@ services:
     environment:
       - VITE_API_BASE_URL=http://localhost:8080
       - VITE_WS_BASE_URL=ws://localhost:8080
+      - VITE_FIREBASE_API_KEY=${VITE_FIREBASE_API_KEY:-}
     depends_on:
       - api-gateway
     networks:
@@ -342,6 +384,8 @@ services:
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana-dashboard.json:/var/lib/grafana/dashboards/grafana-dashboard.json:ro
     depends_on:
       - prometheus
     networks:
