@@ -528,6 +528,66 @@
           }
         },
         {
+          "name": "Create Food Order & Customer Cancels While Unclaimed",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Temporary order created as pending', function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "  const ord = pm.response.json();",
+                  "  pm.expect(ord.status).to.eql('pending');",
+                  "  pm.collectionVariables.set('cancelOrderId', ord.id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"restaurant_id\": \"{{restaurantId}}\",\n  \"items\": [\n    {\n      \"menu_item_id\": \"{{menuItemId}}\",\n      \"name\": \"Pho Bo Tai Lan Dac Biet\",\n      \"price\": 65000,\n      \"quantity\": 1\n    }\n  ],\n  \"delivery_address\": \"Cho Ben Thanh, Quan 1, TP.HCM\",\n  \"delivery_lat\": 10.7726,\n  \"delivery_lng\": 106.6980,\n  \"payment_method\": \"wallet\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/food/orders", "host": ["{{baseUrl}}"], "path": ["api", "food", "orders"] }
+          }
+        },
+        {
+          "name": "Customer Cancels Unclaimed Pending Order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Customer cancels unclaimed order -> cancelled', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('cancelled');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Khach hang huy truoc khi Quan & Tai xe nhan\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/food/orders/{{cancelOrderId}}/cancel", "host": ["{{baseUrl}}"], "path": ["api", "food", "orders", "{{cancelOrderId}}", "cancel"] }
+          }
+        },
+        {
           "name": "Create Food Order (Pending)",
           "event": [
             {

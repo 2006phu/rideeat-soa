@@ -207,10 +207,10 @@ const RIDE_STATE_LABELS = {
 
 const FOOD_STATES = ['CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'];
 const FOOD_STATE_LABELS = {
-  PENDING: 'Chờ Quán & Tài xế nhận',
-  CONFIRMED: 'Quán & Tài xế nhận đơn',
-  PREPARING: 'Bếp đang làm món',
-  READY: 'Bếp làm xong • Chờ lấy',
+  PENDING: 'Chờ Quán & Tài xế',
+  CONFIRMED: 'Quán đã xác nhận',
+  PREPARING: 'Đã làm món xong',
+  READY: 'Đã làm món xong',
   DELIVERING: 'Tài xế đang giao',
   DELIVERED: 'Đã giao xong',
   CANCELLED: 'Đã hủy'
@@ -2014,13 +2014,30 @@ Quy tắc giao tiếp:
       setActiveFoodOrder((curr) => {
         if (!curr || curr.order_id !== evt.orderId) return curr;
         const resolved = evt.nextStatus || curr.state;
+        const nextBackendStatus =
+          evt.nextStatus === 'CANCELLED'
+            ? 'cancelled'
+            : evt.nextStatus === 'DELIVERED'
+            ? 'completed'
+            : evt.nextStatus === 'DELIVERING'
+            ? 'delivering'
+            : evt.nextStatus === 'PREPARING'
+            ? 'preparing'
+            : evt.nextStatus === 'CONFIRMED'
+            ? 'confirmed'
+            : curr.backendStatus;
         return {
           ...curr,
           state: resolved,
           status: resolved,
+          backendStatus: nextBackendStatus,
+          cancelReason: evt.cancelReason || curr.cancelReason,
           shipper: evt.shipper || curr.shipper || null
         };
       });
+      if (evt.nextStatus === 'CANCELLED') {
+        setIncomingFoodOffer((curr) => (curr?.orderId === evt.orderId ? null : curr));
+      }
       setMerchantOrders((prev) =>
         prev.map((o) => {
           if (o.orderId !== evt.orderId) return o;
@@ -2577,14 +2594,29 @@ Quy tắc giao tiếp:
       try {
         const res = await apiRegistry.food.getOrderById(activeFoodOrder.order_id);
         if (cancelled || res?._mode !== 'LIVE_BACKEND' || !res?.status) return;
-        const mapped = mapStatus(res.status);
+        const rawStatus = String(res.status || 'pending').toLowerCase();
+        const mapped = mapStatus(rawStatus);
         setActiveFoodOrder((curr) => {
           if (!curr || curr.order_id !== activeFoodOrder.order_id) return curr;
           const shipper = res.driver_id
             ? curr.shipper || { name: `Tài xế (${res.driver_id.slice(0, 8)})`, plate: '59-X3 888.99' }
             : curr.shipper;
-          if (curr.state === mapped && Boolean(shipper) === Boolean(curr.shipper) && !res.cancel_reason) return curr;
-          return { ...curr, state: mapped, status: mapped, shipper, cancelReason: res.cancel_reason || curr.cancelReason };
+          if (
+            curr.state === mapped &&
+            curr.backendStatus === rawStatus &&
+            Boolean(shipper) === Boolean(curr.shipper) &&
+            !res.cancel_reason
+          ) {
+            return curr;
+          }
+          return {
+            ...curr,
+            state: mapped,
+            status: mapped,
+            backendStatus: rawStatus,
+            shipper,
+            cancelReason: res.cancel_reason || curr.cancelReason
+          };
         });
       } catch (_) {}
     };
@@ -4027,6 +4059,8 @@ Quy tắc giao tiếp:
     setTransactions((prev) => [{ ...payRes, type: 'DEBIT' }, ...prev]);
     setActiveFoodOrder({
       ...orderRes,
+      backendStatus: 'pending',
+      paymentMethod,
       restaurantName: selectedRestaurant?.name,
       items: [...cart],
       total: foodFinalTotal,
@@ -4088,6 +4122,48 @@ Quy tắc giao tiếp:
         isPlacingFoodOrderRef.current = false;
       }, 800);
     }
+  };
+
+  const handleCancelFoodOrder = async () => {
+    if (!activeFoodOrder?.order_id) return;
+    if ((activeFoodOrder.backendStatus || 'pending') !== 'pending' || activeFoodOrder.shipper) {
+      alert('Không thể hủy đơn vì Quán hoặc Tài xế đã nhận đơn.');
+      return;
+    }
+    const reason = 'Khách hàng hủy đơn trước khi Quán & Tài xế nhận';
+    if (activeFoodOrder.fromBackend || !isSimulationMode) {
+      try {
+        await apiRegistry.food.cancelFoodOrder(activeFoodOrder.order_id, reason);
+      } catch (err) {
+        alert(`⚠️ Không thể hủy đơn: ${err?.message || 'Quán hoặc Tài xế vừa nhận đơn này.'}`);
+        return;
+      }
+    }
+    if ((activeFoodOrder.paymentMethod || paymentMethod) === 'WALLET' && activeFoodOrder.total > 0) {
+      setWalletBalance((prev) => prev + activeFoodOrder.total);
+      setTransactions((prev) => [
+        {
+          transaction_id: `TXN-REFUND-${Date.now().toString().slice(-6)}`,
+          invoice_number: `INV-REF-${Math.floor(1000 + Math.random() * 9000)}`,
+          amount: activeFoodOrder.total,
+          type: 'CREDIT',
+          method: 'WALLET',
+          description: `Hoàn tiền hủy đơn #${String(activeFoodOrder.order_id).slice(0, 8).toUpperCase()}`,
+          timestamp: new Date().toLocaleTimeString('vi-VN')
+        },
+        ...prev
+      ]);
+    }
+    setActiveFoodOrder((curr) =>
+      curr
+        ? { ...curr, state: 'CANCELLED', status: 'CANCELLED', backendStatus: 'cancelled', cancelReason: reason }
+        : curr
+    );
+    soaEventBus.publish('FOOD_ORDER_STATE_CHANGED', {
+      orderId: activeFoodOrder.order_id,
+      nextStatus: 'CANCELLED',
+      cancelReason: reason
+    });
   };
 
   const handleTopUpWallet = (amount) => {
@@ -5380,9 +5456,35 @@ Quy tắc giao tiếp:
                 }}
               >
                 <span style={{ fontSize: '0.84rem', fontWeight: 700, color: themeMode === 'dark' ? '#6ee7b7' : '#166534' }}>
-                  Đơn #{String(activeFoodOrder.order_id).slice(0, 8).toUpperCase()} • {FOOD_STATE_LABELS[activeFoodOrder.state] || activeFoodOrder.state}
+                  Đơn #{String(activeFoodOrder.order_id).slice(0, 8).toUpperCase()} •{' '}
+                  {activeFoodOrder.backendStatus === 'confirmed'
+                    ? 'Quán đã xác nhận món'
+                    : FOOD_STATE_LABELS[activeFoodOrder.state] || activeFoodOrder.state}
                 </span>
-                <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#00b14f' }}>Theo dõi →</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                  {(activeFoodOrder.backendStatus || 'pending') === 'pending' && !activeFoodOrder.shipper && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCancelFoodOrder();
+                      }}
+                      style={{
+                        border: '1px solid #fecaca',
+                        background: '#fef2f2',
+                        color: '#dc2626',
+                        borderRadius: '999px',
+                        padding: '3px 10px',
+                        fontSize: '0.75rem',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      ✕ Hủy đơn
+                    </button>
+                  )}
+                  <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#00b14f' }}>Theo dõi →</span>
+                </div>
               </div>
             )}
 
@@ -5801,12 +5903,12 @@ Quy tắc giao tiếp:
                         <Radar className="w-3.5 h-3.5 animate-spin" /> Tìm tài xế
                       </span>
                     ) : activeFoodOrder.state === 'PREPARING' ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#ea580c' }}>
-                        <ChefHat className="w-3.5 h-3.5" /> Đang nấu
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#1d4ed8' }}>
+                        <ChefHat className="w-3.5 h-3.5" /> Quán đã làm món xong
                       </span>
                     ) : (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#f59e0b' }}>
-                        <Clock className="w-3.5 h-3.5" /> Đã gửi quán
+                        <Clock className="w-3.5 h-3.5" /> {activeFoodOrder.backendStatus === 'confirmed' ? 'Quán đã xác nhận món' : 'Chờ Quán & Tài xế nhận'}
                       </span>
                     )}
                   </span>
@@ -5822,6 +5924,26 @@ Quy tắc giao tiếp:
                     );
                   })}
                 </div>
+                {(activeFoodOrder.backendStatus || 'pending') === 'pending' &&
+                  !activeFoodOrder.shipper &&
+                  activeFoodOrder.state !== 'CANCELLED' &&
+                  activeFoodOrder.state !== 'DELIVERED' && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={handleCancelFoodOrder}
+                      style={{
+                        width: '100%',
+                        marginTop: '10px',
+                        color: '#dc2626',
+                        borderColor: '#fecaca',
+                        background: '#fef2f2',
+                        fontWeight: 700
+                      }}
+                    >
+                      ✕ Hủy đơn hàng (Quán & Tài xế chưa nhận)
+                    </button>
+                  )}
               </div>
             )}
           </div>
@@ -6323,8 +6445,8 @@ Quy tắc giao tiếp:
                     : activeFoodDelivery.pickedUp
                     ? '🛵 Đang giao tới khách'
                     : activeFoodDelivery.state === 'READY'
-                    ? '🍳 Bếp đang làm / Chờ lấy món'
-                    : '⏳ Đã nhận • Chờ quán xác nhận & nấu'}
+                    ? '📦 Quán đã làm món xong • Đến lấy món'
+                    : '⏳ Đã nhận • Chờ Quán xác nhận & làm món xong'}
                 </span>
               </div>
 
@@ -6387,7 +6509,7 @@ Quy tắc giao tiếp:
                     onClick={handlePickupFoodDelivery}
                   >
                     {activeFoodDelivery.state === 'WAITING_KITCHEN'
-                      ? '⏳ Chờ Quán nhận đơn & bắt đầu làm món...'
+                      ? '⏳ Chờ Quán xác nhận món & làm món xong...'
                       : `Đã lấy món (#${activeFoodDelivery.pickupPin || '5812'}) • Bắt đầu giao`}
                   </button>
                 ) : (
@@ -6723,8 +6845,8 @@ Quy tắc giao tiếp:
                 {[
                   { key: 'ALL', label: `Tất cả (${merchantOrders.filter((o) => o.status !== 'CANCELLED').length})` },
                   { key: 'PENDING', label: `Đơn mới (${merchantOrders.filter((o) => o.status === 'PENDING').length})` },
-                  { key: 'CONFIRMED', label: `Chờ nấu (${merchantOrders.filter((o) => o.status === 'CONFIRMED').length})` },
-                  { key: 'PREPARING', label: `Đang làm món (${merchantOrders.filter((o) => o.status === 'PREPARING' || o.status === 'READY' || o.status === 'READY_FOR_PICKUP').length})` },
+                  { key: 'CONFIRMED', label: `Đã xác nhận (${merchantOrders.filter((o) => o.status === 'CONFIRMED').length})` },
+                  { key: 'PREPARING', label: `Đã làm xong (${merchantOrders.filter((o) => o.status === 'PREPARING' || o.status === 'READY' || o.status === 'READY_FOR_PICKUP').length})` },
                   { key: 'DELIVERING', label: `Đang giao (${merchantOrders.filter((o) => o.status === 'DELIVERING').length})` },
                   { key: 'DELIVERED', label: `Đã giao (${merchantOrders.filter((o) => o.status === 'DELIVERED').length})` },
                   { key: 'CANCELLED', label: `Đã hủy (${merchantOrders.filter((o) => o.status === 'CANCELLED').length})` }
@@ -6795,13 +6917,13 @@ Quy tắc giao tiếp:
                               }}
                             >
                               {isCancelled
-                                ? '✕ Đã tự động hủy'
+                                ? '✕ Đã hủy'
                                 : isPending
-                                ? '🔔 Đơn mới cần nhận'
+                                ? '🔔 Đơn mới cần xác nhận'
                                 : isConfirmed
                                 ? (hasDriver ? '✅ Đủ Quán & Tài xế' : '⏳ Chờ Tài xế cùng nhận')
                                 : isPreparing
-                                ? '🍳 Bếp đang làm món'
+                                ? '📦 Đã làm món xong'
                                 : isDelivering
                                 ? '🛵 Tài xế đang giao'
                                 : '✓ Đã hoàn thành'}
@@ -6852,7 +6974,7 @@ Quy tắc giao tiếp:
                                 style={{ width: '100%', padding: '8px', background: '#f59e0b', borderColor: '#f59e0b' }}
                                 onClick={() => handleUpdateOrderStatus(ord.orderId, 'CONFIRMED')}
                               >
-                                ✓ Nhận đơn
+                                ✓ Xác nhận món
                               </button>
                             )}
                             {isConfirmed && (
@@ -6863,18 +6985,18 @@ Quy tắc giao tiếp:
                                 style={{
                                   width: '100%',
                                   padding: '8px',
-                                  background: hasDriver ? '#3b82f6' : '#94a3b8',
-                                  borderColor: hasDriver ? '#3b82f6' : '#94a3b8',
+                                  background: hasDriver ? '#00b14f' : '#94a3b8',
+                                  borderColor: hasDriver ? '#00b14f' : '#94a3b8',
                                   cursor: hasDriver ? 'pointer' : 'not-allowed'
                                 }}
                                 onClick={() => handleUpdateOrderStatus(ord.orderId, 'PREPARING')}
                               >
-                                {hasDriver ? '🍳 Bắt đầu làm món' : '⏳ Chờ Tài xế cùng nhận đơn trước khi nấu'}
+                                {hasDriver ? '✓ Đã làm món xong' : '⏳ Chờ Tài xế cùng nhận đơn...'}
                               </button>
                             )}
                             {isPreparing && (
                               <div style={{ textAlign: 'center', padding: '8px', background: '#eff6ff', borderRadius: '8px', fontSize: '0.82rem', color: '#1d4ed8', fontWeight: 700, border: '1px solid #bfdbfe' }}>
-                                🍳 Bếp đang làm món • Tài xế {ord.shipper?.name || ''} đang tới lấy
+                                📦 Đã làm món xong • Chờ Tài xế {ord.shipper?.name || ''} đến lấy món
                               </div>
                             )}
                             {isDelivering && (

@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Query, Request, WebSocket, WebSocketDisconnect, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models import FoodOrderStatus
 from app.repositories import FoodOrderRepository, MenuItemRepository, RestaurantRepository
 from app.schemas import (
     AssignDriverRequest,
@@ -20,7 +21,7 @@ from app.schemas import (
     UpdateMenuItemRequest,
 )
 from app.service import FoodApplicationService
-from services.common.exceptions import ForbiddenAccessException
+from services.common.exceptions import BusinessRuleViolationException, ForbiddenAccessException
 from services.common.security.firebase_auth import CurrentUser, RequireRole, UserRole, get_current_user
 
 router = APIRouter(tags=["Food & Restaurants"])
@@ -335,6 +336,10 @@ async def cancel_food_order(
         and existing.driver_id != current_user.uid
     ):
         raise ForbiddenAccessException("Only the customer, restaurant, or assigned driver can cancel this order.")
+    if current_user.role == UserRole.CUSTOMER and (
+        existing.status != FoodOrderStatus.PENDING.value or existing.driver_id
+    ):
+        raise BusinessRuleViolationException("Không thể hủy đơn vì Quán hoặc Tài xế đã nhận đơn.")
     reason = payload.reason if payload else "Cancelled by customer"
     order = await service.cancel_order(order_id=order_id, reason=reason)
     return FoodOrderResponse.model_validate(order)

@@ -1669,6 +1669,18 @@ export class FoodApiService extends BaseApiClient {
     );
   }
 
+  async cancelFoodOrder(orderId, reason = 'Khách hàng hủy đơn trước khi Quán & Tài xế nhận') {
+    return this.request(
+      `/orders/${encodeURIComponent(orderId)}/cancel`,
+      {
+        method: 'POST',
+        strict: true,
+        body: JSON.stringify({ reason })
+      },
+      () => ({ id: orderId, status: 'cancelled', cancel_reason: reason })
+    );
+  }
+
   async addMenuItem(restaurantId, { name, description = '', price, category = 'Main', imageUrl = null }) {
     return this.request(
       `/restaurants/${encodeURIComponent(restaurantId)}/menu`,
