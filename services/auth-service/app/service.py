@@ -131,15 +131,19 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
         )
 
     async def firebase_oauth_login(self, payload: FirebaseLoginRequest) -> AuthTokenResponse:
-        """Authenticate or auto-provision a user via Firebase OAuth ID token."""
+        """Authenticate or auto-provision a Customer user via Firebase OAuth ID token."""
         fb_uid: Optional[str] = payload.firebase_uid
         email: Optional[str] = payload.email.strip().lower() if payload.email else None
         full_name: Optional[str] = payload.full_name
         role_str: str = payload.role.strip().lower() if payload.role else UserRole.CUSTOMER.value
-        if role_str == UserRole.ADMIN.value:
-            raise ForbiddenAccessException(
-                "Quản trị viên (Admin) không được phép đăng nhập qua Google/Firebase. Vui lòng dùng tài khoản và mật khẩu."
-            )
+
+        def _ensure_customer_only_for_firebase(target_role: str) -> None:
+            if target_role != UserRole.CUSTOMER.value:
+                raise ForbiddenAccessException(
+                    "Chỉ Khách hàng mới được phép đăng nhập qua Google/Firebase. Tài xế, Quán và Admin vui lòng đăng nhập bằng Email & Mật khẩu."
+                )
+
+        _ensure_customer_only_for_firebase(role_str)
 
         if payload.id_token:
             try:
@@ -153,10 +157,7 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
                 if not email and not fb_uid:
                     raise
 
-        if role_str == UserRole.ADMIN.value:
-            raise ForbiddenAccessException(
-                "Quản trị viên (Admin) không được phép đăng nhập qua Google/Firebase. Vui lòng dùng tài khoản và mật khẩu."
-            )
+        _ensure_customer_only_for_firebase(role_str)
 
         if not email and not fb_uid:
             raise BusinessRuleViolationException(
@@ -170,10 +171,6 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
             user = await self.repository.get_by_email(email)
 
         if user is None:
-            if role_str == UserRole.ADMIN.value:
-                raise ForbiddenAccessException(
-                    "Quản trị viên (Admin) không được phép đăng nhập qua Google/Firebase. Vui lòng dùng tài khoản và mật khẩu."
-                )
             generated_uid = fb_uid or f"fb-{uuid.uuid4().hex[:12]}"
             resolved_email = email or f"{generated_uid}@firebase.rideeat.vn"
             user = UserAccount(
@@ -186,7 +183,7 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
                 is_active=True,
                 firebase_uid=generated_uid,
             )
-            user.change_role(role_str)
+            user.change_role(UserRole.CUSTOMER.value)
             user = await self.repository.save(user)
             await self.publish_domain_event(
                 topic="user.registered",
@@ -200,10 +197,7 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
                 source_service="auth-service",
             )
         else:
-            if user.role == UserRole.ADMIN.value:
-                raise ForbiddenAccessException(
-                    "Tài khoản Quản trị viên (Admin) chỉ được đăng nhập bằng Email & Mật khẩu."
-                )
+            _ensure_customer_only_for_firebase(user.role)
             if fb_uid and not user.firebase_uid:
                 user.firebase_uid = fb_uid
                 user = await self.repository.save(user)

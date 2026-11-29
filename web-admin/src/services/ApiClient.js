@@ -455,6 +455,7 @@ export class AuthApiService extends BaseApiClient {
       '/google/exchange',
       {
         method: 'POST',
+        strict: true,
         body: JSON.stringify({
           id_token: idToken || undefined,
           auth_code: code || undefined,

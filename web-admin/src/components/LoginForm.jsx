@@ -384,14 +384,14 @@ const LoginForm = ({
 
         {/* Social Login Buttons Container */}
         <div className="buttons-container">
-          {selectedPresetRole === 'ADMIN' || loginEmail.trim().toLowerCase().includes('admin') ? (
+          {selectedPresetRole !== 'CUSTOMER' ? (
             <div
               style={{
                 padding: '10px 14px',
                 borderRadius: '14px',
-                border: '1px solid #fecaca',
-                background: '#fef2f2',
-                color: '#b91c1c',
+                border: isDark ? '1px solid rgba(248, 113, 113, 0.35)' : '1px solid #fecaca',
+                background: isDark ? 'rgba(127, 29, 29, 0.28)' : '#fef2f2',
+                color: isDark ? '#fca5a5' : '#b91c1c',
                 fontSize: '0.8rem',
                 fontWeight: 600,
                 display: 'flex',
@@ -400,8 +400,12 @@ const LoginForm = ({
                 lineHeight: 1.4,
               }}
             >
-              <ShieldCheck className="w-4 h-4 text-rose-600" style={{ flexShrink: 0 }} />
-              <span>Admin chỉ đăng nhập bằng Email & Mật khẩu.</span>
+              <ShieldCheck className="w-4 h-4 text-rose-500" style={{ flexShrink: 0 }} />
+              <span>
+                {selectedPresetRole === 'ADMIN'
+                  ? 'Admin chỉ đăng nhập bằng Email & Mật khẩu.'
+                  : 'Tài xế & Quán chỉ đăng nhập bằng Email & Mật khẩu (Google/Firebase chỉ dành cho Khách hàng).'}
+              </span>
             </div>
           ) : (
             <div

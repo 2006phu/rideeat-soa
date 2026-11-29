@@ -277,6 +277,42 @@ class TestAuthServiceArchitecture(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(UnauthorizedAccessException):
             self.verifier.verify_token(expired_token)
 
+    async def test_08_google_oauth_blocks_driver_restaurant_admin(self) -> None:
+        """Verifies Google/Firebase OAuth only permits CUSTOMER and blocks DRIVER, RESTAURANT, and ADMIN."""
+        for blocked_role in ("driver", "restaurant", "admin"):
+            token = self.verifier.create_signed_token(
+                uid=f"google-uid-{blocked_role}",
+                email=f"{blocked_role}_oauth@gmail.com",
+                role=blocked_role,
+                name=f"Google {blocked_role}",
+            )
+            with self.assertRaises(ForbiddenAccessException):
+                await self.service.google_oauth_exchange(
+                    GoogleOAuthExchangeRequest(id_token=token, role=blocked_role)
+                )
+
+        # Also block existing driver account even if Google token omits/uses customer role claim
+        existing_driver = UserAccount(
+            id="u-drv-existing",
+            email="partner_driver@gmail.com",
+            phone="0909888777",
+            full_name="Partner Driver",
+            password_hash=UserAccount.hash_password("Password123!"),
+            role="driver",
+            is_active=True,
+        )
+        await self.repo.save(existing_driver)
+        customer_claim_token = self.verifier.create_signed_token(
+            uid="google-uid-existing-drv",
+            email="partner_driver@gmail.com",
+            role="customer",
+            name="Partner Driver",
+        )
+        with self.assertRaises(ForbiddenAccessException):
+            await self.service.google_oauth_exchange(
+                GoogleOAuthExchangeRequest(id_token=customer_claim_token, role="customer")
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1719,24 +1719,28 @@ export default function App() {
 
   const handleGoogleSignIn = async () => {
     setFirebaseError('');
-    if (selectedPresetRole === 'ADMIN' || loginEmail.trim().toLowerCase().includes('admin')) {
-      setFirebaseError('Quản trị viên (Admin) không được phép đăng nhập qua Google. Vui lòng nhập Email & Mật khẩu quản trị.');
+    if (selectedPresetRole !== 'CUSTOMER') {
+      setFirebaseError(
+        selectedPresetRole === 'ADMIN'
+          ? 'Quản trị viên (Admin) không được phép đăng nhập qua Google. Vui lòng nhập Email & Mật khẩu quản trị.'
+          : 'Tài xế và Quán chỉ đăng nhập bằng Email & Mật khẩu đã duyệt. Google/Firebase chỉ dành cho Khách hàng.'
+      );
       return;
     }
     setFirebaseLoading(true);
     try {
       const googleUser = await signInWithGooglePopup();
-      const preset = DEMO_ACCOUNTS[selectedPresetRole] || DEMO_ACCOUNTS.CUSTOMER;
+      const preset = DEMO_ACCOUNTS.CUSTOMER;
 
       // Backend Token Exchange (Verify Firebase ID Token & issue RideEat JWT)
       const authRes = await apiRegistry.auth.googleOAuthExchange({
         idToken: googleUser.idToken,
-        role: selectedPresetRole
+        role: 'CUSTOMER'
       });
 
-      const resolvedRole = String(authRes?.user?.role || preset.role || 'CUSTOMER').toUpperCase();
-      if (resolvedRole === 'ADMIN') {
-        setFirebaseError('Tài khoản Quản trị viên (Admin) chỉ được đăng nhập bằng Email & Mật khẩu.');
+      const resolvedRole = String(authRes?.user?.role || 'CUSTOMER').toUpperCase();
+      if (resolvedRole !== 'CUSTOMER') {
+        setFirebaseError('Tài khoản Tài xế, Quán hoặc Admin chỉ được đăng nhập bằng Email & Mật khẩu.');
         return;
       }
 
