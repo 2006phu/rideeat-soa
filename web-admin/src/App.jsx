@@ -4232,7 +4232,11 @@ Quy tắc giao tiếp:
         />
       </div>
 
-      <div className="app-shell">
+      <div
+        className={`app-shell${
+          currentUser.role === 'DRIVER' || currentUser.role === 'RESTAURANT' ? ' has-bottom-nav' : ''
+        }${activeTab === 'FOOD' && cart.length > 0 ? ' has-floating-cart' : ''}`}
+      >
 
         {/* SCROLL-HIDE HEADER WITH MOTION */}
       <motion.header
@@ -6773,9 +6777,9 @@ Quy tắc giao tiếp:
                             boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
                           }}
                         >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                            <div>
-                              <span style={{ fontWeight: 800, fontSize: '0.94rem', color: 'var(--text-primary)' }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '6px', marginBottom: '8px' }}>
+                            <div style={{ minWidth: 0, maxWidth: '100%' }}>
+                              <span style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-primary)', wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
                                 #{ord.orderId}
                               </span>
                               <span className="price-sub" style={{ marginLeft: '8px' }}>
@@ -6825,7 +6829,7 @@ Quy tắc giao tiếp:
                           </div>
 
                           {/* Shipper & Pickup Pin */}
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem', color: '#64748b', marginBottom: '10px' }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: '#64748b', marginBottom: '10px' }}>
                             <span>
                               Shipper:{' '}
                               {hasDriver ? (
@@ -6981,6 +6985,7 @@ Quy tắc giao tiếp:
                           key={`${dish.restaurantId}-${dish.id}`}
                           style={{
                             display: 'flex',
+                            flexWrap: 'wrap',
                             alignItems: 'center',
                             justifyContent: 'space-between',
                             gap: '10px',
@@ -6991,7 +6996,7 @@ Quy tắc giao tiếp:
                             opacity: isAvailable ? 1 : 0.75
                           }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: '1 1 180px' }}>
                             {dish.image ? (
                               <img
                                 src={dish.image}
