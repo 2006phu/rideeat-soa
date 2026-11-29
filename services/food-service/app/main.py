@@ -1,5 +1,8 @@
 """Main Entrypoint for Food Service (Port 8004)."""
 
+import asyncio
+import contextlib
+import logging
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,7 +21,12 @@ from app.ai_recommender import FoodAIRecommender
 from app.cart_manager import RedisCartManager
 from app.models import FoodOrder, MenuItem, Restaurant  # noqa: F401 - register ORM models
 from app.routes import router as food_router
-from app.service import OrderTrackingWebSocketManager, seed_initial_vietnamese_restaurants
+from app.service import (
+    ORDER_AUTO_CANCEL_MINUTES,
+    OrderTrackingWebSocketManager,
+    expire_stale_food_orders,
+    seed_initial_vietnamese_restaurants,
+)
 from services.common.cache.redis_client import RedisManager
 from services.common.config import BaseServiceSettings
 from services.common.db.base import DatabaseManager
@@ -78,8 +86,33 @@ async def lifespan(app: FastAPI):
     app.state.ws_manager = ws_manager
     app.state.ai_recommender = ai_recommender
 
+    async def _run_expiry_sweep() -> None:
+        async for session in db_manager.get_session():
+            await expire_stale_food_orders(
+                session=session,
+                event_bus=event_bus,
+                ws_manager=ws_manager,
+                max_age_minutes=ORDER_AUTO_CANCEL_MINUTES,
+            )
+            break
+
+    await _run_expiry_sweep()
+
+    async def _auto_cancel_loop() -> None:
+        while True:
+            await asyncio.sleep(30)
+            try:
+                await _run_expiry_sweep()
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Auto-cancel loop error: %s", exc)
+
+    expiry_task = asyncio.create_task(_auto_cancel_loop())
+
     yield
 
+    expiry_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await expiry_task
     await event_bus.stop()
     await redis_manager.close()
     await db_manager.dispose()

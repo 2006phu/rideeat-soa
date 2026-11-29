@@ -1,5 +1,6 @@
 """Food Service Repositories inheriting from Generic SqlAlchemyRepository."""
 
+from datetime import datetime
 from typing import List, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -103,6 +104,19 @@ class FoodOrderRepository(SqlAlchemyRepository[FoodOrder]):
             .order_by(FoodOrder.created_at.desc())
             .offset(skip)
             .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def list_expired_active_orders(self, cutoff: datetime) -> List[FoodOrder]:
+        """List uncompleted food orders (pending/confirmed/preparing) created before cutoff."""
+        stmt = (
+            select(FoodOrder)
+            .where(
+                FoodOrder.status.in_(["pending", "confirmed", "preparing"]),
+                FoodOrder.created_at <= cutoff,
+            )
+            .order_by(FoodOrder.created_at.asc())
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())

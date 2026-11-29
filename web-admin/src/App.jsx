@@ -2528,12 +2528,14 @@ Quy tắc giao tiếp:
       activeFoodOrder?.order_id &&
       activeFoodOrder?.fromBackend &&
       !isSimulationMode &&
-      activeFoodOrder.state !== 'DELIVERED';
+      activeFoodOrder.state !== 'DELIVERED' &&
+      activeFoodOrder.state !== 'CANCELLED';
 
     if (!isLiveCustomerFood) return;
 
     const mapStatus = (st) => {
       const s = String(st || '').toLowerCase();
+      if (s === 'cancelled') return 'CANCELLED';
       if (s === 'confirmed') return 'PREPARING';
       if (s === 'preparing') return 'READY';
       if (s === 'delivering') return 'DELIVERING';
@@ -2552,8 +2554,8 @@ Quy tắc giao tiếp:
           const shipper = res.driver_id
             ? curr.shipper || { name: `Tài xế (${res.driver_id.slice(0, 8)})`, plate: '59-X3 888.99' }
             : curr.shipper;
-          if (curr.state === mapped && Boolean(shipper) === Boolean(curr.shipper)) return curr;
-          return { ...curr, state: mapped, status: mapped, shipper };
+          if (curr.state === mapped && Boolean(shipper) === Boolean(curr.shipper) && !res.cancel_reason) return curr;
+          return { ...curr, state: mapped, status: mapped, shipper, cancelReason: res.cancel_reason || curr.cancelReason };
         });
       } catch (_) {}
     };
@@ -2571,6 +2573,7 @@ Quy tắc giao tiếp:
 
     const mapStatus = (st) => {
       const s = String(st || '').toLowerCase();
+      if (s === 'cancelled') return 'CANCELLED';
       if (s === 'confirmed') return 'PREPARING';
       if (s === 'preparing') return 'READY';
       if (s === 'delivering') return 'DELIVERING';
@@ -2606,6 +2609,7 @@ Quy tắc giao tiếp:
               customerPhone: existing?.customerPhone || '0908***123',
               orderTime: existing?.orderTime || 'Vừa xong',
               status: mappedStatus,
+              cancelReason: ord.cancel_reason || existing?.cancelReason || '',
               prepMinutes: 15,
               deliveryFee: Math.round(ord.delivery_fee || 15000),
               pickupPin: existing?.pickupPin || ord.id.slice(-4).toUpperCase(),
@@ -5264,7 +5268,7 @@ Quy tắc giao tiếp:
               </button>
             </div>
 
-            {activeFoodOrder && activeFoodOrder.state !== 'DELIVERED' && (
+            {activeFoodOrder && activeFoodOrder.state !== 'DELIVERED' && activeFoodOrder.state !== 'CANCELLED' && (
               <div
                 onClick={() => setActiveTab('CART')}
                 style={{
@@ -5651,7 +5655,7 @@ Quy tắc giao tiếp:
                   </div>
                 </div>
 
-                {(!activeFoodOrder || activeFoodOrder.state === 'DELIVERED') && (
+                {(!activeFoodOrder || activeFoodOrder.state === 'DELIVERED' || activeFoodOrder.state === 'CANCELLED') && (
                   <>
                     {paymentMethod === 'WALLET' && walletBalance < foodFinalTotal && (
                       <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: '10px', padding: '8px 12px', margin: '8px 0', color: '#b91c1c', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -5684,7 +5688,11 @@ Quy tắc giao tiếp:
                     </div>
                   </div>
                   <span className="oop-tag">
-                    {activeFoodOrder.state === 'DELIVERED' ? (
+                    {activeFoodOrder.state === 'CANCELLED' ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#dc2626' }}>
+                        <X className="w-3.5 h-3.5" /> Đã hủy{activeFoodOrder.cancelReason ? ` (${activeFoodOrder.cancelReason})` : ''}
+                      </span>
+                    ) : activeFoodOrder.state === 'DELIVERED' ? (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#00b14f' }}>
                         <CheckCircle2 className="w-3.5 h-3.5" /> Đã giao
                       </span>
@@ -6577,7 +6585,7 @@ Quy tắc giao tiếp:
               <div className="card-header" style={{ marginBottom: '14px' }}>
                 <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <ShoppingBag className="w-5 h-5 text-amber-600" />
-                  <span>Đơn đặt món GrabFood ({merchantOrders.length})</span>
+                  <span>Đơn đặt món GrabFood ({merchantOrders.filter((o) => o.status !== 'CANCELLED').length})</span>
                 </div>
                 <span className="badge-soa">Thời gian thực</span>
               </div>
@@ -6585,12 +6593,13 @@ Quy tắc giao tiếp:
               {/* Mobile / Responsive Filter Chips */}
               <div className="uiv-category-scroll" style={{ marginBottom: '12px', marginTop: '0' }}>
                 {[
-                  { key: 'ALL', label: `Tất cả (${merchantOrders.length})` },
+                  { key: 'ALL', label: `Tất cả (${merchantOrders.filter((o) => o.status !== 'CANCELLED').length})` },
                   { key: 'CONFIRMED', label: `Đơn mới (${merchantOrders.filter((o) => o.status === 'CONFIRMED' || o.status === 'PENDING').length})` },
                   { key: 'PREPARING', label: `Bếp nấu (${merchantOrders.filter((o) => o.status === 'PREPARING').length})` },
                   { key: 'READY', label: `Chờ shipper (${merchantOrders.filter((o) => o.status === 'READY' || o.status === 'READY_FOR_PICKUP').length})` },
                   { key: 'DELIVERING', label: `Đang giao (${merchantOrders.filter((o) => o.status === 'DELIVERING').length})` },
-                  { key: 'DELIVERED', label: `Đã giao (${merchantOrders.filter((o) => o.status === 'DELIVERED').length})` }
+                  { key: 'DELIVERED', label: `Đã giao (${merchantOrders.filter((o) => o.status === 'DELIVERED').length})` },
+                  { key: 'CANCELLED', label: `Đã hủy (${merchantOrders.filter((o) => o.status === 'CANCELLED').length})` }
                 ].map((f) => (
                   <button
                     key={f.key}
@@ -6605,7 +6614,7 @@ Quy tắc giao tiếp:
 
               {(() => {
                 const displayedOrders = merchantOrders.filter((o) => {
-                  if (merchantFilterStatus === 'ALL') return true;
+                  if (merchantFilterStatus === 'ALL') return o.status !== 'CANCELLED';
                   if (merchantFilterStatus === 'CONFIRMED') return o.status === 'CONFIRMED' || o.status === 'PENDING';
                   if (merchantFilterStatus === 'READY') return o.status === 'READY' || o.status === 'READY_FOR_PICKUP';
                   return o.status === merchantFilterStatus;
@@ -6627,13 +6636,14 @@ Quy tắc giao tiếp:
                       const isReady = ord.status === 'READY' || ord.status === 'READY_FOR_PICKUP';
                       const isDelivering = ord.status === 'DELIVERING';
                       const isDelivered = ord.status === 'DELIVERED';
+                      const isCancelled = ord.status === 'CANCELLED';
 
                       return (
                         <div
                           key={ord.orderId}
                           style={{
-                            background: isDelivered ? 'var(--bg-subtle)' : 'var(--bg-card)',
-                            border: `1px solid ${isConfirmed ? '#f59e0b' : isPreparing ? '#3b82f6' : isReady ? '#f97316' : isDelivering ? '#0284c7' : 'var(--border-color)'}`,
+                            background: isDelivered || isCancelled ? 'var(--bg-subtle)' : 'var(--bg-card)',
+                            border: `1px solid ${isCancelled ? '#fca5a5' : isConfirmed ? '#f59e0b' : isPreparing ? '#3b82f6' : isReady ? '#f97316' : isDelivering ? '#0284c7' : 'var(--border-color)'}`,
                             borderRadius: '12px',
                             padding: '14px',
                             boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
@@ -6651,12 +6661,12 @@ Quy tắc giao tiếp:
                             <span
                               className="badge-soa"
                               style={{
-                                background: isConfirmed ? '#fef3c7' : isPreparing ? '#eff6ff' : isReady ? '#fff7ed' : isDelivering ? '#e0f2fe' : '#f1f5f9',
-                                color: isConfirmed ? '#b45309' : isPreparing ? '#1d4ed8' : isReady ? '#c2410c' : isDelivering ? '#0369a1' : '#64748b',
-                                borderColor: isConfirmed ? '#fde68a' : isPreparing ? '#bfdbfe' : isReady ? '#fed7aa' : isDelivering ? '#bae6fd' : '#cbd5e1'
+                                background: isCancelled ? '#fef2f2' : isConfirmed ? '#fef3c7' : isPreparing ? '#eff6ff' : isReady ? '#fff7ed' : isDelivering ? '#e0f2fe' : '#f1f5f9',
+                                color: isCancelled ? '#dc2626' : isConfirmed ? '#b45309' : isPreparing ? '#1d4ed8' : isReady ? '#c2410c' : isDelivering ? '#0369a1' : '#64748b',
+                                borderColor: isCancelled ? '#fecaca' : isConfirmed ? '#fde68a' : isPreparing ? '#bfdbfe' : isReady ? '#fed7aa' : isDelivering ? '#bae6fd' : '#cbd5e1'
                               }}
                             >
-                              {isConfirmed ? '🔔 Đơn mới cần nhận' : isPreparing ? '🍳 Bếp đang nấu' : isReady ? '⏳ Chờ Tài xế nhận' : isDelivering ? '🛵 Tài xế đang giao' : '✓ Đã hoàn thành'}
+                              {isCancelled ? '✕ Đã tự động hủy' : isConfirmed ? '🔔 Đơn mới cần nhận' : isPreparing ? '🍳 Bếp đang nấu' : isReady ? '⏳ Chờ Tài xế nhận' : isDelivering ? '🛵 Tài xế đang giao' : '✓ Đã hoàn thành'}
                             </span>
                           </div>
 
@@ -6740,6 +6750,11 @@ Quy tắc giao tiếp:
                             {isDelivered && (
                               <div style={{ textAlign: 'center', fontSize: '0.82rem', color: '#059669', fontWeight: 600 }}>
                                 ✓ Đã giao xong
+                              </div>
+                            )}
+                            {isCancelled && (
+                              <div style={{ textAlign: 'center', fontSize: '0.82rem', color: '#dc2626', fontWeight: 600 }}>
+                                ✕ {ord.cancelReason || 'Đơn đã tự động hủy'}
                               </div>
                             )}
                           </div>

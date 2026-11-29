@@ -2,6 +2,7 @@
 
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from fastapi import WebSocket
 
@@ -20,9 +21,61 @@ from services.common.cache.redis_client import ICacheProvider, RedisManager
 from services.common.domain.base_service import BaseApplicationService
 from services.common.exceptions import BusinessRuleViolationException, EntityNotFoundException
 from services.common.http_client import InterServiceHttpClient
-from services.common.messaging.interfaces import IEventPublisher
+from services.common.messaging.interfaces import DomainEvent, IEventPublisher
 
 logger = logging.getLogger(__name__)
+ORDER_AUTO_CANCEL_MINUTES = 5
+
+
+async def expire_stale_food_orders(
+    session,
+    event_bus: Optional[IEventPublisher] = None,
+    ws_manager: Optional["OrderTrackingWebSocketManager"] = None,
+    max_age_minutes: int = ORDER_AUTO_CANCEL_MINUTES,
+) -> List[FoodOrder]:
+    """Auto-cancel pending/confirmed/preparing orders older than max_age_minutes."""
+    repo = FoodOrderRepository(session=session)
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
+    expired_orders = await repo.list_expired_active_orders(cutoff)
+    if not expired_orders:
+        return []
+
+    reason = f"Tự động hủy do quá {max_age_minutes} phút chưa hoàn tất"
+    cancelled_orders: List[FoodOrder] = []
+    for order in expired_orders:
+        order.cancel_order(reason=reason)
+        saved = await repo.save(order)
+        cancelled_orders.append(saved)
+
+        event_payload = {
+            "order_id": saved.id,
+            "customer_id": saved.customer_id,
+            "restaurant_id": saved.restaurant_id,
+            "reason": saved.cancel_reason,
+            "status": saved.status,
+        }
+        if event_bus is not None:
+            try:
+                await event_bus.publish(
+                    DomainEvent(
+                        topic="order.cancelled",
+                        source_service="food-service",
+                        payload=event_payload,
+                    )
+                )
+            except Exception as exc:
+                logger.warning("Failed to publish auto-cancel event for %s: %s", saved.id, exc)
+        if ws_manager is not None:
+            try:
+                await ws_manager.broadcast_to_order(
+                    order_id=saved.id,
+                    payload={"event": "order.cancelled", "order": event_payload},
+                )
+            except Exception as exc:
+                logger.warning("Failed to broadcast auto-cancel WS for %s: %s", saved.id, exc)
+
+    logger.info("Auto-cancelled %d expired food order(s) older than %d minutes.", len(cancelled_orders), max_age_minutes)
+    return cancelled_orders
 
 
 class OrderTrackingWebSocketManager:
@@ -356,7 +409,17 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         )
         return saved
 
+    async def auto_cancel_expired_orders(self, max_age_minutes: int = ORDER_AUTO_CANCEL_MINUTES) -> List[FoodOrder]:
+        """Auto-cancel uncompleted orders older than max_age_minutes."""
+        return await expire_stale_food_orders(
+            session=self._repository._session,
+            event_bus=self._event_publisher,
+            ws_manager=self._ws_manager,
+            max_age_minutes=max_age_minutes,
+        )
+
     async def get_order(self, order_id: str) -> FoodOrder:
+        await self.auto_cancel_expired_orders()
         return await self._repository.get_by_id_or_raise(order_id)
 
     async def list_orders_for_user(
@@ -367,6 +430,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         skip: int = 0,
         limit: int = 50,
     ) -> List[FoodOrder]:
+        await self.auto_cancel_expired_orders()
         if restaurant_id:
             return await self._repository.list_by_restaurant(restaurant_id, skip=skip, limit=limit)
         if role == "driver":
@@ -377,6 +441,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
 
     async def list_available_orders(self, skip: int = 0, limit: int = 50) -> List[FoodOrder]:
         """List confirmed/prepared food orders waiting for a delivery driver."""
+        await self.auto_cancel_expired_orders()
         return await self._repository.list_available_for_driver(skip=skip, limit=limit)
 
     async def prepare_order(self, order_id: str) -> FoodOrder:
