@@ -892,38 +892,7 @@ export default function App() {
   const [merchantCompletedOrdersCount, setMerchantCompletedOrdersCount] = useState(8);
   const [menuStockStatus, setMenuStockStatus] = useState({}); // { [dishId]: boolean }
   const [merchantFilterStatus, setMerchantFilterStatus] = useState('ALL'); // ALL | CONFIRMED | PREPARING | READY | DELIVERED
-  const [merchantOrders, setMerchantOrders] = useState([
-    {
-      orderId: 'ORD-882194',
-      customerName: 'Trần Thị Bích Ngọc',
-      customerPhone: '0908***123',
-      orderTime: '5 phút trước',
-      status: 'CONFIRMED', // CONFIRMED | PREPARING | READY | DELIVERED
-      prepMinutes: 15,
-      pickupPin: '5812',
-      shipper: { name: 'Trần Minh Tài', phone: '0988***456', plate: '59-X3 888.99' },
-      items: [
-        { name: 'Cơm Tấm Sườn Bì Chả Trứng Đặc Biệt', qty: 2, price: 75000 },
-        { name: 'Canh Khổ Qua Nhồi Thịt Thác Lác', qty: 1, price: 25000 }
-      ],
-      total: 175000
-    },
-    {
-      orderId: 'ORD-882188',
-      customerName: 'Lê Hoàng Minh',
-      customerPhone: '0912***999',
-      orderTime: '22 phút trước',
-      status: 'DELIVERED',
-      prepMinutes: 12,
-      pickupPin: '3341',
-      shipper: { name: 'Nguyễn Văn Nam', phone: '0933***888', plate: '59-S1 678.90' },
-      items: [
-        { name: 'Phở Bò Tái Lăn Đặc Biệt', qty: 1, price: 65000 },
-        { name: 'Quẩy Giòn Hà Nội Nóng Hổi', qty: 1, price: 15000 }
-      ],
-      total: 80000
-    }
-  ]);
+  const [merchantOrders, setMerchantOrders] = useState([]);
   merchantOrdersRef.current = merchantOrders;
 
   // Keep incoming ride offer open until driver explicitly accepts or declines (no auto-cancel countdown)
@@ -2614,7 +2583,7 @@ Quy tắc giao tiếp:
       try {
         const res = await apiRegistry.food.listOrders();
         if (cancelled || res?._mode !== 'LIVE_BACKEND') return;
-        const list = Array.isArray(res) ? res : [];
+        const list = Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [];
         if (list.length === 0) return;
 
         setMerchantOrders((prev) => {
