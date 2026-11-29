@@ -17,6 +17,7 @@ import {
 import SketchyThemeSwitch from './SketchyThemeSwitch.jsx';
 import Loader from './Loader.jsx';
 import { uploadImageToCloud } from '../services/cloudStorage.js';
+import { apiRegistry } from '../services/ApiClient.js';
 import iconBike3D from '../assets/icons3d/bike.png';
 import iconStore3D from '../assets/icons3d/store3d.png';
 import iconShield3D from '../assets/icons3d/shield3d.png';
@@ -70,6 +71,13 @@ const LoginForm = ({
   firebaseError
 }) => {
   const [showForgotModal, setShowForgotModal] = useState(false);
+  const [forgotStep, setForgotStep] = useState(1);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotOtp, setForgotOtp] = useState('');
+  const [forgotNewPassword, setForgotNewPassword] = useState('');
+  const [forgotStatusMsg, setForgotStatusMsg] = useState('');
+  const [forgotErrorMsg, setForgotErrorMsg] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
   const [uploadingGplx, setUploadingGplx] = useState(false);
   const isDark = themeMode === 'dark';
 
@@ -423,7 +431,18 @@ const LoginForm = ({
 
           {authMode === 'LOGIN' && (
             <p className="page-link">
-              <span className="page-link-label" onClick={() => setShowForgotModal(true)}>
+              <span
+                className="page-link-label"
+                onClick={() => {
+                  setForgotEmail(loginEmail || '');
+                  setForgotOtp('');
+                  setForgotNewPassword('');
+                  setForgotStatusMsg('');
+                  setForgotErrorMsg('');
+                  setForgotStep(1);
+                  setShowForgotModal(true);
+                }}
+              >
                 Forgot Password?
               </span>
             </p>
@@ -541,40 +560,137 @@ const LoginForm = ({
           </div>
         )}
 
-        {/* Forgot Password Modal */}
+        {/* Forgot Password 2-Step Modal (Gmail SMTP + Redis OTP) */}
         {showForgotModal && (
           <div className="modal-backdrop" onClick={() => setShowForgotModal(false)}>
             <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-              <h4 style={{ fontWeight: 800, fontSize: '1.1rem', marginBottom: '8px' }}>Khôi phục mật khẩu</h4>
-              <p className="modal-desc">
-                Nhập email của bạn để nhận liên kết đặt lại mật khẩu an toàn từ hệ thống RideEat.
+              <h4 style={{ fontWeight: 800, fontSize: '1.1rem', marginBottom: '6px' }}>
+                Khôi phục mật khẩu qua Email OTP
+              </h4>
+              <p className="modal-desc" style={{ marginBottom: '12px' }}>
+                {forgotStep === 1
+                  ? 'Nhập email tài khoản để nhận mã OTP 6 số (các tài khoản demo @rideeat.vn sẽ nhận OTP qua Gmail khôi phục chung).'
+                  : 'Nhập mã OTP 6 số vừa gửi về Gmail và đặt mật khẩu mới (tối thiểu 6 ký tự).'}
               </p>
+
+              {forgotStatusMsg && (
+                <div style={{ background: '#ecfdf5', border: '1px solid #86efac', color: '#047857', borderRadius: '10px', padding: '8px 10px', fontSize: '0.8rem', fontWeight: 600, marginBottom: '10px' }}>
+                  {forgotStatusMsg}
+                </div>
+              )}
+              {forgotErrorMsg && (
+                <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', color: '#b91c1c', borderRadius: '10px', padding: '8px 10px', fontSize: '0.8rem', fontWeight: 600, marginBottom: '10px' }}>
+                  ⚠️ {forgotErrorMsg}
+                </div>
+              )}
+
               <input
                 type="email"
                 className="input"
-                placeholder="your.email@example.com"
-                defaultValue={loginEmail}
-                style={{ width: '100%', marginBottom: '14px' }}
+                placeholder="Email tài khoản (VD: driver@rideeat.vn)"
+                value={forgotEmail}
+                onChange={(e) => setForgotEmail(e.target.value)}
+                disabled={forgotStep === 2}
+                style={{ width: '100%', marginBottom: '10px', boxSizing: 'border-box' }}
               />
-              <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+
+              {forgotStep === 2 && (
+                <>
+                  <input
+                    type="text"
+                    className="input"
+                    placeholder="Mã OTP 6 số (VD: 123456)"
+                    maxLength={6}
+                    value={forgotOtp}
+                    onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    style={{ width: '100%', marginBottom: '10px', boxSizing: 'border-box', letterSpacing: '3px', fontWeight: 700 }}
+                  />
+                  <input
+                    type="password"
+                    className="input"
+                    placeholder="Mật khẩu mới (>= 6 ký tự)"
+                    value={forgotNewPassword}
+                    onChange={(e) => setForgotNewPassword(e.target.value)}
+                    style={{ width: '100%', marginBottom: '12px', boxSizing: 'border-box' }}
+                  />
+                </>
+              )}
+
+              <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                {forgotStep === 2 && (
+                  <button
+                    type="button"
+                    className="modal-cancel-btn"
+                    onClick={() => {
+                      setForgotStep(1);
+                      setForgotErrorMsg('');
+                    }}
+                    disabled={forgotLoading}
+                  >
+                    Gửi lại mã
+                  </button>
+                )}
                 <button
                   type="button"
                   className="modal-cancel-btn"
                   onClick={() => setShowForgotModal(false)}
+                  disabled={forgotLoading}
                 >
                   Đóng
                 </button>
-                <button
-                  type="button"
-                  className="form-btn"
-                  style={{ padding: '8px 16px', fontSize: '13px' }}
-                  onClick={() => {
-                    alert('Đã gửi mã xác nhận đặt lại mật khẩu tới email của bạn!');
-                    setShowForgotModal(false);
-                  }}
-                >
-                  Gửi yêu cầu
-                </button>
+                {forgotStep === 1 ? (
+                  <button
+                    type="button"
+                    className="form-btn"
+                    style={{ padding: '8px 16px', fontSize: '13px' }}
+                    disabled={forgotLoading || !forgotEmail.trim()}
+                    onClick={async () => {
+                      setForgotErrorMsg('');
+                      setForgotStatusMsg('');
+                      setForgotLoading(true);
+                      try {
+                        const resp = await apiRegistry.auth.forgotPassword(forgotEmail);
+                        setForgotStatusMsg(resp?.message || 'Đã gửi mã OTP qua email!');
+                        setForgotStep(2);
+                      } catch (err) {
+                        setForgotErrorMsg(err?.message || 'Không gửi được mã OTP.');
+                      } finally {
+                        setForgotLoading(false);
+                      }
+                    }}
+                  >
+                    {forgotLoading ? 'Đang gửi...' : 'Gửi mã OTP'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="form-btn"
+                    style={{ padding: '8px 16px', fontSize: '13px' }}
+                    disabled={forgotLoading || forgotOtp.length !== 6 || forgotNewPassword.length < 6}
+                    onClick={async () => {
+                      setForgotErrorMsg('');
+                      setForgotStatusMsg('');
+                      setForgotLoading(true);
+                      try {
+                        const resp = await apiRegistry.auth.resetPassword({
+                          email: forgotEmail,
+                          otpCode: forgotOtp,
+                          newPassword: forgotNewPassword
+                        });
+                        setLoginEmail(forgotEmail.trim());
+                        setLoginPassword(forgotNewPassword);
+                        setShowForgotModal(false);
+                        alert(`✅ ${resp?.message || 'Đổi mật khẩu thành công!'}`);
+                      } catch (err) {
+                        setForgotErrorMsg(err?.message || 'Mã OTP không đúng hoặc đã hết hạn.');
+                      } finally {
+                        setForgotLoading(false);
+                      }
+                    }}
+                  >
+                    {forgotLoading ? 'Đang xác nhận...' : 'Đổi mật khẩu'}
+                  </button>
+                )}
               </div>
             </div>
           </div>

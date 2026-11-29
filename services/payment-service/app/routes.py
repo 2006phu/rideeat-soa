@@ -1,13 +1,17 @@
 """FastAPI REST Routes for Payment & Wallet Service."""
 
+import os
 from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.common.exceptions import ForbiddenAccessException
 from services.common.security.firebase_auth import CurrentUser, RequireRole, UserRole, get_current_user
 from app.repositories import PaymentTransactionRepository, WalletRepository
 from app.schemas import (
+    CreateVnpayUrlRequest,
+    CreateVnpayUrlResponse,
     PaymentTransactionResponse,
     ProcessPaymentRequest,
     RefundPaymentRequest,
@@ -133,3 +137,49 @@ async def get_transaction_invoice(
 ) -> Dict[str, Any]:
     """Generate and retrieve a structured electronic invoice with HTML receipt."""
     return await service.get_transaction_invoice(tx_id)
+
+
+@router.post("/vnpay/create-url", response_model=CreateVnpayUrlResponse)
+async def create_vnpay_checkout_url(
+    payload: CreateVnpayUrlRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    service: PaymentApplicationService = Depends(get_payment_service),
+) -> CreateVnpayUrlResponse:
+    """Create a pending transaction and signed VNPay Sandbox checkout URL (HMAC-SHA512)."""
+    forwarded_ip = request.headers.get("x-forwarded-for") or request.headers.get("x-real-ip")
+    client_ip = forwarded_ip or (request.client.host if request.client else "127.0.0.1")
+    return await service.create_vnpay_payment_url(
+        user_id=current_user.uid,
+        payload=payload,
+        client_ip=client_ip,
+    )
+
+
+@router.get("/vnpay-ipn")
+async def vnpay_ipn_callback(
+    request: Request,
+    service: PaymentApplicationService = Depends(get_payment_service),
+) -> Dict[str, str]:
+    """Server-to-Server IPN callback invoked by VNPay Sandbox to confirm & settle transactions."""
+    params = dict(request.query_params)
+    res = await service.process_vnpay_callback(params)
+    return {"RspCode": str(res["RspCode"]), "Message": str(res["Message"])}
+
+
+@router.get("/vnpay-return")
+async def vnpay_return_redirect(
+    request: Request,
+    service: PaymentApplicationService = Depends(get_payment_service),
+) -> RedirectResponse:
+    """Browser Return URL from VNPay Sandbox; ensures idempotent settlement and redirects back to SPA."""
+    params = dict(request.query_params)
+    res = await service.process_vnpay_callback(params)
+    frontend_url = os.getenv("FRONTEND_URL", "https://rideeat.lephuu.id.vn").strip().rstrip("/")
+    tx = res.get("tx")
+    status_str = "success" if res.get("ok") else "failed"
+    txn_ref = params.get("vnp_TxnRef", "")
+    amount = int(round(tx.amount)) if tx is not None else int(int(params.get("vnp_Amount", "0") or 0) // 100)
+    code = params.get("vnp_ResponseCode", res.get("RspCode", "99"))
+    redirect_url = f"{frontend_url}/?vnpay_status={status_str}&txn_ref={txn_ref}&amount={amount}&code={code}"
+    return RedirectResponse(url=redirect_url, status_code=302)

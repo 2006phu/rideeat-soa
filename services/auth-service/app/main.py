@@ -14,6 +14,7 @@ for _p in (str(_SERVICE_ROOT), str(_MONOREPO_ROOT)):
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from services.common.cache.redis_client import RedisManager
 from services.common.config import BaseServiceSettings
 from services.common.db.base import DatabaseManager
 from services.common.exceptions import register_exception_handlers
@@ -50,6 +51,9 @@ async def lifespan(app: FastAPI):
     )
     await event_bus.start()
 
+    redis_manager = RedisManager(settings.REDIS_URL)
+    await redis_manager.connect()
+
     auth_verifier = FirebaseAuthVerifier(
         credentials_path=settings.FIREBASE_CREDENTIALS_PATH,
         secret_key=settings.JWT_SECRET_KEY,
@@ -58,6 +62,7 @@ async def lifespan(app: FastAPI):
     app.state.db_manager = db_manager
     app.state.event_bus = event_bus
     app.state.auth_verifier = auth_verifier
+    app.state.redis_manager = redis_manager
 
     # Seed demo accounts on startup
     async for session in db_manager.get_session():
@@ -66,12 +71,14 @@ async def lifespan(app: FastAPI):
             repository=repo,
             auth_verifier=auth_verifier,
             event_publisher=event_bus,
+            cache_provider=redis_manager,
         )
         await service.seed_demo_accounts()
         break
 
     yield
 
+    await redis_manager.close()
     await event_bus.stop()
     await db_manager.dispose()
 

@@ -473,9 +473,21 @@ const renderDishBadge = (badge) => {
   return <span className={`uiv-dish-badge ${cls}`}>{badge}</span>;
 };
 
+const getSavedSessionUser = () => {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const tok = sessionStorage.getItem('rideeat_jwt_token');
+    const raw = sessionStorage.getItem('rideeat_session_user');
+    if (!tok || !raw) return null;
+    return JSON.parse(raw);
+  } catch (_) {
+    return null;
+  }
+};
+
 export default function App() {
-  // Start at Login screen (currentUser === null)
-  const [currentUser, setCurrentUser] = useState(null);
+  // Restore per-tab session seamlessly (especially across VNPay Sandbox return redirect)
+  const [currentUser, setCurrentUser] = useState(() => getSavedSessionUser());
   const [authMode, setAuthMode] = useState('LOGIN'); // LOGIN | REGISTER
   const [selectedPresetRole, setSelectedPresetRole] = useState('CUSTOMER');
   const [loginEmail, setLoginEmail] = useState('customer@rideeat.vn');
@@ -483,7 +495,10 @@ export default function App() {
   const [registerName, setRegisterName] = useState('');
   const [firebaseLoading, setFirebaseLoading] = useState(false);
   const [firebaseError, setFirebaseError] = useState('');
-  const [activeTab, setActiveTab] = useState('HOME');
+  const [activeTab, setActiveTab] = useState(() => getSavedSessionUser()?.defaultTab || 'HOME');
+  const [vnpayBanner, setVnpayBanner] = useState(null);
+  const [vnpayCustomAmount, setVnpayCustomAmount] = useState('100000');
+  const [vnpayLoading, setVnpayLoading] = useState(false);
   const [foodCategoryFilter, setFoodCategoryFilter] = useState('ALL');
 
   // Chạy cố định luồng Thực tế
@@ -1830,6 +1845,9 @@ export default function App() {
       vehicle: vehicleDisplay,
       authProvider: res?._mode === 'LIVE_BACKEND' ? 'JWT (Docker)' : 'JWT'
     };
+    try {
+      sessionStorage.setItem('rideeat_session_user', JSON.stringify(userObj));
+    } catch (_) {}
     setCurrentUser(userObj);
     setMerchantOrders([]);
     setActiveTab(userObj.defaultTab);
@@ -1870,6 +1888,9 @@ export default function App() {
         photoURL: googleUser.photoURL,
         authProvider: 'Google OAuth2 (Backend Exchange)'
       };
+      try {
+        sessionStorage.setItem('rideeat_session_user', JSON.stringify(userObj));
+      } catch (_) {}
       setCurrentUser(userObj);
       setActiveTab(userObj.defaultTab);
     } catch (err) {
@@ -1968,6 +1989,9 @@ export default function App() {
     setRideChatsMap({});
     setUnreadChatMap({});
     setChatDraft('');
+    try {
+      sessionStorage.removeItem('rideeat_session_user');
+    } catch (_) {}
     apiRegistry.auth.clearAuthToken();
     setCurrentUser(null);
     setAiOpen(false);
@@ -4320,6 +4344,99 @@ Quy tắc giao tiếp:
       orderId: order.order_id,
       nextStatus: 'CANCELLED'
     });
+  };
+
+  const syncBackendWallet = async (userId) => {
+    if (!userId) return;
+    try {
+      const [walletRes, txRes] = await Promise.all([
+        apiRegistry.payment.getWallet(userId),
+        apiRegistry.payment.getTransactions(userId)
+      ]);
+      if (walletRes?._mode === 'LIVE_BACKEND' && typeof walletRes.balance === 'number') {
+        setWalletBalance(Math.round(walletRes.balance));
+      }
+      if (txRes?._mode === 'LIVE_BACKEND' && Array.isArray(txRes.items) && txRes.items.length > 0) {
+        const mapped = txRes.items.map((t) => {
+          const isCredit = ['topup', 'refund'].includes(String(t.transaction_type || '').toLowerCase());
+          return {
+            transaction_id: t.id,
+            invoice_number: `INV-${String(t.id).slice(-6).toUpperCase()}`,
+            amount: Math.round(t.amount || 0),
+            type: isCredit ? 'CREDIT' : 'DEBIT',
+            method: String(t.payment_method || 'WALLET').toUpperCase(),
+            description: `${t.description || t.transaction_type}${t.status === 'pending' ? ' (Đang chờ)' : t.status === 'failed' ? ' (Thất bại)' : ''}`,
+            timestamp: t.created_at ? new Date(t.created_at).toLocaleString('vi-VN') : 'Hôm nay'
+          };
+        });
+        setTransactions(mapped);
+      }
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    if (currentUser?.id) {
+      syncBackendWallet(currentUser.id);
+    }
+  }, [currentUser?.id]);
+
+  // Handle VNPay Sandbox browser redirect return URL (?vnpay_status=success|failed&txn_ref=...&amount=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const vpStatus = sp.get('vnpay_status');
+    if (!vpStatus) return;
+    const txnRef = sp.get('txn_ref') || '';
+    const amountNum = Number(sp.get('amount') || '0');
+    const code = sp.get('code') || '';
+    const isOk = vpStatus === 'success';
+    setVnpayBanner({
+      ok: isOk,
+      txnRef,
+      amount: amountNum,
+      code,
+      text: isOk
+        ? `Thanh toán VNPay Sandbox thành công! Mã GD #${txnRef} • +${amountNum.toLocaleString('vi-VN')} đ đã được cộng vào ví PostgreSQL.`
+        : `Giao dịch VNPay Sandbox chưa hoàn tất (Mã phản hồi: ${code || '99'}, Mã GD #${txnRef}).`
+    });
+    if (getSavedSessionUser()) {
+      setActiveTab('WALLET');
+    }
+    try {
+      window.history.replaceState({}, '', window.location.pathname);
+    } catch (_) {}
+  }, []);
+
+  const handleVnpaySandboxTopup = async (amountValue) => {
+    const cleanAmt = Math.round(Number(amountValue || 0));
+    if (!cleanAmt || cleanAmt < 10000) {
+      alert('⚠️ Số tiền nạp qua VNPay Sandbox tối thiểu là 10.000 đ.');
+      return;
+    }
+    if (!currentUser?.id) {
+      alert('Vui lòng đăng nhập trước khi nạp tiền VNPay.');
+      return;
+    }
+    setVnpayLoading(true);
+    try {
+      try {
+        sessionStorage.setItem('rideeat_session_user', JSON.stringify(currentUser));
+      } catch (_) {}
+      const res = await apiRegistry.payment.createVnpayUrl({
+        amount: cleanAmt,
+        purpose: 'wallet_topup',
+        description: `Nap vi RideEatPay +${cleanAmt.toLocaleString('vi-VN')} VND qua VNPay Sandbox`
+      });
+      if (res?.payment_url) {
+        window.location.href = res.payment_url;
+        return;
+      }
+      alert('Không nhận được đường dẫn thanh toán VNPay từ máy chủ.');
+    } catch (err) {
+      alert(`⚠️ Lỗi khởi tạo VNPay Sandbox: ${err?.message || 'Vui lòng thử lại.'}`);
+    } finally {
+      setVnpayLoading(false);
+    }
   };
 
   const handleTopUpWallet = (amount) => {
@@ -7471,12 +7588,99 @@ Quy tắc giao tiếp:
               </div>
             </div>
 
-            <div className="form-label">Nạp tiền nhanh & Cân đối ví</div>
+            <div className="form-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+              <span>Nạp tiền qua Cổng VNPay Sandbox (IPN thật)</span>
+              <span className="badge-soa" style={{ background: '#eff6ff', color: '#1d4ed8', borderColor: '#bfdbfe', fontSize: '0.7rem' }}>
+                HMAC-SHA512 • TMN 2TFJKLW2
+              </span>
+            </div>
+
+            {vnpayBanner && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  marginBottom: '12px',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  background: vnpayBanner.ok ? '#ecfdf5' : '#fef2f2',
+                  border: `1px solid ${vnpayBanner.ok ? '#86efac' : '#fca5a5'}`,
+                  color: vnpayBanner.ok ? '#047857' : '#b91c1c',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '8px'
+                }}
+              >
+                <span>{vnpayBanner.ok ? '✅' : '⚠️'} {vnpayBanner.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setVnpayBanner(null)}
+                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 700, color: 'inherit' }}
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            <div className="toggle-row" style={{ marginBottom: '10px' }}>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={vnpayLoading}
+                onClick={() => handleVnpaySandboxTopup(100000)}
+                style={{ background: '#005baa', borderColor: '#005baa' }}
+              >
+                🏦 VNPay +100.000 đ
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={vnpayLoading}
+                onClick={() => handleVnpaySandboxTopup(200000)}
+                style={{ background: '#005baa', borderColor: '#005baa' }}
+              >
+                🏦 VNPay +200.000 đ
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={vnpayLoading}
+                onClick={() => handleVnpaySandboxTopup(500000)}
+                style={{ background: '#005baa', borderColor: '#005baa' }}
+              >
+                🏦 VNPay +500.000 đ
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap' }}>
+              <input
+                type="number"
+                min={10000}
+                step={10000}
+                className="input-control"
+                value={vnpayCustomAmount}
+                onChange={(e) => setVnpayCustomAmount(e.target.value)}
+                placeholder="Nhập số tiền (>= 10.000đ)"
+                style={{ flex: 1, minWidth: '140px' }}
+              />
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={vnpayLoading}
+                onClick={() => handleVnpaySandboxTopup(vnpayCustomAmount)}
+                style={{ fontWeight: 700, color: '#005baa', borderColor: '#93c5fd', background: '#eff6ff', whiteSpace: 'nowrap' }}
+              >
+                {vnpayLoading ? 'Đang chuyển VNPay...' : 'Mở cổng VNPay Sandbox →'}
+              </button>
+            </div>
+
+            <div className="form-label">Nạp nhanh nội bộ (Demo Offline)</div>
             <div className="toggle-row">
               <button className="btn-secondary" onClick={() => handleTopUpWallet(100000)}>+ 100.000 đ</button>
               <button className="btn-secondary" onClick={() => handleTopUpWallet(200000)}>+ 200.000 đ</button>
               <button className="btn-secondary" onClick={() => handleTopUpWallet(500000)}>+ 500.000 đ</button>
-              <button className="btn-secondary" onClick={() => setWalletBalance(500000)} style={{ color: '#00b14f', fontWeight: 700 }} title="Đặt lại số dư ví mẫu ban đầu">🔄 Khôi phục 500k</button>
+              <button className="btn-secondary" onClick={() => syncBackendWallet(currentUser?.id)} style={{ color: '#00b14f', fontWeight: 700 }} title="Đồng bộ số dư thực từ PostgreSQL">🔄 Đồng bộ ví</button>
             </div>
 
             <div className="form-label">Phương thức thanh toán</div>

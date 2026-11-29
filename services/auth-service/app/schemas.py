@@ -116,3 +116,24 @@ class TokenVerificationResponse(BaseModel):
     role: str
     name: Optional[str] = None
     is_active: bool = True
+
+
+class ForgotPasswordRequest(BaseModel):
+    """Payload to request a 6-digit password reset OTP via email."""
+
+    email: EmailStr
+
+
+class ForgotPasswordResponse(BaseModel):
+    """Response after initiating a password reset request."""
+
+    message: str
+    delivered_to: Optional[str] = None
+
+
+class ResetPasswordRequest(BaseModel):
+    """Payload to reset account password using a valid 6-digit email OTP."""
+
+    email: EmailStr
+    otp_code: str = Field(..., min_length=6, max_length=6)
+    new_password: str = Field(..., min_length=6, max_length=128)

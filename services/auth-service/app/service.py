@@ -1,9 +1,16 @@
 """Application Service for Auth Service (Constructor Dependency Injection & OOP)."""
 
+import asyncio
+import hashlib
+import hmac
 import os
+import secrets
+import smtplib
 import uuid
+from email.message import EmailMessage
 from typing import Any, Dict, List, Optional
 
+from services.common.cache.redis_client import ICacheProvider
 from services.common.domain.base_service import BaseApplicationService
 from services.common.exceptions import (
     BusinessRuleViolationException,
@@ -23,10 +30,13 @@ from app.repositories import UserAccountRepository
 from app.schemas import (
     AuthTokenResponse,
     FirebaseLoginRequest,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
     GoogleOAuthExchangeRequest,
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
+    ResetPasswordRequest,
     TokenVerificationResponse,
     UserAccountResponse,
 )
@@ -35,14 +45,18 @@ from app.schemas import (
 class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
     """Encapsulates authentication, token issuance, RBAC management, and account lifecycle."""
 
+    _MEMORY_OTP_STORE: Dict[str, Dict[str, Any]] = {}
+
     def __init__(
         self,
         repository: UserAccountRepository,
         auth_verifier: FirebaseAuthVerifier,
         event_publisher: Optional[IEventPublisher] = None,
+        cache_provider: Optional[ICacheProvider] = None,
     ) -> None:
         super().__init__(repository=repository, event_publisher=event_publisher)
         self._auth_verifier = auth_verifier
+        self._cache = cache_provider
 
     async def register(self, payload: RegisterRequest) -> AuthTokenResponse:
         """Register a new user account, hash password, persist, and issue JWT."""
@@ -374,6 +388,152 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
             source_service="auth-service",
         )
         return UserAccountResponse.model_validate(saved)
+
+    @staticmethod
+    def _mask_email(email: str) -> str:
+        if "@" not in email:
+            return email
+        local, domain = email.split("@", 1)
+        head = local[:2] if len(local) >= 2 else local[:1]
+        return f"{head}***@{domain}"
+
+    async def _otp_set(self, key: str, value: Dict[str, Any], ttl_seconds: int = 600) -> None:
+        if self._cache is not None:
+            await self._cache.set_json(key, value, ttl_seconds=ttl_seconds)
+        else:
+            self._MEMORY_OTP_STORE[key] = value
+
+    async def _otp_get(self, key: str) -> Optional[Dict[str, Any]]:
+        if self._cache is not None:
+            return await self._cache.get_json(key)
+        return self._MEMORY_OTP_STORE.get(key)
+
+    async def _otp_delete(self, key: str) -> None:
+        if self._cache is not None:
+            await self._cache.delete(key)
+        else:
+            self._MEMORY_OTP_STORE.pop(key, None)
+
+    @staticmethod
+    def _send_smtp_email(recipient: str, subject: str, body_text: str, body_html: str) -> None:
+        smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
+        smtp_port = int(os.getenv("SMTP_PORT", "587"))
+        smtp_user = os.getenv("SMTP_USER", "").strip()
+        smtp_password = os.getenv("SMTP_PASSWORD", "").strip()
+        if not smtp_user or not smtp_password:
+            raise BusinessRuleViolationException(
+                "Hệ thống chưa cấu hình SMTP Gmail để gửi mã OTP."
+            )
+
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = f"RideEat SOA Security <{smtp_user}>"
+        msg["To"] = recipient
+        msg.set_content(body_text)
+        msg.add_alternative(body_html, subtype="html")
+
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+
+    async def forgot_password(self, payload: ForgotPasswordRequest) -> ForgotPasswordResponse:
+        """Generate a 6-digit OTP stored in Redis (10 min TTL) and dispatch via Gmail SMTP."""
+        normalized_email = payload.email.strip().lower()
+        user = await self.repository.get_by_email(normalized_email)
+        recovery_override = os.getenv("DEMO_RECOVERY_EMAIL", "").strip()
+
+        # Always avoid leaking unregistered account existence unless it matches our explicit recovery flow
+        if user is None or not user.is_active:
+            fallback_mask = self._mask_email(recovery_override or normalized_email)
+            return ForgotPasswordResponse(
+                message="Nếu tài khoản tồn tại, mã OTP 6 số đã được gửi qua email.",
+                delivered_to=fallback_mask,
+            )
+
+        cooldown_key = f"pwd_reset_cd:{normalized_email}"
+        if await self._otp_get(cooldown_key):
+            raise BusinessRuleViolationException(
+                "Vui lòng đợi 30 giây trước khi yêu cầu gửi lại mã OTP mới."
+            )
+
+        otp_code = f"{secrets.randbelow(900000) + 100000}"
+        otp_hash = hashlib.sha256(otp_code.encode("utf-8")).hexdigest()
+        target_recipient = (
+            recovery_override
+            if normalized_email.endswith("@rideeat.vn") and recovery_override
+            else normalized_email
+        )
+
+        subject = f"[RideEat] Mã OTP đặt lại mật khẩu ({normalized_email})"
+        body_text = (
+            f"Xin chào {user.full_name},\n\n"
+            f"Bạn vừa yêu cầu đặt lại mật khẩu cho tài khoản: {normalized_email}\n"
+            f"Mã OTP xác nhận của bạn là: {otp_code}\n\n"
+            f"Mã có hiệu lực trong 10 phút. Không chia sẻ mã này cho bất kỳ ai."
+        )
+        body_html = f"""
+        <div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;padding:20px;border:1px solid #e2e8f0;border-radius:12px;">
+          <h2 style="color:#00b14f;margin-top:0;">RideEat Security • Khôi phục mật khẩu</h2>
+          <p>Xin chào <strong>{user.full_name}</strong>,</p>
+          <p>Mã OTP đặt lại mật khẩu cho tài khoản <strong>{normalized_email}</strong> (vai trò: <code>{user.role}</code>):</p>
+          <div style="font-size:28px;font-weight:800;letter-spacing:6px;background:#ecfdf5;color:#047857;padding:14px 20px;border-radius:10px;text-align:center;margin:16px 0;">
+            {otp_code}
+          </div>
+          <p style="font-size:13px;color:#64748b;">Mã có hiệu lực trong <strong>10 phút</strong>. Nếu bạn không thực hiện yêu cầu này, vui lòng bỏ qua email.</p>
+        </div>
+        """
+
+        await asyncio.to_thread(self._send_smtp_email, target_recipient, subject, body_text, body_html)
+
+        otp_key = f"pwd_reset:{normalized_email}"
+        await self._otp_set(otp_key, {"otp_hash": otp_hash, "attempts": 0}, ttl_seconds=600)
+        await self._otp_set(cooldown_key, {"sent": True}, ttl_seconds=30)
+
+        masked = self._mask_email(target_recipient)
+        return ForgotPasswordResponse(
+            message=f"Đã gửi mã OTP 6 số tới {masked}. Mã có hiệu lực 10 phút.",
+            delivered_to=masked,
+        )
+
+    async def reset_password(self, payload: ResetPasswordRequest) -> Dict[str, Any]:
+        """Verify 6-digit OTP from Redis and update user's password hash cleanly."""
+        normalized_email = payload.email.strip().lower()
+        otp_key = f"pwd_reset:{normalized_email}"
+        record = await self._otp_get(otp_key)
+        if not record:
+            raise BusinessRuleViolationException("Mã OTP không tồn tại hoặc đã hết hạn.")
+
+        attempts = int(record.get("attempts", 0))
+        if attempts >= 5:
+            await self._otp_delete(otp_key)
+            raise BusinessRuleViolationException("Bạn đã nhập sai OTP quá 5 lần. Vui lòng gửi lại mã mới.")
+
+        candidate_hash = hashlib.sha256(payload.otp_code.strip().encode("utf-8")).hexdigest()
+        if not hmac.compare_digest(candidate_hash, str(record.get("otp_hash", ""))):
+            record["attempts"] = attempts + 1
+            await self._otp_set(otp_key, record, ttl_seconds=600)
+            raise BusinessRuleViolationException(
+                f"Mã OTP chưa đúng (còn {max(0, 5 - record['attempts'])} lần thử)."
+            )
+
+        user = await self.repository.get_by_email(normalized_email)
+        if user is None or not user.is_active:
+            raise BusinessRuleViolationException("Tài khoản không tồn tại hoặc đang bị khóa.")
+
+        user.password_hash = UserAccount.hash_password(payload.new_password)
+        await self.repository.save(user)
+        await self._otp_delete(otp_key)
+        await self._otp_delete(f"pwd_reset_cd:{normalized_email}")
+
+        await self.publish_domain_event(
+            topic="user.password_reset",
+            payload={"user_id": user.id, "email": user.email},
+            source_service="auth-service",
+        )
+        return {"success": True, "message": "Đổi mật khẩu thành công! Bạn có thể đăng nhập bằng mật khẩu mới."}
 
     async def list_users(
         self,

@@ -35,6 +35,20 @@ class RefundPaymentRequest(BaseModel):
     reason: Optional[str] = Field(default="Customer requested refund")
 
 
+class CreateVnpayUrlRequest(BaseModel):
+    amount: float = Field(..., ge=10000, description="Amount in VND (>= 10,000 VND)")
+    purpose: str = Field(default="wallet_topup", description="wallet_topup | ride | food_order")
+    reference_id: Optional[str] = Field(default=None)
+    description: Optional[str] = Field(default=None)
+
+
+class CreateVnpayUrlResponse(BaseModel):
+    payment_url: str
+    txn_ref: str
+    amount: float
+    status: str = "pending"
+
+
 class WalletResponse(BaseModel):
     id: str
     user_id: str

@@ -574,6 +574,37 @@ export class AuthApiService extends BaseApiClient {
     }
     return res;
   }
+
+  async forgotPassword(email) {
+    return this.request(
+      '/forgot-password',
+      {
+        method: 'POST',
+        strict: true,
+        body: JSON.stringify({ email: (email || '').trim().toLowerCase() })
+      },
+      () => ({
+        message: 'Đã ghi nhận yêu cầu đặt lại mật khẩu (Demo Simulation).',
+        delivered_to: email
+      })
+    );
+  }
+
+  async resetPassword({ email, otpCode, newPassword }) {
+    return this.request(
+      '/reset-password',
+      {
+        method: 'POST',
+        strict: true,
+        body: JSON.stringify({
+          email: (email || '').trim().toLowerCase(),
+          otp_code: String(otpCode || '').trim(),
+          new_password: newPassword
+        })
+      },
+      () => ({ success: true, message: 'Đổi mật khẩu thành công (Demo Simulation).' })
+    );
+  }
 }
 
 /**
@@ -1936,6 +1967,30 @@ export class PromoApiService extends BaseApiClient {
 export class PaymentApiService extends BaseApiClient {
   constructor() {
     super('payment-service:8006', '/api/payments');
+  }
+
+  async getWallet(userId) {
+    return this.request(`/wallets/${encodeURIComponent(userId)}`, { method: 'GET' }, () => null);
+  }
+
+  async getTransactions(userId) {
+    return this.request(`/transactions/${encodeURIComponent(userId)}`, { method: 'GET' }, () => null);
+  }
+
+  async createVnpayUrl({ amount, purpose = 'wallet_topup', referenceId = null, description = null }) {
+    return this.request(
+      '/vnpay/create-url',
+      {
+        method: 'POST',
+        strict: true,
+        body: JSON.stringify({
+          amount: Number(amount),
+          purpose,
+          reference_id: referenceId || undefined,
+          description: description || undefined
+        })
+      }
+    );
   }
 
   async processTransaction({ userId, amount, method, referenceId, referenceType, description }) {

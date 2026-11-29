@@ -11,10 +11,13 @@ from app.repositories import UserAccountRepository
 from app.schemas import (
     AuthTokenResponse,
     FirebaseLoginRequest,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
     GoogleOAuthExchangeRequest,
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
+    ResetPasswordRequest,
     ToggleUserStatusRequest,
     TokenVerificationResponse,
     UserAccountResponse,
@@ -35,12 +38,13 @@ def get_auth_service(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> AuthApplicationService:
-    """Construct AuthApplicationService with injected Repository, AuthVerifier, and EventBus."""
+    """Construct AuthApplicationService with injected Repository, AuthVerifier, EventBus, and Redis Cache."""
     repository = UserAccountRepository(session=session)
     return AuthApplicationService(
         repository=repository,
         auth_verifier=request.app.state.auth_verifier,
         event_publisher=request.app.state.event_bus,
+        cache_provider=getattr(request.app.state, "redis_manager", None),
     )
 
 
@@ -87,6 +91,24 @@ async def refresh_access_token(
 ) -> AuthTokenResponse:
     """Issue a fresh access token using a valid refresh token."""
     return await service.refresh_token(payload.refresh_token)
+
+
+@router.post("/forgot-password", response_model=ForgotPasswordResponse)
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    service: AuthApplicationService = Depends(get_auth_service),
+) -> ForgotPasswordResponse:
+    """Send a 6-digit password reset OTP to the user's email (or shared recovery Gmail for @rideeat.vn demo accounts)."""
+    return await service.forgot_password(payload)
+
+
+@router.post("/reset-password")
+async def reset_password(
+    payload: ResetPasswordRequest,
+    service: AuthApplicationService = Depends(get_auth_service),
+) -> dict:
+    """Verify the 6-digit OTP and reset the user's password."""
+    return await service.reset_password(payload)
 
 
 @router.get("/me", response_model=UserAccountResponse)
