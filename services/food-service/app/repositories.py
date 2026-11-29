@@ -94,12 +94,12 @@ class FoodOrderRepository(SqlAlchemyRepository[FoodOrder]):
         return list(result.scalars().all())
 
     async def list_available_for_driver(self, skip: int = 0, limit: int = 50) -> List[FoodOrder]:
-        """List food orders prepared by restaurants and waiting for a delivery driver."""
+        """List food orders available for driver acceptance (pending, confirmed, or preparing)."""
         stmt = (
             select(FoodOrder)
             .where(
                 FoodOrder.driver_id.is_(None),
-                FoodOrder.status.in_(["preparing", "confirmed"]),
+                FoodOrder.status.in_(["pending", "confirmed", "preparing"]),
             )
             .order_by(FoodOrder.created_at.desc())
             .offset(skip)

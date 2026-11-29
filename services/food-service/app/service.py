@@ -492,7 +492,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         return saved
 
     async def assign_driver(self, order_id: str, driver_id: str) -> FoodOrder:
-        """Assign a delivery driver and transition order to 'delivering'."""
+        """Assign a delivery driver concurrently (while pending/confirmed) or start delivering if preparing."""
         order = await self._repository.get_by_id_or_raise(order_id)
         order.assign_driver(driver_id=driver_id)
         saved = await self._repository.save(order)
@@ -501,6 +501,23 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
             order_id=saved.id,
             payload={
                 "event": "order.driver_assigned",
+                "order_id": saved.id,
+                "driver_id": saved.driver_id,
+                "status": saved.status,
+            },
+        )
+        return saved
+
+    async def pickup_order(self, order_id: str, driver_id: str) -> FoodOrder:
+        """Driver picks up prepared food at the restaurant and starts delivery."""
+        order = await self._repository.get_by_id_or_raise(order_id)
+        order.start_delivery(driver_id=driver_id)
+        saved = await self._repository.save(order)
+
+        await self._ws_manager.broadcast_to_order(
+            order_id=saved.id,
+            payload={
+                "event": "order.delivering",
                 "order_id": saved.id,
                 "driver_id": saved.driver_id,
                 "status": saved.status,

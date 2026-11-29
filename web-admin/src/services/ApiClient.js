@@ -260,9 +260,13 @@ export class BaseApiClient {
     this.#basePath = basePath;
     this.#customBaseUrl = baseUrl;
     this.#authToken =
+      (typeof window !== 'undefined' && window.sessionStorage
+        ? sessionStorage.getItem('rideeat_jwt_token')
+        : null) ||
       (typeof window !== 'undefined' && window.localStorage
         ? localStorage.getItem('rideeat_jwt_token')
-        : null) || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.rideeat-demo-jwt';
+        : null) ||
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.rideeat-demo-jwt';
     this.#timeoutMs = timeoutMs;
   }
 
@@ -277,16 +281,27 @@ export class BaseApiClient {
 
   setAuthToken(token) {
     this.#authToken = token;
-    if (token) {
-      localStorage.setItem('rideeat_jwt_token', token);
+    if (token && typeof window !== 'undefined' && window.sessionStorage) {
+      sessionStorage.setItem('rideeat_jwt_token', token);
+    }
+  }
+
+  clearAuthToken() {
+    this.#authToken = null;
+    if (typeof window !== 'undefined') {
+      try { sessionStorage.removeItem('rideeat_jwt_token'); } catch (_) {}
     }
   }
 
   getAuthHeaders() {
     const activeToken =
+      (typeof window !== 'undefined' && window.sessionStorage
+        ? sessionStorage.getItem('rideeat_jwt_token')
+        : null) ||
+      this.#authToken ||
       (typeof window !== 'undefined' && window.localStorage
         ? localStorage.getItem('rideeat_jwt_token')
-        : null) || this.#authToken;
+        : null);
     return {
       'Content-Type': 'application/json',
       ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
@@ -319,7 +334,8 @@ export class BaseApiClient {
           const errJson = await response.json();
           errorDetail =
             errJson?.error?.message ||
-            (typeof errJson?.detail === 'string' ? errJson.detail : JSON.stringify(errJson?.detail)) ||
+            errJson?.message ||
+            (typeof errJson?.detail === 'string' ? errJson.detail : errJson?.detail ? JSON.stringify(errJson.detail) : null) ||
             errorDetail;
         } catch (_) {}
         const httpErr = new Error(errorDetail);
@@ -1634,6 +1650,14 @@ export class FoodApiService extends BaseApiClient {
         body: JSON.stringify(driverId ? { driver_id: driverId } : {})
       },
       () => ({ id: orderId, status: 'delivering', driver_id: driverId || 'demo-driver-001' })
+    );
+  }
+
+  async pickupFoodDelivery(orderId) {
+    return this.request(
+      `/orders/${encodeURIComponent(orderId)}/pickup`,
+      { method: 'POST', strict: true },
+      () => ({ id: orderId, status: 'delivering' })
     );
   }
 

@@ -1,0 +1,12 @@
+{
+  "id": "rideeat-env-local",
+  "name": "RideEat Local Docker Gateway",
+  "values": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "default",
+      "enabled": true
+    }
+  ]
+}

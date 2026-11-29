@@ -205,14 +205,15 @@ const RIDE_STATE_LABELS = {
   COMPLETED: '6. Hoàn thành'
 };
 
-const FOOD_STATES = ['CONFIRMED', 'PREPARING', 'READY', 'DELIVERING', 'DELIVERED'];
+const FOOD_STATES = ['CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'];
 const FOOD_STATE_LABELS = {
-  PENDING: 'Chờ quán nhận',
-  CONFIRMED: 'Đã gửi tới quán',
-  PREPARING: 'Bếp đang nấu',
-  READY: 'Chờ tài xế nhận',
+  PENDING: 'Chờ Quán & Tài xế nhận',
+  CONFIRMED: 'Quán & Tài xế nhận đơn',
+  PREPARING: 'Bếp đang làm món',
+  READY: 'Bếp làm xong • Chờ lấy',
   DELIVERING: 'Tài xế đang giao',
-  DELIVERED: 'Đã giao xong'
+  DELIVERED: 'Đã giao xong',
+  CANCELLED: 'Đã hủy'
 };
 
 const DEMO_ACCOUNTS = {
@@ -1142,13 +1143,15 @@ export default function App() {
 
     if (targetOrder?.fromBackend || !isSimulationMode) {
       try {
-        if (nextStatus === 'PREPARING') {
+        if (nextStatus === 'CONFIRMED') {
           await apiRegistry.food.confirmOrder(orderId);
-        } else if (nextStatus === 'READY') {
+        } else if (nextStatus === 'PREPARING') {
           await apiRegistry.food.prepareOrder(orderId);
         }
       } catch (err) {
         console.warn('Backend food order transition notice:', err?.message || err);
+        alert(`⚠️ Không thể cập nhật trạng thái đơn: ${err?.message || 'Vui lòng thử lại.'}`);
+        return;
       }
     }
 
@@ -1175,23 +1178,6 @@ export default function App() {
       })
     );
 
-    // When Merchant marks READY -> Broadcast Food Delivery Offer to Driver Portal
-    if (nextStatus === 'READY' && targetOrder) {
-      soaEventBus.publish('FOOD_DELIVERY_REQUESTED', {
-        orderId,
-        restaurantName: targetOrder.restaurantName || currentUser?.name || 'Phở Thìn Bờ Hồ - Chi Nhánh Q.1',
-        restaurantAddress: targetOrder.restaurantAddress || currentUser?.address || '120 Nguyễn Thị Minh Khai, Quận 1, TP.HCM',
-        customerName: targetOrder.customerName || 'Khách hàng RideEat',
-        customerPhone: targetOrder.customerPhone || '0908***123',
-        deliveryAddress: targetOrder.deliveryAddress || 'Chợ Bến Thành, Quận 1, TP.HCM',
-        items: targetOrder.items || [],
-        total: targetOrder.total || 0,
-        deliveryFee: targetOrder.deliveryFee || 15000,
-        pickupPin: targetOrder.pickupPin || '5812',
-        fromBackend: Boolean(targetOrder.fromBackend)
-      });
-    }
-
     // Broadcast real-time status update to customer & driver tabs
     soaEventBus.publish('FOOD_ORDER_STATE_CHANGED', {
       orderId,
@@ -1199,14 +1185,15 @@ export default function App() {
     });
   };
 
-  // Driver Food Delivery Handlers (3-Role GrabFood Workflow)
+  // Driver Food Delivery Handlers (3-Role Concurrent GrabFood Workflow)
   const handleAcceptFoodOffer = async () => {
     if (!incomingFoodOffer) return;
     const offer = incomingFoodOffer;
+    let acceptResp = null;
 
     if (offer.fromBackend || !isSimulationMode) {
       try {
-        await apiRegistry.food.acceptFoodDelivery(offer.orderId, currentUser?.id);
+        acceptResp = await apiRegistry.food.acceptFoodDelivery(offer.orderId, currentUser?.id);
       } catch (err) {
         setIncomingFoodOffer(null);
         declinedFoodIdsRef.current.add(offer.orderId);
@@ -1216,17 +1203,26 @@ export default function App() {
     }
 
     const assignedShipper = {
-      id: currentUser?.id || 'drv-partner-001',
+      id: currentUser?.id || 'demo-driver-001',
       name: currentUser?.name || 'Trần Minh Tài',
       phone: currentUser?.phone || '0988***456',
       plate: currentUser?.licensePlate || '59-X3 888.99'
     };
 
+    const backendStatus = String(acceptResp?.status || offer.backendStatus || 'pending').toLowerCase();
+    const initialDriverState =
+      backendStatus === 'delivering'
+        ? 'PICKED_UP'
+        : backendStatus === 'preparing'
+        ? 'READY'
+        : 'WAITING_KITCHEN';
+
     setIncomingFoodOffer(null);
     setActiveFoodDelivery({
       ...offer,
-      state: 'DELIVERING',
-      pickedUp: false,
+      state: initialDriverState,
+      backendStatus,
+      pickedUp: backendStatus === 'delivering',
       driver: assignedShipper
     });
     if (driverSoundEnabled) {
@@ -1234,7 +1230,7 @@ export default function App() {
     }
     soaEventBus.publish('FOOD_ORDER_STATE_CHANGED', {
       orderId: offer.orderId,
-      nextStatus: 'DELIVERING',
+      nextStatus: backendStatus === 'delivering' ? 'DELIVERING' : null,
       shipper: assignedShipper
     });
   };
@@ -1246,12 +1242,26 @@ export default function App() {
     setIncomingFoodOffer(null);
   };
 
-  const handlePickupFoodDelivery = () => {
+  const handlePickupFoodDelivery = async () => {
     if (!activeFoodDelivery) return;
-    setActiveFoodDelivery((prev) => (prev ? { ...prev, pickedUp: true } : prev));
+    const order = activeFoodDelivery;
+    if (order.fromBackend || !isSimulationMode) {
+      try {
+        await apiRegistry.food.pickupFoodDelivery(order.orderId);
+      } catch (err) {
+        alert(`⚠️ Chưa thể lấy món: ${err?.message || 'Quán cần bắt đầu làm món trước.'}`);
+        return;
+      }
+    }
+    setActiveFoodDelivery((prev) => (prev ? { ...prev, state: 'PICKED_UP', pickedUp: true, backendStatus: 'delivering' } : prev));
     if (driverSoundEnabled) {
       playSoundChime('DRIVER');
     }
+    soaEventBus.publish('FOOD_ORDER_STATE_CHANGED', {
+      orderId: order.orderId,
+      nextStatus: 'DELIVERING',
+      shipper: order.driver
+    });
   };
 
   const handleCompleteFoodDelivery = async () => {
@@ -1828,6 +1838,7 @@ export default function App() {
     setRideChatsMap({});
     setUnreadChatMap({});
     setChatDraft('');
+    apiRegistry.auth.clearAuthToken();
     setCurrentUser(null);
     setAiOpen(false);
   };
@@ -1997,31 +2008,43 @@ Quy tắc giao tiếp:
       }
     });
 
-    // 2. Food Order State Changed -> Customer & Merchant tabs follow kitchen/driver status live
+    // 2. Food Order State Changed -> Customer, Merchant & Driver tabs follow status live
     const unsubFoodState = soaEventBus.subscribe('FOOD_ORDER_STATE_CHANGED', (evt) => {
       if (!evt || !evt.orderId) return;
       setActiveFoodOrder((curr) => {
         if (!curr || curr.order_id !== evt.orderId) return curr;
+        const resolved = evt.nextStatus || curr.state;
         return {
           ...curr,
-          state: evt.nextStatus,
-          status: evt.nextStatus,
+          state: resolved,
+          status: resolved,
           shipper: evt.shipper || curr.shipper || null
         };
       });
       setMerchantOrders((prev) =>
         prev.map((o) => {
           if (o.orderId !== evt.orderId) return o;
-          if (evt.nextStatus === 'DELIVERED' && o.status !== 'DELIVERED') {
+          const resolved = evt.nextStatus || o.status;
+          if (resolved === 'DELIVERED' && o.status !== 'DELIVERED') {
             setMerchantCompletedOrdersCount((c) => c + 1);
           }
           return {
             ...o,
-            status: evt.nextStatus,
+            status: resolved,
             shipper: evt.shipper || o.shipper
           };
         })
       );
+      setActiveFoodDelivery((curr) => {
+        if (!curr || curr.orderId !== evt.orderId) return curr;
+        if (evt.nextStatus === 'PREPARING') {
+          return { ...curr, state: 'READY', backendStatus: 'preparing' };
+        }
+        if (evt.nextStatus === 'CANCELLED') {
+          return { ...curr, state: 'CANCELLED', backendStatus: 'cancelled' };
+        }
+        return curr;
+      });
     });
 
     // 2b. Food Delivery Requested -> Driver tab receives GrabFood pickup offer
@@ -2485,13 +2508,19 @@ Quy tắc giao tiếp:
         if (cancelled || res?._mode !== 'LIVE_BACKEND') return;
         const orders = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : [];
         const readyOrder = orders.find(
-          (o) => o && o.id && String(o.status).toLowerCase() === 'preparing' && !declinedFoodIdsRef.current.has(o.id)
+          (o) =>
+            o &&
+            o.id &&
+            ['pending', 'confirmed', 'preparing'].includes(String(o.status).toLowerCase()) &&
+            !o.driver_id &&
+            !declinedFoodIdsRef.current.has(o.id)
         );
         if (readyOrder) {
           const matchedRest = restaurants.find((r) => r.id === readyOrder.restaurant_id);
           setIncomingFoodOffer({
             orderId: readyOrder.id,
-            restaurantName: matchedRest?.name || 'Nhà hàng GrabFood',
+            backendStatus: String(readyOrder.status || 'pending').toLowerCase(),
+            restaurantName: matchedRest?.name || 'Bếp Trung Tâm RideEat Kitchen',
             restaurantAddress: matchedRest?.address || 'Quận 1, TP.HCM',
             customerName: readyOrder.customer_id || 'Khách hàng RideEat',
             customerPhone: '0908***123',
@@ -2536,8 +2565,8 @@ Quy tắc giao tiếp:
     const mapStatus = (st) => {
       const s = String(st || '').toLowerCase();
       if (s === 'cancelled') return 'CANCELLED';
-      if (s === 'confirmed') return 'PREPARING';
-      if (s === 'preparing') return 'READY';
+      if (s === 'confirmed') return 'CONFIRMED';
+      if (s === 'preparing') return 'PREPARING';
       if (s === 'delivering') return 'DELIVERING';
       if (s === 'completed') return 'DELIVERED';
       return 'CONFIRMED';
@@ -2567,6 +2596,55 @@ Quy tắc giao tiếp:
     };
   }, [currentUser?.role, activeFoodOrder?.order_id, activeFoodOrder?.fromBackend, activeFoodOrder?.state, isSimulationMode]);
 
+  // Driver active food order polling (wait for restaurant confirmation & cooking -> ready for pickup)
+  useEffect(() => {
+    const isDriverActiveFood =
+      (currentUser?.role === 'DRIVER' || activeTab === 'PARTNER') &&
+      activeFoodDelivery?.orderId &&
+      activeFoodDelivery?.fromBackend &&
+      !isSimulationMode &&
+      activeFoodDelivery.state !== 'DELIVERED' &&
+      activeFoodDelivery.state !== 'CANCELLED';
+
+    if (!isDriverActiveFood) return;
+
+    let cancelled = false;
+    const pollDriverFood = async () => {
+      try {
+        const res = await apiRegistry.food.getOrderById(activeFoodDelivery.orderId);
+        if (cancelled || res?._mode !== 'LIVE_BACKEND' || !res?.status) return;
+        const s = String(res.status).toLowerCase();
+        const mappedDriverState =
+          s === 'cancelled'
+            ? 'CANCELLED'
+            : s === 'completed'
+            ? 'DELIVERED'
+            : s === 'delivering'
+            ? 'PICKED_UP'
+            : s === 'preparing'
+            ? 'READY'
+            : 'WAITING_KITCHEN';
+        setActiveFoodDelivery((curr) => {
+          if (!curr || curr.orderId !== activeFoodDelivery.orderId) return curr;
+          if (curr.state === mappedDriverState && curr.backendStatus === s) return curr;
+          return {
+            ...curr,
+            state: mappedDriverState,
+            backendStatus: s,
+            pickedUp: mappedDriverState === 'PICKED_UP' || mappedDriverState === 'DELIVERED'
+          };
+        });
+      } catch (_) {}
+    };
+
+    pollDriverFood();
+    const timer = setInterval(pollDriverFood, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [currentUser?.role, activeTab, activeFoodDelivery?.orderId, activeFoodDelivery?.fromBackend, activeFoodDelivery?.state, isSimulationMode]);
+
   useEffect(() => {
     const canPollMerchant = (currentUser?.role === 'RESTAURANT' || activeTab === 'MERCHANT') && !isSimulationMode;
     if (!canPollMerchant) return;
@@ -2574,11 +2652,11 @@ Quy tắc giao tiếp:
     const mapStatus = (st) => {
       const s = String(st || '').toLowerCase();
       if (s === 'cancelled') return 'CANCELLED';
-      if (s === 'confirmed') return 'PREPARING';
-      if (s === 'preparing') return 'READY';
+      if (s === 'confirmed') return 'CONFIRMED';
+      if (s === 'preparing') return 'PREPARING';
       if (s === 'delivering') return 'DELIVERING';
       if (s === 'completed') return 'DELIVERED';
-      return 'CONFIRMED';
+      return 'PENDING';
     };
 
     let cancelled = false;
@@ -3965,7 +4043,7 @@ Quy tắc giao tiếp:
       customerName: currentUser?.name || 'Khách hàng',
       customerPhone: '0908***123',
       orderTime: 'Vừa xong',
-      status: 'CONFIRMED',
+      status: 'PENDING',
       prepMinutes: 15,
       deliveryFee,
       pickupPin: Math.floor(1000 + Math.random() * 9000).toString(),
@@ -3979,7 +4057,7 @@ Quy tắc giao tiếp:
     if (merchantSoundEnabled) {
       playSoundChime('MERCHANT');
     }
-    // Broadcast real-time food order to merchant tabs
+    // Broadcast real-time food order simultaneously to BOTH merchant and driver tabs
     soaEventBus.publish('FOOD_ORDER_CREATED', {
       order: {
         ...orderRes,
@@ -3989,6 +4067,20 @@ Quy tắc giao tiếp:
         customerName: currentUser?.name || 'Khách hàng'
       },
       merchantOrder: newMerchantOrder
+    });
+    soaEventBus.publish('FOOD_DELIVERY_REQUESTED', {
+      orderId: orderRes.order_id,
+      backendStatus: 'pending',
+      restaurantName: newMerchantOrder.restaurantName,
+      restaurantAddress: newMerchantOrder.restaurantAddress,
+      customerName: newMerchantOrder.customerName,
+      customerPhone: newMerchantOrder.customerPhone,
+      deliveryAddress: newMerchantOrder.deliveryAddress,
+      items: newMerchantOrder.items,
+      total: foodFinalTotal,
+      deliveryFee,
+      pickupPin: newMerchantOrder.pickupPin,
+      fromBackend: Boolean(orderRes.fromBackend)
     });
     setCart([]);
     } finally {
@@ -6202,15 +6294,33 @@ Quy tắc giao tiếp:
                 <span
                   className="badge-soa"
                   style={{
-                    background: activeFoodDelivery.state === 'DELIVERED' ? '#dcfce7' : '#fef3c7',
-                    color: activeFoodDelivery.state === 'DELIVERED' ? '#15803d' : '#b45309'
+                    background:
+                      activeFoodDelivery.state === 'CANCELLED'
+                        ? '#fef2f2'
+                        : activeFoodDelivery.state === 'DELIVERED'
+                        ? '#dcfce7'
+                        : activeFoodDelivery.state === 'READY'
+                        ? '#eff6ff'
+                        : '#fef3c7',
+                    color:
+                      activeFoodDelivery.state === 'CANCELLED'
+                        ? '#dc2626'
+                        : activeFoodDelivery.state === 'DELIVERED'
+                        ? '#15803d'
+                        : activeFoodDelivery.state === 'READY'
+                        ? '#1d4ed8'
+                        : '#b45309'
                   }}
                 >
-                  {activeFoodDelivery.state === 'DELIVERED'
+                  {activeFoodDelivery.state === 'CANCELLED'
+                    ? '✕ Đơn đã bị hủy'
+                    : activeFoodDelivery.state === 'DELIVERED'
                     ? '✓ Đã giao xong'
                     : activeFoodDelivery.pickedUp
                     ? '🛵 Đang giao tới khách'
-                    : '🏪 Đến quán lấy món'}
+                    : activeFoodDelivery.state === 'READY'
+                    ? '🍳 Bếp đang làm / Chờ lấy món'
+                    : '⏳ Đã nhận • Chờ quán xác nhận & nấu'}
                 </span>
               </div>
 
@@ -6252,15 +6362,29 @@ Quy tắc giao tiếp:
                 </div>
               </div>
 
-              {activeFoodDelivery.state !== 'DELIVERED' ? (
+              {activeFoodDelivery.state === 'CANCELLED' ? (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: '#fef2f2', borderRadius: '10px', color: '#dc2626', fontWeight: 700 }}>
+                  <span>✕ Đơn hàng đã bị hủy.</span>
+                  <button type="button" className="btn-secondary" onClick={() => setActiveFoodDelivery(null)}>Đóng</button>
+                </div>
+              ) : activeFoodDelivery.state !== 'DELIVERED' ? (
                 !activeFoodDelivery.pickedUp ? (
                   <button
                     type="button"
                     className="btn-primary"
-                    style={{ width: '100%', padding: '12px', background: '#f59e0b', borderColor: '#f59e0b' }}
+                    disabled={activeFoodDelivery.state === 'WAITING_KITCHEN'}
+                    style={{
+                      width: '100%',
+                      padding: '12px',
+                      background: activeFoodDelivery.state === 'WAITING_KITCHEN' ? '#94a3b8' : '#f59e0b',
+                      borderColor: activeFoodDelivery.state === 'WAITING_KITCHEN' ? '#94a3b8' : '#f59e0b',
+                      cursor: activeFoodDelivery.state === 'WAITING_KITCHEN' ? 'not-allowed' : 'pointer'
+                    }}
                     onClick={handlePickupFoodDelivery}
                   >
-                    Đã lấy món (#{activeFoodDelivery.pickupPin || '5812'})
+                    {activeFoodDelivery.state === 'WAITING_KITCHEN'
+                      ? '⏳ Chờ Quán nhận đơn & bắt đầu làm món...'
+                      : `Đã lấy món (#${activeFoodDelivery.pickupPin || '5812'}) • Bắt đầu giao`}
                   </button>
                 ) : (
                   <button
@@ -6594,9 +6718,9 @@ Quy tắc giao tiếp:
               <div className="uiv-category-scroll" style={{ marginBottom: '12px', marginTop: '0' }}>
                 {[
                   { key: 'ALL', label: `Tất cả (${merchantOrders.filter((o) => o.status !== 'CANCELLED').length})` },
-                  { key: 'CONFIRMED', label: `Đơn mới (${merchantOrders.filter((o) => o.status === 'CONFIRMED' || o.status === 'PENDING').length})` },
-                  { key: 'PREPARING', label: `Bếp nấu (${merchantOrders.filter((o) => o.status === 'PREPARING').length})` },
-                  { key: 'READY', label: `Chờ shipper (${merchantOrders.filter((o) => o.status === 'READY' || o.status === 'READY_FOR_PICKUP').length})` },
+                  { key: 'PENDING', label: `Đơn mới (${merchantOrders.filter((o) => o.status === 'PENDING').length})` },
+                  { key: 'CONFIRMED', label: `Chờ nấu (${merchantOrders.filter((o) => o.status === 'CONFIRMED').length})` },
+                  { key: 'PREPARING', label: `Đang làm món (${merchantOrders.filter((o) => o.status === 'PREPARING' || o.status === 'READY' || o.status === 'READY_FOR_PICKUP').length})` },
                   { key: 'DELIVERING', label: `Đang giao (${merchantOrders.filter((o) => o.status === 'DELIVERING').length})` },
                   { key: 'DELIVERED', label: `Đã giao (${merchantOrders.filter((o) => o.status === 'DELIVERED').length})` },
                   { key: 'CANCELLED', label: `Đã hủy (${merchantOrders.filter((o) => o.status === 'CANCELLED').length})` }
@@ -6615,8 +6739,7 @@ Quy tắc giao tiếp:
               {(() => {
                 const displayedOrders = merchantOrders.filter((o) => {
                   if (merchantFilterStatus === 'ALL') return o.status !== 'CANCELLED';
-                  if (merchantFilterStatus === 'CONFIRMED') return o.status === 'CONFIRMED' || o.status === 'PENDING';
-                  if (merchantFilterStatus === 'READY') return o.status === 'READY' || o.status === 'READY_FOR_PICKUP';
+                  if (merchantFilterStatus === 'PREPARING') return o.status === 'PREPARING' || o.status === 'READY' || o.status === 'READY_FOR_PICKUP';
                   return o.status === merchantFilterStatus;
                 });
 
@@ -6631,19 +6754,20 @@ Quy tắc giao tiếp:
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                     {displayedOrders.map((ord) => {
-                      const isConfirmed = ord.status === 'CONFIRMED' || ord.status === 'PENDING';
-                      const isPreparing = ord.status === 'PREPARING';
-                      const isReady = ord.status === 'READY' || ord.status === 'READY_FOR_PICKUP';
+                      const isPending = ord.status === 'PENDING';
+                      const isConfirmed = ord.status === 'CONFIRMED';
+                      const isPreparing = ord.status === 'PREPARING' || ord.status === 'READY' || ord.status === 'READY_FOR_PICKUP';
                       const isDelivering = ord.status === 'DELIVERING';
                       const isDelivered = ord.status === 'DELIVERED';
                       const isCancelled = ord.status === 'CANCELLED';
+                      const hasDriver = Boolean(ord.shipper?.name);
 
                       return (
                         <div
                           key={ord.orderId}
                           style={{
                             background: isDelivered || isCancelled ? 'var(--bg-subtle)' : 'var(--bg-card)',
-                            border: `1px solid ${isCancelled ? '#fca5a5' : isConfirmed ? '#f59e0b' : isPreparing ? '#3b82f6' : isReady ? '#f97316' : isDelivering ? '#0284c7' : 'var(--border-color)'}`,
+                            border: `1px solid ${isCancelled ? '#fca5a5' : isPending ? '#f59e0b' : isConfirmed ? '#0ea5e9' : isPreparing ? '#3b82f6' : isDelivering ? '#0284c7' : 'var(--border-color)'}`,
                             borderRadius: '12px',
                             padding: '14px',
                             boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
@@ -6661,12 +6785,22 @@ Quy tắc giao tiếp:
                             <span
                               className="badge-soa"
                               style={{
-                                background: isCancelled ? '#fef2f2' : isConfirmed ? '#fef3c7' : isPreparing ? '#eff6ff' : isReady ? '#fff7ed' : isDelivering ? '#e0f2fe' : '#f1f5f9',
-                                color: isCancelled ? '#dc2626' : isConfirmed ? '#b45309' : isPreparing ? '#1d4ed8' : isReady ? '#c2410c' : isDelivering ? '#0369a1' : '#64748b',
-                                borderColor: isCancelled ? '#fecaca' : isConfirmed ? '#fde68a' : isPreparing ? '#bfdbfe' : isReady ? '#fed7aa' : isDelivering ? '#bae6fd' : '#cbd5e1'
+                                background: isCancelled ? '#fef2f2' : isPending ? '#fef3c7' : isConfirmed ? '#e0f2fe' : isPreparing ? '#eff6ff' : isDelivering ? '#e0f2fe' : '#f1f5f9',
+                                color: isCancelled ? '#dc2626' : isPending ? '#b45309' : isConfirmed ? '#0369a1' : isPreparing ? '#1d4ed8' : isDelivering ? '#0369a1' : '#64748b',
+                                borderColor: isCancelled ? '#fecaca' : isPending ? '#fde68a' : isConfirmed ? '#bae6fd' : isPreparing ? '#bfdbfe' : isDelivering ? '#bae6fd' : '#cbd5e1'
                               }}
                             >
-                              {isCancelled ? '✕ Đã tự động hủy' : isConfirmed ? '🔔 Đơn mới cần nhận' : isPreparing ? '🍳 Bếp đang nấu' : isReady ? '⏳ Chờ Tài xế nhận' : isDelivering ? '🛵 Tài xế đang giao' : '✓ Đã hoàn thành'}
+                              {isCancelled
+                                ? '✕ Đã tự động hủy'
+                                : isPending
+                                ? '🔔 Đơn mới cần nhận'
+                                : isConfirmed
+                                ? (hasDriver ? '✅ Đủ Quán & Tài xế' : '⏳ Chờ Tài xế cùng nhận')
+                                : isPreparing
+                                ? '🍳 Bếp đang làm món'
+                                : isDelivering
+                                ? '🛵 Tài xế đang giao'
+                                : '✓ Đã hoàn thành'}
                             </span>
                           </div>
 
@@ -6694,10 +6828,10 @@ Quy tắc giao tiếp:
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem', color: '#64748b', marginBottom: '10px' }}>
                             <span>
                               Shipper:{' '}
-                              {ord.shipper?.name ? (
-                                <strong>{ord.shipper.name}{ord.shipper.plate ? ` (${ord.shipper.plate})` : ''}</strong>
+                              {hasDriver ? (
+                                <strong style={{ color: '#059669' }}>✓ {ord.shipper.name}{ord.shipper.plate ? ` (${ord.shipper.plate})` : ''}</strong>
                               ) : (
-                                <em style={{ color: '#d97706' }}>Chưa gán (chờ Tài xế nhận)</em>
+                                <em style={{ color: '#d97706' }}>⏳ Chờ Tài xế nhận đơn...</em>
                               )}
                             </span>
                             <span style={{ fontWeight: 700, color: '#1d4ed8' }}>
@@ -6707,39 +6841,36 @@ Quy tắc giao tiếp:
 
                           {/* Kanban Action Buttons */}
                           <div>
-                            {isConfirmed && (
+                            {isPending && (
                               <button
                                 type="button"
                                 className="btn-primary"
                                 style={{ width: '100%', padding: '8px', background: '#f59e0b', borderColor: '#f59e0b' }}
-                                onClick={() => handleUpdateOrderStatus(ord.orderId, 'PREPARING')}
+                                onClick={() => handleUpdateOrderStatus(ord.orderId, 'CONFIRMED')}
                               >
-                                Nhận & Nấu
+                                ✓ Nhận đơn
                               </button>
                             )}
-                            {isPreparing && (
+                            {isConfirmed && (
                               <button
                                 type="button"
                                 className="btn-primary"
-                                style={{ width: '100%', padding: '8px', background: '#3b82f6', borderColor: '#3b82f6' }}
-                                onClick={() => handleUpdateOrderStatus(ord.orderId, 'READY')}
+                                disabled={!hasDriver}
+                                style={{
+                                  width: '100%',
+                                  padding: '8px',
+                                  background: hasDriver ? '#3b82f6' : '#94a3b8',
+                                  borderColor: hasDriver ? '#3b82f6' : '#94a3b8',
+                                  cursor: hasDriver ? 'pointer' : 'not-allowed'
+                                }}
+                                onClick={() => handleUpdateOrderStatus(ord.orderId, 'PREPARING')}
                               >
-                                Gọi Tài xế
+                                {hasDriver ? '🍳 Bắt đầu làm món' : '⏳ Chờ Tài xế cùng nhận đơn trước khi nấu'}
                               </button>
                             )}
-                            {isReady && (
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                <div style={{ textAlign: 'center', padding: '8px', background: '#fff7ed', borderRadius: '8px', fontSize: '0.82rem', color: '#c2410c', fontWeight: 700, border: '1px solid #fed7aa' }}>
-                                  ⏳ Chờ Tài xế nhận đơn...
-                                </div>
-                                <button
-                                  type="button"
-                                  className="btn-secondary"
-                                  style={{ width: '100%', padding: '6px', fontSize: '0.8rem' }}
-                                  onClick={() => handleUpdateOrderStatus(ord.orderId, 'READY')}
-                                >
-                                  Gọi lại Tài xế
-                                </button>
+                            {isPreparing && (
+                              <div style={{ textAlign: 'center', padding: '8px', background: '#eff6ff', borderRadius: '8px', fontSize: '0.82rem', color: '#1d4ed8', fontWeight: 700, border: '1px solid #bfdbfe' }}>
+                                🍳 Bếp đang làm món • Tài xế {ord.shipper?.name || ''} đang tới lấy
                               </div>
                             )}
                             {isDelivering && (

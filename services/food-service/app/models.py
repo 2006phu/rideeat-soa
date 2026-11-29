@@ -143,8 +143,9 @@ class FoodOrder(BaseORMModel, TimestampMixin):
         self.status = FoodOrderStatus.PREPARING.value
 
     def assign_driver(self, driver_id: str) -> None:
-        """Assign delivery driver and transition from 'confirmed'/'preparing' -> 'delivering'."""
+        """Assign delivery driver concurrently (during pending/confirmed) or move to delivering if preparing."""
         if self.status not in (
+            FoodOrderStatus.PENDING.value,
             FoodOrderStatus.CONFIRMED.value,
             FoodOrderStatus.PREPARING.value,
         ):
@@ -155,7 +156,32 @@ class FoodOrder(BaseORMModel, TimestampMixin):
             )
         if not driver_id or not driver_id.strip():
             raise BusinessRuleViolationException("Valid driver_id is required to assign delivery.")
-        self.driver_id = driver_id.strip()
+        clean_driver_id = driver_id.strip()
+        if self.driver_id and self.driver_id != clean_driver_id:
+            raise BusinessRuleViolationException("Đơn hàng đã có tài xế khác nhận.")
+        self.driver_id = clean_driver_id
+        # Backward-compatible: only jump straight to delivering if kitchen already marked preparing
+        if self.status == FoodOrderStatus.PREPARING.value:
+            self.status = FoodOrderStatus.DELIVERING.value
+
+    def start_delivery(self, driver_id: Optional[str] = None) -> None:
+        """Driver picks up prepared food from restaurant -> transition to 'delivering'."""
+        if self.status not in (
+            FoodOrderStatus.PREPARING.value,
+            FoodOrderStatus.DELIVERING.value,
+        ):
+            raise InvalidStateTransitionException(
+                entity_name="FoodOrder",
+                current_state=self.status,
+                target_state=FoodOrderStatus.DELIVERING.value,
+            )
+        if driver_id and driver_id.strip():
+            clean_driver_id = driver_id.strip()
+            if self.driver_id and self.driver_id != clean_driver_id:
+                raise BusinessRuleViolationException("Chỉ tài xế đã nhận đơn mới có thể lấy món.")
+            self.driver_id = clean_driver_id
+        if not self.driver_id:
+            raise BusinessRuleViolationException("Cần có tài xế nhận đơn trước khi giao.")
         self.status = FoodOrderStatus.DELIVERING.value
 
     def complete_delivery(self) -> None:

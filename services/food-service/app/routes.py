@@ -295,6 +295,17 @@ async def assign_driver_to_order(
     return FoodOrderResponse.model_validate(order)
 
 
+@router.post("/api/food/orders/{order_id}/pickup", response_model=FoodOrderResponse)
+async def pickup_food_order(
+    order_id: str,
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
+    service: FoodApplicationService = Depends(get_food_service),
+) -> FoodOrderResponse:
+    """Driver picks up prepared order from restaurant and transitions to 'delivering'."""
+    order = await service.pickup_order(order_id=order_id, driver_id=current_user.uid)
+    return FoodOrderResponse.model_validate(order)
+
+
 @router.post("/api/food/orders/{order_id}/complete", response_model=FoodOrderResponse)
 async def complete_food_order(
     order_id: str,

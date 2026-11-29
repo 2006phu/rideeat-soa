@@ -1,176 +1,198 @@
 {
   "info": {
-    "_postman_id": "rideeat-soa-v21-collection-2026",
     "name": "RideEat SOA - Complete 9 Microservices Collection",
-    "description": "End-to-End Postman v2.1 API Collection for the RideEat Service-Oriented Architecture (SOA) & Object-Oriented Programming (OOP) Super-App. Includes automated test assertions (`pm.test`) across all 9 bounded contexts.",
+    "_postman_id": "rideeat-soa-9-services-2026",
+    "description": "End-to-end API & RBAC test suite covering all 9 RideEat SOA microservices through API Gateway, including the concurrent Driver + Restaurant food delivery workflow.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    {
-      "key": "baseUrl",
-      "value": "http://localhost:8080",
-      "type": "string"
-    },
-    {
-      "key": "accessToken",
-      "value": "",
-      "type": "string"
-    },
-    {
-      "key": "userId",
-      "value": "usr-customer-001",
-      "type": "string"
-    },
-    {
-      "key": "driverId",
-      "value": "drv-partner-001",
-      "type": "string"
-    },
-    {
-      "key": "rideId",
-      "value": "ride-001",
-      "type": "string"
-    },
-    {
-      "key": "orderId",
-      "value": "ord-001",
-      "type": "string"
-    }
+    { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
+    { "key": "accessToken", "value": "", "type": "string" },
+    { "key": "refreshToken", "value": "", "type": "string" },
+    { "key": "driverToken", "value": "", "type": "string" },
+    { "key": "restaurantToken", "value": "", "type": "string" },
+    { "key": "userId", "value": "demo-customer-001", "type": "string" },
+    { "key": "driverId", "value": "demo-driver-001", "type": "string" },
+    { "key": "restaurantId", "value": "rest-pho-thin-01", "type": "string" },
+    { "key": "menuItemId", "value": "", "type": "string" },
+    { "key": "rideId", "value": "", "type": "string" },
+    { "key": "orderId", "value": "", "type": "string" },
+    { "key": "testEmail", "value": "", "type": "string" }
   ],
   "item": [
     {
       "name": "1. Auth Service (:8001)",
       "item": [
         {
-          "name": "Register Account (Customer / Driver / Merchant)",
+          "name": "Register New Customer Account",
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "const ts = Date.now();",
+                  "pm.collectionVariables.set('testEmail', 'newman_' + ts + '@rideeat.vn');"
+                ],
+                "type": "text/javascript"
+              }
+            },
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200 or 201', function () {",
-                  "    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "pm.test('Register returns 200 or 201', function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
                   "});",
-                  "pm.test('Response has standard SOA envelope or token', function () {",
-                  "    var jsonData = pm.response.json();",
-                  "    pm.expect(jsonData).to.be.an('object');",
+                  "const json = pm.response.json();",
+                  "pm.test('Returns registered user object', function () {",
+                  "  pm.expect(json.email || json.user?.email).to.be.a('string');",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/api/auth/register",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"nguyenvana@rideeat.vn\",\n  \"phone\": \"0901234567\",\n  \"password\": \"RideEat@2026\",\n  \"full_name\": \"Nguyen Van A\",\n  \"role\": \"CUSTOMER\"\n}"
-            }
+              "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"phone\": \"0909888777\",\n  \"password\": \"Password123!\",\n  \"full_name\": \"Newman Tester\",\n  \"role\": \"customer\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/register", "host": ["{{baseUrl}}"], "path": ["api", "auth", "register"] }
           }
         },
         {
-          "name": "Login (PasswordAuthStrategy -> JWT Issue)",
+          "name": "Login Customer (JWT Issue)",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Login returns 200 OK', function () {",
-                  "    pm.response.to.have.status(200);",
+                  "pm.test('Customer login returns 200 OK', function () {",
+                  "  pm.response.to.have.status(200);",
                   "});",
-                  "pm.test('Saves JWT access_token to collection variable', function () {",
-                  "    var json = pm.response.json();",
-                  "    var token = (json.data && json.data.access_token) || json.access_token;",
-                  "    if (token) pm.collectionVariables.set('accessToken', token);",
-                  "    pm.expect(token).to.be.a('string');",
+                  "const json = pm.response.json();",
+                  "pm.test('Saves customer access_token & refresh_token', function () {",
+                  "  pm.expect(json.access_token).to.be.a('string');",
+                  "  pm.collectionVariables.set('accessToken', json.access_token);",
+                  "  if (json.refresh_token) pm.collectionVariables.set('refreshToken', json.refresh_token);",
+                  "  if (json.user && json.user.id) pm.collectionVariables.set('userId', json.user.id);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/api/auth/login",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"identifier\": \"nguyenvana@rideeat.vn\",\n  \"secret\": \"RideEat@2026\",\n  \"auth_type\": \"password\"\n}"
-            }
+              "raw": "{\n  \"email\": \"customer@rideeat.vn\",\n  \"password\": \"Password123!\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
           }
         },
         {
-          "name": "Verify Token & RBAC Permissions",
+          "name": "Login Driver (JWT Issue)",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Token verification returns 200', function () {",
-                  "    pm.response.to.have.status(200);",
+                  "pm.test('Driver login returns 200 OK', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('driverToken', json.access_token);",
+                  "if (json.user && json.user.id) pm.collectionVariables.set('driverId', json.user.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"driver@rideeat.vn\",\n  \"password\": \"Password123!\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
+          }
+        },
+        {
+          "name": "Login Restaurant (JWT Issue)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Restaurant login returns 200 OK', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('restaurantToken', json.access_token);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"restaurant@rideeat.vn\",\n  \"password\": \"Password123!\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
+          }
+        },
+        {
+          "name": "Verify Token (POST /api/auth/verify)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Verify token returns 200', function () {",
+                  "  pm.response.to.have.status(200);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{accessToken}}\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/verify", "host": ["{{baseUrl}}"], "path": ["api", "auth", "verify"] }
+          }
+        },
+        {
+          "name": "Get Current Authenticated User (/me)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('/me returns 200 OK', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}"
-              }
-            ],
-            "url": "{{baseUrl}}/api/auth/verify"
-          }
-        },
-        {
-          "name": "Google OAuth Backend Token Exchange",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Google OAuth exchange returns 200 OK\", function () {",
-                  "    pm.response.to.have.status(200);",
-                  "});",
-                  "pm.test(\"Returns JWT and Refresh Token\", function () {",
-                  "    var json = pm.response.json();",
-                  "    var token = (json.data && json.data.access_token) || json.access_token;",
-                  "    if (token) pm.collectionVariables.set(\"accessToken\", token);",
-                  "    pm.expect(token).to.be.a(\"string\");",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/api/auth/google/exchange",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"id_token\": \"demo-google-id-token\",\n  \"role\": \"customer\"\n}"
-            }
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/auth/me", "host": ["{{baseUrl}}"], "path": ["api", "auth", "me"] }
           }
         },
         {
@@ -179,28 +201,23 @@
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Token refresh status verification\", function () {",
-                  "    pm.expect([200, 401]).to.include(pm.response.code);",
+                  "pm.test('Token refresh returns 200', function () {",
+                  "  pm.response.to.have.status(200);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/api/auth/refresh",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"refresh_token\": \"{{refreshToken}}\"\n}"
-            }
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/refresh", "host": ["{{baseUrl}}"], "path": ["api", "auth", "refresh"] }
           }
         }
       ]
@@ -209,67 +226,73 @@
       "name": "2. User Service (:8002)",
       "item": [
         {
-          "name": "Create Polymorphic User Profile (CustomerProfile / DriverProfile)",
+          "name": "Get My User Profile",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Profile creation succeeds', function () {",
-                  "    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "pm.test('Get profile returns 200', function () {",
+                  "  pm.response.to.have.status(200);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}"
-              }
-            ],
-            "url": "{{baseUrl}}/api/users/profiles",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"user_id\": \"{{driverId}}\",\n  \"full_name\": \"Tran Minh Tai (Tai Xe 5 Sao)\",\n  \"phone\": \"0912345678\",\n  \"role\": \"DRIVER\",\n  \"vehicle_type\": \"BIKE\",\n  \"license_plate\": \"59-X3 888.99\"\n}"
-            }
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/users/me", "host": ["{{baseUrl}}"], "path": ["api", "users", "me"] }
           }
         },
         {
-          "name": "Approve Driver KYC & Toggle Online Status",
+          "name": "Update Customer Profile",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Driver status updated', function () {",
-                  "    pm.response.to.have.status(200);",
+                  "pm.test('Update profile succeeds', function () {",
+                  "  pm.response.to.have.status(200);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
-            "method": "PATCH",
+            "method": "PUT",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
-            "url": "{{baseUrl}}/api/users/drivers/{{driverId}}/status",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"kyc_approved\": true,\n  \"is_online\": true\n}"
+              "raw": "{\n  \"full_name\": \"Nguyen Van Khach\",\n  \"phone\": \"0901000001\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/users/profiles/{{userId}}", "host": ["{{baseUrl}}"], "path": ["api", "users", "profiles", "{{userId}}"] }
+          }
+        },
+        {
+          "name": "List Approved Drivers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('List drivers returns 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
             }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/users/drivers", "host": ["{{baseUrl}}"], "path": ["api", "users", "drivers"] }
           }
         }
       ]
@@ -283,82 +306,84 @@
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('Driver GPS indexed', function () {",
-                  "    pm.response.to.have.status(200);",
+                  "  pm.response.to.have.status(200);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{driverToken}}" }
             ],
-            "url": "{{baseUrl}}/api/map/drivers/location",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"driver_id\": \"{{driverId}}\",\n  \"lat\": 10.7769,\n  \"lng\": 106.7009,\n  \"vehicle_type\": \"BIKE\",\n  \"status\": \"AVAILABLE\"\n}"
-            }
+              "raw": "{\n  \"driver_id\": \"{{driverId}}\",\n  \"latitude\": 10.7769,\n  \"longitude\": 106.7009,\n  \"vehicle_type\": \"motorbike\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/map/drivers/location", "host": ["{{baseUrl}}"], "path": ["api", "map", "drivers", "location"] }
           }
         },
         {
-          "name": "Calculate Route Distance, ETA & GeoPolyline",
+          "name": "Calculate Route Distance & Polyline",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('Route distance & ETA returned', function () {",
-                  "    pm.response.to.have.status(200);",
-                  "    var json = pm.response.json();",
-                  "    var data = json.data || json;",
-                  "    pm.expect(data).to.have.property('distance_km');",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.distance_km).to.be.a('number');",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/api/map/route",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"origin\": { \"lat\": 10.7726, \"lng\": 106.6980 },\n  \"destination\": { \"lat\": 10.7883, \"lng\": 106.7056 },\n  \"vehicle_type\": \"BIKE\"\n}"
-            }
+              "raw": "{\n  \"pickup_lat\": 10.7726,\n  \"pickup_lng\": 106.6980,\n  \"dropoff_lat\": 10.7883,\n  \"dropoff_lng\": 106.7056\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/map/route", "host": ["{{baseUrl}}"], "path": ["api", "map", "route"] }
           }
         },
         {
-          "name": "Find Nearest Available Drivers (Spatial Radius Search)",
+          "name": "Find Nearest Available Drivers",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('Returns nearby drivers list', function () {",
-                  "    pm.response.to.have.status(200);",
+                  "  pm.response.to.have.status(200);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{baseUrl}}/api/map/drivers/nearby?lat=10.7769&lng=106.7009&radius_km=5&vehicle_type=BIKE"
+            "url": {
+              "raw": "{{baseUrl}}/api/map/drivers/nearby?lat=10.7769&lng=106.7009&radius_km=5&vehicle_type=motorbike",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "map", "drivers", "nearby"],
+              "query": [
+                { "key": "lat", "value": "10.7769" },
+                { "key": "lng", "value": "106.7009" },
+                { "key": "radius_km", "value": "5" },
+                { "key": "vehicle_type", "value": "motorbike" }
+              ]
+            }
           }
         }
       ]
@@ -367,63 +392,86 @@
       "name": "4. Ride Service (:8003)",
       "item": [
         {
-          "name": "Estimate Polymorphic Fare (Vehicle Hierarchy + Pricing Strategy + Decorator)",
+          "name": "Estimate Ride Fare",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('Fare estimation returns 200', function () {",
-                  "    pm.response.to.have.status(200);",
+                  "  pm.response.to.have.status(200);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/api/rides/estimate",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"pickup\": { \"lat\": 10.7726, \"lng\": 106.6980, \"address\": \"Cho Ben Thanh, Quan 1\" },\n  \"dropoff\": { \"lat\": 10.7950, \"lng\": 106.7218, \"address\": \"Landmark 81, Binh Thanh\" },\n  \"vehicle_type\": \"CAR_4\",\n  \"weather\": \"RAIN\",\n  \"is_peak_hour\": true,\n  \"include_insurance\": true\n}"
-            }
+              "raw": "{\n  \"pickup_lat\": 10.7726,\n  \"pickup_lng\": 106.6980,\n  \"dropoff_lat\": 10.7950,\n  \"dropoff_lng\": 106.7218,\n  \"vehicle_type\": \"motorbike\",\n  \"surge_multiplier\": 1.0\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/rides/estimate", "host": ["{{baseUrl}}"], "path": ["api", "rides", "estimate"] }
           }
         },
         {
-          "name": "Book Ride & Generate QR/OTP Verification Token",
+          "name": "Book Ride & Save rideId",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('Ride booking created', function () {",
-                  "    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
-                  "});"
-                ]
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "if (json.id) pm.collectionVariables.set('rideId', json.id);"
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
-            "url": "{{baseUrl}}/api/rides/book",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"customer_id\": \"{{userId}}\",\n  \"pickup\": { \"lat\": 10.7726, \"lng\": 106.6980, \"address\": \"Cho Ben Thanh, Quan 1\" },\n  \"dropoff\": { \"lat\": 10.7950, \"lng\": 106.7218, \"address\": \"Landmark 81, Binh Thanh\" },\n  \"vehicle_type\": \"BIKE\",\n  \"payment_method\": \"WALLET\",\n  \"voucher_code\": \"RIDEEAT50\"\n}"
+              "raw": "{\n  \"pickup_address\": \"Cho Ben Thanh, Quan 1\",\n  \"pickup_lat\": 10.7726,\n  \"pickup_lng\": 106.6980,\n  \"dropoff_address\": \"Landmark 81, Binh Thanh\",\n  \"dropoff_lat\": 10.7950,\n  \"dropoff_lng\": 106.7218,\n  \"vehicle_type\": \"motorbike\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/rides/book", "host": ["{{baseUrl}}"], "path": ["api", "rides", "book"] }
+          }
+        },
+        {
+          "name": "Cancel Test Ride (Cleanup)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Test ride cancelled cleanly', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
             }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Newman automated verification cleanup\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/rides/{{rideId}}/cancel", "host": ["{{baseUrl}}"], "path": ["api", "rides", "{{rideId}}", "cancel"] }
           }
         }
       ]
@@ -432,75 +480,247 @@
       "name": "5. Food Delivery Service (:8004)",
       "item": [
         {
-          "name": "List Restaurants & Composite Menu Catalog",
+          "name": "List Restaurants (Unified Flagship Kitchen)",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('Restaurants catalog returned', function () {",
-                  "    pm.response.to.have.status(200);",
+                  "  pm.response.to.have.status(200);",
+                  "  const list = pm.response.json();",
+                  "  pm.expect(list).to.be.an('array').that.is.not.empty;",
+                  "  pm.collectionVariables.set('restaurantId', list[0].id);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{baseUrl}}/api/food/restaurants"
+            "url": { "raw": "{{baseUrl}}/api/food/restaurants", "host": ["{{baseUrl}}"], "path": ["api", "food", "restaurants"] }
           }
         },
         {
-          "name": "Create Food Delivery Order & Trigger State Machine",
+          "name": "Get Restaurant Menu (30 Dishes)",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Food order placed', function () {",
-                  "    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "pm.test('Menu items returned', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const items = pm.response.json();",
+                  "  pm.expect(items).to.be.an('array').that.is.not.empty;",
+                  "  pm.collectionVariables.set('menuItemId', items[0].id);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/food/restaurants/{{restaurantId}}/menu", "host": ["{{baseUrl}}"], "path": ["api", "food", "restaurants", "{{restaurantId}}", "menu"] }
+          }
+        },
+        {
+          "name": "Create Food Order (Pending)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Food order created in pending state', function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "  const ord = pm.response.json();",
+                  "  pm.expect(ord.status).to.eql('pending');",
+                  "  pm.collectionVariables.set('orderId', ord.id);",
+                  "});"
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
-            "url": "{{baseUrl}}/api/food/orders",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"customer_id\": \"{{userId}}\",\n  \"restaurant_id\": \"rest-pho-thin-01\",\n  \"items\": [\n    { \"item_id\": \"item-pho-tai-lan\", \"name\": \"Pho Bo Tai Lan\", \"price\": 65000, \"quantity\": 2 }\n  ],\n  \"delivery_address\": \"227 Nguyen Van Cu, Quan 5, TP.HCM\",\n  \"voucher_code\": \"FREESHIP30\",\n  \"payment_method\": \"WALLET\"\n}"
-            }
+              "raw": "{\n  \"restaurant_id\": \"{{restaurantId}}\",\n  \"items\": [\n    {\n      \"menu_item_id\": \"{{menuItemId}}\",\n      \"name\": \"Pho Bo Tai Lan Dac Biet\",\n      \"price\": 65000,\n      \"quantity\": 1\n    }\n  ],\n  \"delivery_address\": \"Cho Ben Thanh, Quan 1, TP.HCM\",\n  \"delivery_lat\": 10.7726,\n  \"delivery_lng\": 106.6980,\n  \"payment_method\": \"wallet\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/food/orders", "host": ["{{baseUrl}}"], "path": ["api", "food", "orders"] }
           }
         },
         {
-          "name": "AI Contextual Food Recommendation Engine",
+          "name": "Driver Lists Available Orders (Sees Pending Immediately)",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
-                  "pm.test('AI Recommender returns personalized dishes', function () {",
-                  "    pm.response.to.have.status(200);",
+                  "pm.test('Driver sees newly created pending order immediately', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const list = pm.response.json();",
+                  "  const targetId = pm.collectionVariables.get('orderId');",
+                  "  pm.expect(list.some(o => o.id === targetId)).to.be.true;",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [],
-            "url": "{{baseUrl}}/api/food/recommendations?weather=RAIN&hour=19&budget=100000"
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/food/orders/available", "host": ["{{baseUrl}}"], "path": ["api", "food", "orders", "available"] }
+          }
+        },
+        {
+          "name": "Driver Accepts Order Concurrently (Assign Driver)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Driver accepts order without 403/400', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const ord = pm.response.json();",
+                  "  pm.expect(ord.driver_id).to.be.a('string').and.not.empty;",
+                  "  pm.expect(ord.status).to.eql('pending');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{driverToken}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": { "raw": "{{baseUrl}}/api/food/orders/{{orderId}}/assign-driver", "host": ["{{baseUrl}}"], "path": ["api", "food", "orders", "{{orderId}}", "assign-driver"] }
+          }
+        },
+        {
+          "name": "Restaurant Confirms Order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Restaurant confirms order', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('confirmed');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{restaurantToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/food/orders/{{orderId}}/confirm", "host": ["{{baseUrl}}"], "path": ["api", "food", "orders", "{{orderId}}", "confirm"] }
+          }
+        },
+        {
+          "name": "Restaurant Starts Cooking (Prepare)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Restaurant moves order to preparing', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('preparing');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{restaurantToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/food/orders/{{orderId}}/prepare", "host": ["{{baseUrl}}"], "path": ["api", "food", "orders", "{{orderId}}", "prepare"] }
+          }
+        },
+        {
+          "name": "Driver Picks Up Food (Pickup -> Delivering)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Driver picks up order -> delivering', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('delivering');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/food/orders/{{orderId}}/pickup", "host": ["{{baseUrl}}"], "path": ["api", "food", "orders", "{{orderId}}", "pickup"] }
+          }
+        },
+        {
+          "name": "Driver Completes Food Delivery",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Order marked completed', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('completed');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{driverToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/food/orders/{{orderId}}/complete", "host": ["{{baseUrl}}"], "path": ["api", "food", "orders", "{{orderId}}", "complete"] }
+          }
+        },
+        {
+          "name": "AI Contextual Food Recommendation (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('AI Recommender returns 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mood\": \"hungry\",\n  \"weather\": \"rain\",\n  \"budget_vnd\": 100000\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/food/ai-recommend", "host": ["{{baseUrl}}"], "path": ["api", "food", "ai-recommend"] }
           }
         }
       ]
@@ -509,24 +729,24 @@
       "name": "6. Payment & E-Wallet Service (:8006)",
       "item": [
         {
-          "name": "Get Encapsulated Wallet Balance & Ledger",
+          "name": "Get Wallet Balance",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('Wallet balance retrieved', function () {",
-                  "    pm.response.to.have.status(200);",
+                  "  pm.response.to.have.status(200);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "GET",
-            "header": [],
-            "url": "{{baseUrl}}/api/payments/wallets/{{userId}}"
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/payments/wallets/{{userId}}", "host": ["{{baseUrl}}"], "path": ["api", "payments", "wallets", "{{userId}}"] }
           }
         },
         {
@@ -535,58 +755,54 @@
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('Wallet topup succeeded', function () {",
-                  "    pm.response.to.have.status(200);",
+                  "  pm.response.to.have.status(200);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
-            "url": "{{baseUrl}}/api/payments/wallets/{{userId}}/topup",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"amount\": 500000,\n  \"source\": \"VNPay_QR\"\n}"
-            }
+              "raw": "{\n  \"user_id\": \"{{userId}}\",\n  \"amount\": 100000,\n  \"description\": \"VNPay QR Newman Topup\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/payments/wallet/topup", "host": ["{{baseUrl}}"], "path": ["api", "payments", "wallet", "topup"] }
           }
         },
         {
-          "name": "Execute Payment via PaymentProcessorFactory (WALLET / VNPAY / MOMO / CASH)",
+          "name": "Charge Payment via Wallet",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Payment processed with digital invoice', function () {",
-                  "    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "pm.test('Payment processed', function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
-            "url": "{{baseUrl}}/api/payments/charge",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"user_id\": \"{{userId}}\",\n  \"reference_id\": \"{{rideId}}\",\n  \"reference_type\": \"RIDE\",\n  \"amount\": 45000,\n  \"method\": \"WALLET\"\n}"
-            }
+              "raw": "{\n  \"user_id\": \"{{userId}}\",\n  \"reference_id\": \"{{orderId}}\",\n  \"reference_type\": \"food_order\",\n  \"amount\": 45000,\n  \"method\": \"wallet\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/payments/charge", "host": ["{{baseUrl}}"], "path": ["api", "payments", "charge"] }
           }
         }
       ]
@@ -595,33 +811,52 @@
       "name": "7. Rating & Reputation Service (:8007)",
       "item": [
         {
-          "name": "Submit Polymorphic Rating (DriverRating / RestaurantRating)",
+          "name": "Submit Driver Rating",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Rating recorded & Bayesian score updated', function () {",
-                  "    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "pm.test('Rating recorded', function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
-            "url": "{{baseUrl}}/api/ratings",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"reviewer_id\": \"{{userId}}\",\n  \"target_id\": \"{{driverId}}\",\n  \"target_type\": \"DRIVER\",\n  \"order_id\": \"{{rideId}}\",\n  \"stars\": 5,\n  \"comment\": \"Tai xe chay rat an toan, dung gio, than thien!\",\n  \"tags\": [\"SAFE_DRIVING\", \"ON_TIME\", \"POLITE\"]\n}"
+              "raw": "{\n  \"reviewer_id\": \"{{userId}}\",\n  \"target_id\": \"{{driverId}}\",\n  \"target_type\": \"driver\",\n  \"reference_id\": \"{{orderId}}\",\n  \"stars\": 5,\n  \"comment\": \"Tai xe giao mon nhanh, than thien!\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/ratings", "host": ["{{baseUrl}}"], "path": ["api", "ratings"] }
+          }
+        },
+        {
+          "name": "Get Driver Rating Summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Rating summary returned', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
             }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/ratings/summary/driver/{{driverId}}", "host": ["{{baseUrl}}"], "path": ["api", "ratings", "summary", "driver", "{{driverId}}"] }
           }
         }
       ]
@@ -635,49 +870,47 @@
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('Vouchers returned', function () {",
-                  "    pm.response.to.have.status(200);",
+                  "  pm.response.to.have.status(200);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{baseUrl}}/api/promos/vouchers"
+            "url": { "raw": "{{baseUrl}}/api/promos/vouchers", "host": ["{{baseUrl}}"], "path": ["api", "promos", "vouchers"] }
           }
         },
         {
-          "name": "Apply DiscountStrategy & RuleSpecification Chain",
+          "name": "Apply Promo Voucher",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
                   "pm.test('Discount calculated accurately', function () {",
-                  "    pm.response.to.have.status(200);",
+                  "  pm.response.to.have.status(200);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
-            "url": "{{baseUrl}}/api/promos/apply",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"code\": \"RIDEEAT50\",\n  \"user_id\": \"{{userId}}\",\n  \"order_amount\": 120000,\n  \"service_type\": \"RIDE\"\n}"
-            }
+              "raw": "{\n  \"code\": \"RIDEEAT50\",\n  \"user_id\": \"{{userId}}\",\n  \"order_amount\": 120000,\n  \"consume_voucher\": false\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/promos/apply", "host": ["{{baseUrl}}"], "path": ["api", "promos", "apply"] }
           }
         }
       ]
@@ -686,33 +919,52 @@
       "name": "9. Notification & Event Stream Service (:8009)",
       "item": [
         {
-          "name": "Dispatch Multi-Channel Notification (WebSocket / Email / SMS)",
+          "name": "Send Multi-Channel Notification",
           "event": [
             {
               "listen": "test",
               "script": {
-                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Notification dispatched across channels', function () {",
-                  "    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "pm.test('Notification dispatched', function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
                   "});"
-                ]
+                ],
+                "type": "text/javascript"
               }
             }
           ],
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
             ],
-            "url": "{{baseUrl}}/api/notifications/send",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"user_id\": \"{{userId}}\",\n  \"title\": \"Tai xe da nhan chuyen!\",\n  \"message\": \"Tai xe Tran Minh Tai (59-X3 888.99) dang di chuyen den diem don.\",\n  \"channels\": [\"WEBSOCKET\", \"SMS\"]\n}"
+              "raw": "{\n  \"recipient_id\": \"{{userId}}\",\n  \"title\": \"Tai xe da nhan don!\",\n  \"body\": \"Tai xe dang di chuyen toi quan lay mon.\",\n  \"channel\": \"all\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/notifications/send", "host": ["{{baseUrl}}"], "path": ["api", "notifications", "send"] }
+          }
+        },
+        {
+          "name": "List User Notifications",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Notifications listed', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
             }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/notifications/user/{{userId}}", "host": ["{{baseUrl}}"], "path": ["api", "notifications", "user", "{{userId}}"] }
           }
         }
       ]

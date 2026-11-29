@@ -1,0 +1,12 @@
+{
+  "id": "rideeat-env-domain",
+  "name": "RideEat Production (AWS EC2 Domain)",
+  "values": [
+    {
+      "key": "baseUrl",
+      "value": "https://rideeat.lephuu.id.vn",
+      "type": "default",
+      "enabled": true
+    }
+  ]
+}
