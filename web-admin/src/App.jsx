@@ -244,9 +244,9 @@ const DEMO_ACCOUNTS = {
     role: 'RESTAURANT',
     roleLabel: 'Chủ quán ăn (GrabMerchant)',
     icon: '🏪',
-    name: 'Phở Thìn Bờ Hồ - Chi Nhánh Q.1',
+    name: 'Bếp Trung Tâm RideEat Kitchen - Đa Ẩm Thực',
     email: 'restaurant@rideeat.vn',
-    category: 'Món Việt Truyền Thống',
+    category: 'Đa Ẩm Thực Sài Gòn',
     address: '120 Nguyễn Thị Minh Khai, Quận 1, TP.HCM',
     defaultTab: 'MERCHANT',
     allowedTabs: ['MERCHANT', 'WALLET']
@@ -5326,9 +5326,17 @@ Quy tắc giao tiếp:
                   className={`uiv-category-chip ${foodCategoryFilter === cat.id ? 'active' : ''}`}
                   onClick={() => {
                     setFoodCategoryFilter(cat.id);
-                    const filtered = cat.id === 'ALL' ? restaurants : restaurants.filter((r) => r.categoryCode === cat.id);
-                    if (filtered.length > 0 && !filtered.find((r) => r.id === selectedRestaurant?.id)) {
-                      setSelectedRestaurant(filtered[0]);
+                    const filteredRests =
+                      cat.id === 'ALL'
+                        ? restaurants
+                        : restaurants.filter(
+                            (r) =>
+                              r.categoryCode === cat.id ||
+                              r.categoryCode === 'ALL' ||
+                              (r.menu || []).some((d) => !d.categoryCode || d.categoryCode === cat.id)
+                          );
+                    if (filteredRests.length > 0 && !filteredRests.find((r) => r.id === selectedRestaurant?.id)) {
+                      setSelectedRestaurant(filteredRests[0]);
                     }
                   }}
                 >
@@ -5340,10 +5348,7 @@ Quy tắc giao tiếp:
 
             {/* Restaurant Selector Chips */}
             <div className="toggle-row" style={{ marginTop: 0, marginBottom: '14px' }}>
-              {(foodCategoryFilter === 'ALL'
-                ? restaurants
-                : restaurants.filter((r) => r.categoryCode === foodCategoryFilter)
-              ).map((rest) => (
+              {restaurants.map((rest) => (
                 <button
                   key={rest.id}
                   type="button"
@@ -5408,7 +5413,13 @@ Quy tắc giao tiếp:
             {/* Uiverse Dish Cards with Custom Semantic SVG Icons */}
             {selectedRestaurant && (
               <div style={{ display: 'flex', flexDirection: 'column' }}>
-                {selectedRestaurant.menu.map((dish) => {
+                {(selectedRestaurant.menu || [])
+                  .filter((dish) => {
+                    if (foodCategoryFilter === 'ALL') return true;
+                    if (dish.categoryCode) return dish.categoryCode === foodCategoryFilter;
+                    return selectedRestaurant.categoryCode === foodCategoryFilter;
+                  })
+                  .map((dish) => {
                   const { icon, bg, border } = renderDishIcon(dish.iconCode);
                   const itemInCart = cart.find((c) => c.id === dish.id);
                   const isDishAvailable = menuStockStatus[dish.id] !== false;
@@ -6816,29 +6827,31 @@ Quy tắc giao tiếp:
                     </button>
                   </div>
 
-                  {/* Filter theo chi nhánh / tất cả quán thuộc sở hữu của tài khoản Quán */}
-                  <div className="uiv-category-scroll" style={{ marginBottom: '12px', marginTop: '0' }}>
-                    <button
-                      type="button"
-                      className={`uiv-category-chip ${merchantMenuRestFilter === 'ALL' ? 'active' : ''}`}
-                      onClick={() => setMerchantMenuRestFilter('ALL')}
-                    >
-                      <span>Tất cả ({allMerchantDishes.length} món)</span>
-                    </button>
-                    {restaurants.map((rest) => (
+                  {/* Filter theo chi nhánh nếu có nhiều hơn 1 quán */}
+                  {restaurants.length > 1 && (
+                    <div className="uiv-category-scroll" style={{ marginBottom: '12px', marginTop: '0' }}>
                       <button
-                        key={rest.id}
                         type="button"
-                        className={`uiv-category-chip ${merchantMenuRestFilter === rest.id ? 'active' : ''}`}
-                        onClick={() => {
-                          setMerchantMenuRestFilter(rest.id);
-                          setSelectedRestaurant(rest);
-                        }}
+                        className={`uiv-category-chip ${merchantMenuRestFilter === 'ALL' ? 'active' : ''}`}
+                        onClick={() => setMerchantMenuRestFilter('ALL')}
                       >
-                        <span>{(rest.name || '').split(' - ')[0]} ({rest.menu?.length || 0})</span>
+                        <span>Tất cả ({allMerchantDishes.length} món)</span>
                       </button>
-                    ))}
-                  </div>
+                      {restaurants.map((rest) => (
+                        <button
+                          key={rest.id}
+                          type="button"
+                          className={`uiv-category-chip ${merchantMenuRestFilter === rest.id ? 'active' : ''}`}
+                          onClick={() => {
+                            setMerchantMenuRestFilter(rest.id);
+                            setSelectedRestaurant(rest);
+                          }}
+                        >
+                          <span>{(rest.name || '').split(' - ')[0]} ({rest.menu?.length || 0})</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   <div className="price-sub" style={{ marginBottom: '12px' }}>
                     Tài khoản Quán sở hữu toàn bộ thực đơn trên hệ thống. Gạt "Tạm hết hôm nay" để khóa đặt món ngay lập tức.

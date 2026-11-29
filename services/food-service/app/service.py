@@ -526,15 +526,42 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
 
 
 async def seed_initial_vietnamese_restaurants(session) -> None:
-    """Seed 6 realistic Vietnamese restaurants owned by demo-restaurant-001 (and migrate legacy merchant-* rows)."""
-    from sqlalchemy import update
-    from app.models import Restaurant
+    """Ensure 1 unified multi-cuisine restaurant ('Bếp Trung Tâm RideEat Kitchen - Đa Ẩm Thực') owns all 30 seeded dishes."""
+    from sqlalchemy import delete, update
+    from app.models import FoodOrder, Restaurant
 
+    UNIFIED_REST_ID = "rest-pho-thin-01"
+    UNIFIED_REST_NAME = "Bếp Trung Tâm RideEat Kitchen - Đa Ẩm Thực"
+    UNIFIED_REST_CAT = "Đa Ẩm Thực Sài Gòn"
+    LEGACY_REST_IDS = (
+        "rest-com-tam-02",
+        "rest-bun-bo-03",
+        "rest-highlands-04",
+        "rest-crispy-burger-05",
+        "rest-green-healthy-06",
+    )
+
+    # Migrate any existing multi-restaurant seed rows into the single flagship restaurant
     await session.execute(
         update(Restaurant)
-        .where(Restaurant.owner_id.like("merchant-0%"))
-        .values(owner_id="demo-restaurant-001")
+        .where(Restaurant.id == UNIFIED_REST_ID)
+        .values(
+            owner_id="demo-restaurant-001",
+            name=UNIFIED_REST_NAME,
+            category=UNIFIED_REST_CAT,
+        )
     )
+    await session.execute(
+        update(MenuItem)
+        .where(MenuItem.restaurant_id.in_(LEGACY_REST_IDS))
+        .values(restaurant_id=UNIFIED_REST_ID)
+    )
+    await session.execute(
+        update(FoodOrder)
+        .where(FoodOrder.restaurant_id.in_(LEGACY_REST_IDS))
+        .values(restaurant_id=UNIFIED_REST_ID)
+    )
+    await session.execute(delete(Restaurant).where(Restaurant.id.in_(LEGACY_REST_IDS)))
     await session.commit()
 
     rest_repo = RestaurantRepository(session=session)
@@ -544,15 +571,15 @@ async def seed_initial_vietnamese_restaurants(session) -> None:
     menu_repo = MenuItemRepository(session=session)
     seeds = [
         {
-            "id": "rest-pho-thin-01",
+            "id": UNIFIED_REST_ID,
             "owner_id": "demo-restaurant-001",
-            "name": "Phở Thìn Bờ Hồ - Chi Nhánh Quận 1",
+            "name": UNIFIED_REST_NAME,
             "address": "120 Nguyễn Thị Minh Khai, Quận 1, TP.HCM",
             "latitude": 10.7798,
             "longitude": 106.6945,
-            "category": "Món Việt Truyền Thống",
+            "category": UNIFIED_REST_CAT,
             "open_time": "06:00",
-            "close_time": "22:30",
+            "close_time": "23:30",
             "rating": 4.9,
             "banner_url": "https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?w=800",
             "dishes": [
@@ -561,101 +588,26 @@ async def seed_initial_vietnamese_restaurants(session) -> None:
                 ("Bún Thang Phố Cổ Hà Nội", "Trứng tráng chỉ, gà xé, giò lụa, nấm hương nước dùng thơm ngát", 68000.0, "cooking-pot", "CHEF_CHOICE", 490),
                 ("Quẩy Giòn Hà Nội Nóng Hổi (Đĩa)", "Quẩy chiên vàng ruộm giòn tan, nhúng nước phở béo ngậy", 15000.0, "cookie", "ĂN KÈM", 180),
                 ("Trà Đá Thảo Mộc Thanh Nhiệt", "Trà thảo mộc hoa cúc ủ lạnh giải nhiệt sảng khoái", 10000.0, "cup-soda", "THANH MÁT", 15),
-            ],
-        },
-        {
-            "id": "rest-com-tam-02",
-            "owner_id": "demo-restaurant-001",
-            "name": "Cơm Tấm Ba Ghiền - Sài Gòn 1985",
-            "address": "84 Đặng Văn Ngữ, Phú Nhuận, TP.HCM",
-            "latitude": 10.7932,
-            "longitude": 106.6712,
-            "category": "Cơm Tấm Sài Gòn",
-            "open_time": "07:30",
-            "close_time": "21:30",
-            "rating": 4.85,
-            "banner_url": "https://images.unsplash.com/photo-1512058564366-18510be2db19?w=800",
-            "dishes": [
                 ("Cơm Tấm Sườn Bì Chả Trứng Đặc Biệt", "Miếng sườn cốt lết to bản ướp sả ớt nướng than hoa kèm chả trứng", 75000.0, "beef", "BESTSELLER", 760),
                 ("Cơm Sườn Cây Nướng Mật Ong Rừng", "Sườn cây nướng mềm róc xương, sốt mật ong bóng bẩy thơm lừng", 65000.0, "beef", "HOT", 680),
                 ("Cơm Đùi Gà Xối Mỡ Da Giòn", "Đùi gà góc tư chiên xối mỡ giòn rụm bên ngoài mọng nước bên trong", 58000.0, "drumstick", "GIÒN RỤM", 640),
                 ("Canh Khổ Qua Nhồi Thịt Thác Lác", "Khổ qua nhồi thịt băm và cá thác lác dẻo dai hầm xương ngọt lịm", 25000.0, "soup", "THANH NHIỆT", 140),
                 ("Trà Tắc Xí Muội Mát Lạnh", "Chua ngọt mặn mà đậm đà vị xí muội giải nhiệt sau bữa trưa", 18000.0, "cup-soda", "GIẢI KHÁT", 90),
-            ],
-        },
-        {
-            "id": "rest-bun-bo-03",
-            "owner_id": "demo-restaurant-001",
-            "name": "Bún Bò Huế Cố Đô Đông Ba",
-            "address": "207 Nguyễn Văn Cừ, Quận 5, TP.HCM",
-            "latitude": 10.7615,
-            "longitude": 106.6822,
-            "category": "Đặc Sản Miền Trung",
-            "open_time": "06:30",
-            "close_time": "22:00",
-            "rating": 4.88,
-            "banner_url": "https://images.unsplash.com/photo-1569718212165-3a8278d5f624?w=800",
-            "dishes": [
                 ("Bún Bò Huế Đặc Biệt Thập Cẩm Giò Heo", "Nước dùng ruốc sả thơm nồng, bắp hoa, chả cua, móng giò heo mềm", 72000.0, "cooking-pot", "BESTSELLER", 620),
                 ("Bún Bò Tái Bắp Hoa Chả Cua", "Bắp hoa bò giòn sần sật kết hợp chả cua nguyên chất giã tay xứ Huế", 62000.0, "soup", "ĐẶC BIỆT", 510),
                 ("Bánh Bèo Chén Tôm Cháy Sa Tế (Khay 6 Chén)", "Bột gạo dẻo mịn rắc tôm cháy đỏ hồng, tóp mỡ da heo sốt mắm ớt", 38000.0, "utensils", "MÓN HUẾ", 320),
                 ("Nem Lụi Nướng Than Bọc Sả (4 Cây)", "Nem giò sống quấn đầu sả nướng vàng, chấm sốt đậu phộng gan bùi béo", 45000.0, "flame", "THƠM LỨNG", 380),
                 ("Nước Mơ Ngâm Chùa Hương Đá", "Mơ ngâm ủ đường phèn thanh chua kích thích vị giác", 22000.0, "cup-soda", "THANH MÁT", 110),
-            ],
-        },
-        {
-            "id": "rest-highlands-04",
-            "owner_id": "demo-restaurant-001",
-            "name": "Katinat & Cà Phê Thủ Công Sài Gòn",
-            "address": "191 Hai Bà Trưng, Quận 3, TP.HCM",
-            "latitude": 10.7856,
-            "longitude": 106.6912,
-            "category": "Trà Sữa & Cà Phê Thủ Công",
-            "open_time": "07:00",
-            "close_time": "23:00",
-            "rating": 4.94,
-            "banner_url": "https://images.unsplash.com/photo-1509042239860-f550ce710b93?w=800",
-            "dishes": [
                 ("Trà Sữa Chôm Chôm Nướng Kem Phô Mai", "Kem phô mai béo ngậy nướng cháy mặt trên nền trà sữa ô long đậm vị", 55000.0, "cup-soda", "BESTSELLER", 380),
                 ("Cà Phê Sữa Đá Sài Gòn Pha Phin", "Robusta Buôn Ma Thuột rang mộc pha phin, sữa đặc ngọt dịu đậm đà", 35000.0, "coffee", "ĐẬM VỊ", 190),
                 ("Trà Đào Hồng Đài Hạt Chia", "Hồng trà ủ lạnh thơm thanh, đào miếng giòn và hạt chia bổ dưỡng", 48000.0, "cup-soda", "HEALTHY", 160),
                 ("Bánh Croissant Bơ Tỏi Phô Mai Nóng", "Bánh sừng bò ngàn lớp nướng nóng giòn quyện sốt bơ tỏi thơm lừng", 42000.0, "cake", "BÁNH TƯƠI", 310),
                 ("Espresso Macchiato Đá Xay Caramel", "Cà phê đậm vị kết hợp sốt caramel muối bồng bềnh béo mịn", 52000.0, "coffee", "NGỌT NGÀO", 290),
-            ],
-        },
-        {
-            "id": "rest-crispy-burger-05",
-            "owner_id": "demo-restaurant-001",
-            "name": "Crispy Bro - Gà Rán Cay & Burger Mỹ",
-            "address": "250 Nguyễn Tri Phương, Quận 10, TP.HCM",
-            "latitude": 10.7672,
-            "longitude": 106.6685,
-            "category": "Burger & Gà Rán Mỹ",
-            "open_time": "09:00",
-            "close_time": "23:30",
-            "rating": 4.82,
-            "banner_url": "https://images.unsplash.com/photo-1550547660-d9450f859349?w=800",
-            "dishes": [
                 ("Burger Bò Phô Mai Khổng Lồ 2 Tầng", "2 lát bò Úc nướng lửa hồng, 2 lát phô mai Cheddar tan chảy, sốt BBQ khói", 79000.0, "sandwich", "BESTSELLER", 690),
                 ("Gà Rán Cay Giòn Rụm Sốt Mật Ong Tỏi (2 Miếng)", "Gà tươi tẩm bột 11 gia vị chiên giòn tan rắc mè rang thơm nức", 68000.0, "drumstick", "SPICY & CRISP", 590),
                 ("Burger Gà Giòn Cay Sốt Mayo Tỏi Ớt", "Ức gà phi lê chiên giòn kẹp rau xà lách tươi, dưa chuột muối giòn", 59000.0, "sandwich", "HOT", 530),
                 ("Khoai Tây Chiên Lắc Phô Mai Rong Biển", "Khoai tây cọng Bỉ chiên vàng ươm lắc ngập bột phô mai mặn béo", 39000.0, "cookie", "ĂN VẶT", 340),
                 ("Coca-Cola Tươi Ly Khổng Lồ Kèm Chanh Đá", "Nước ngọt có ga ướp lạnh đánh tan dầu mỡ sảng khoái", 20000.0, "cup-soda", "GIẢI KHÁT", 140),
-            ],
-        },
-        {
-            "id": "rest-green-healthy-06",
-            "owner_id": "demo-restaurant-001",
-            "name": "Green Bowl - Salad & Chay Dưỡng Sinh",
-            "address": "45 Lê Thánh Tôn, Quận 1, TP.HCM",
-            "latitude": 10.7781,
-            "longitude": 106.7022,
-            "category": "Healthy, Salad & Eat Clean",
-            "open_time": "08:00",
-            "close_time": "21:30",
-            "rating": 4.91,
-            "banner_url": "https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=800",
-            "dishes": [
                 ("Salad Ức Gà Nướng Sốt Mè Rang Nhật Bản", "Ức gà thảo mộc xé sợi, xà lách xoăn, cà chua bi, trứng luộc và mè rang", 65000.0, "salad", "HIGH_PROTEIN", 340),
                 ("Bún Gạo Lứt Trộn Nấm Đùi Gà & Đậu Hũ Non", "Bún lứt dai giòn sốt xì dầu tỏi ớt, nấm kho tiêu và đậu non chiên vàng", 55000.0, "leaf", "THUẦN CHAY", 310),
                 ("Poke Bowl Cá Hồi Tươi Bơ Sáp & Trứng Tôm", "Cá hồi Na Uy sốt Ponzu mè, bơ sáp Đắk Lắk trên nền cơm gạo lứt", 89000.0, "fish", "CHEF_CHOICE", 450),

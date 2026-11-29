@@ -373,7 +373,7 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
                 "id": "demo-restaurant-001",
                 "email": "restaurant@rideeat.vn",
                 "phone": "0901000003",
-                "full_name": "Nha Hang Pho Viet",
+                "full_name": "Bếp Trung Tâm RideEat Kitchen - Đa Ẩm Thực",
                 "role": UserRole.RESTAURANT.value,
                 "firebase_uid": "fb-restaurant-001",
             },
