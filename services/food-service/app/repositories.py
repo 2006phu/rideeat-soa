@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from typing import List, Optional
-from sqlalchemy import select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FoodOrder, MenuItem, Restaurant
@@ -28,9 +28,28 @@ class RestaurantRepository(SqlAlchemyRepository[Restaurant]):
             stmt = stmt.where(Restaurant.category.ilike(f"%{category.strip()}%"))
         if only_open:
             stmt = stmt.where(Restaurant.is_open.is_(True))
-        if search:
-            stmt = stmt.where(Restaurant.name.ilike(f"%{search.strip()}%"))
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            dish_match = exists(
+                select(MenuItem.id).where(
+                    MenuItem.restaurant_id == Restaurant.id,
+                    or_(MenuItem.name.ilike(term), MenuItem.description.ilike(term)),
+                )
+            )
+            stmt = stmt.where(
+                or_(
+                    Restaurant.name.ilike(term),
+                    Restaurant.category.ilike(term),
+                    Restaurant.address.ilike(term),
+                    dish_match,
+                )
+            )
         stmt = stmt.order_by(Restaurant.rating.desc()).offset(skip).limit(limit)
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def list_ids_by_owner(self, owner_id: str) -> List[str]:
+        stmt = select(Restaurant.id).where(Restaurant.owner_id == owner_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -75,6 +94,19 @@ class FoodOrderRepository(SqlAlchemyRepository[FoodOrder]):
         stmt = (
             select(FoodOrder)
             .where(FoodOrder.restaurant_id == restaurant_id)
+            .order_by(FoodOrder.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def list_by_restaurants(self, restaurant_ids: List[str], skip: int = 0, limit: int = 50) -> List[FoodOrder]:
+        if not restaurant_ids:
+            return []
+        stmt = (
+            select(FoodOrder)
+            .where(FoodOrder.restaurant_id.in_(restaurant_ids))
             .order_by(FoodOrder.created_at.desc())
             .offset(skip)
             .limit(limit)

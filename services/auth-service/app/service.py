@@ -1,5 +1,6 @@
 """Application Service for Auth Service (Constructor Dependency Injection & OOP)."""
 
+import os
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -10,7 +11,12 @@ from services.common.exceptions import (
     UnauthorizedAccessException,
 )
 from services.common.messaging.interfaces import IEventPublisher
-from services.common.security.firebase_auth import CurrentUser, FirebaseAuthVerifier, UserRole
+from services.common.security.firebase_auth import (
+    DEMO_DRIVER_VEHICLE_TYPES,
+    CurrentUser,
+    FirebaseAuthVerifier,
+    UserRole,
+)
 
 from app.models import UserAccount
 from app.repositories import UserAccountRepository
@@ -101,6 +107,25 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
             user=UserAccountResponse.model_validate(saved_user),
         )
 
+    async def _resolve_driver_vehicle_type(self, user: UserAccount) -> Optional[str]:
+        """Resolve vehicle_type ('motorbike' | 'car_4' | etc.) for driver tokens."""
+        if user.role != UserRole.DRIVER.value:
+            return None
+        user_service_url = os.getenv("USER_SERVICE_URL", "").strip().rstrip("/")
+        if user_service_url:
+            try:
+                import httpx
+
+                async with httpx.AsyncClient(timeout=1.5) as client:
+                    resp = await client.get(f"{user_service_url}/api/users/drivers/{user.id}")
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        if isinstance(data, dict) and data.get("vehicle_type"):
+                            return str(data["vehicle_type"])
+            except Exception:
+                pass
+        return DEMO_DRIVER_VEHICLE_TYPES.get(user.id)
+
     async def login(self, payload: LoginRequest) -> AuthTokenResponse:
         """Authenticate a user with email and password and issue a signed token."""
         normalized_email = payload.email.strip().lower()
@@ -111,23 +136,28 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
         if not user.is_active:
             raise ForbiddenAccessException("User account has been deactivated by an administrator.")
 
+        vehicle_type = await self._resolve_driver_vehicle_type(user)
         token = self._auth_verifier.create_signed_token(
             uid=user.id,
             email=user.email,
             role=user.role,
             name=user.full_name,
+            vehicle_type=vehicle_type,
         )
         refresh_token = self._auth_verifier.create_signed_token(
             uid=user.id,
             email=user.email,
             role=user.role,
             name=user.full_name,
+            vehicle_type=vehicle_type,
             expires_in_seconds=86400 * 30,
         )
+        user_resp = UserAccountResponse.model_validate(user)
+        user_resp.vehicle_type = vehicle_type
         return AuthTokenResponse(
             access_token=token,
             refresh_token=refresh_token,
-            user=UserAccountResponse.model_validate(user),
+            user=user_resp,
         )
 
     async def firebase_oauth_login(self, payload: FirebaseLoginRequest) -> AuthTokenResponse:
@@ -233,23 +263,28 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
         if user is None or not user.is_active:
             raise UnauthorizedAccessException("User not found or account is deactivated.")
 
+        vehicle_type = await self._resolve_driver_vehicle_type(user)
         new_access = self._auth_verifier.create_signed_token(
             uid=user.id,
             email=user.email,
             role=user.role,
             name=user.full_name,
+            vehicle_type=vehicle_type,
         )
         new_refresh = self._auth_verifier.create_signed_token(
             uid=user.id,
             email=user.email,
             role=user.role,
             name=user.full_name,
+            vehicle_type=vehicle_type,
             expires_in_seconds=86400 * 30,
         )
+        user_resp = UserAccountResponse.model_validate(user)
+        user_resp.vehicle_type = vehicle_type
         return AuthTokenResponse(
             access_token=new_access,
             refresh_token=new_refresh,
-            user=UserAccountResponse.model_validate(user),
+            user=user_resp,
         )
 
     async def google_oauth_exchange(self, payload: GoogleOAuthExchangeRequest) -> AuthTokenResponse:
@@ -351,7 +386,7 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
         return [UserAccountResponse.model_validate(u) for u in users]
 
     async def seed_demo_accounts(self) -> List[Dict[str, Any]]:
-        """Idempotently seed standard RideEat demo accounts for all 4 RBAC roles."""
+        """Idempotently seed standard RideEat demo accounts across all 4 RBAC roles (including Car driver & 4 restaurants)."""
         demo_accounts = [
             {
                 "id": "demo-customer-001",
@@ -365,17 +400,49 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
                 "id": "demo-driver-001",
                 "email": "driver@rideeat.vn",
                 "phone": "0901000002",
-                "full_name": "Tran Van Tai Xe",
+                "full_name": "Tran Minh Tai (Xe May)",
                 "role": UserRole.DRIVER.value,
                 "firebase_uid": "fb-driver-001",
+            },
+            {
+                "id": "demo-driver-002",
+                "email": "drivercar@rideeat.vn",
+                "phone": "0901000005",
+                "full_name": "Le Van Hung (O To 4 Cho)",
+                "role": UserRole.DRIVER.value,
+                "firebase_uid": "fb-driver-002",
             },
             {
                 "id": "demo-restaurant-001",
                 "email": "restaurant@rideeat.vn",
                 "phone": "0901000003",
-                "full_name": "Bếp Trung Tâm RideEat Kitchen - Đa Ẩm Thực",
+                "full_name": "Phở Thìn & Bún Bò Huế Gia Truyền",
                 "role": UserRole.RESTAURANT.value,
                 "firebase_uid": "fb-restaurant-001",
+            },
+            {
+                "id": "demo-restaurant-002",
+                "email": "comtam@rideeat.vn",
+                "phone": "0901000006",
+                "full_name": "Cơm Tấm Ba Ghiền - Sài Gòn 1985",
+                "role": UserRole.RESTAURANT.value,
+                "firebase_uid": "fb-restaurant-002",
+            },
+            {
+                "id": "demo-restaurant-003",
+                "email": "katinat@rideeat.vn",
+                "phone": "0901000007",
+                "full_name": "Katinat & Cà Phê Thủ Công Sài Gòn",
+                "role": UserRole.RESTAURANT.value,
+                "firebase_uid": "fb-restaurant-003",
+            },
+            {
+                "id": "demo-restaurant-004",
+                "email": "healthy@rideeat.vn",
+                "phone": "0901000008",
+                "full_name": "Green Bowl & Crispy Kitchen",
+                "role": UserRole.RESTAURANT.value,
+                "firebase_uid": "fb-restaurant-004",
             },
             {
                 "id": "demo-admin-001",
@@ -404,6 +471,9 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
                 )
                 await self.repository.save(account)
                 seeded.append({"email": item["email"], "role": item["role"], "id": item["id"]})
+            elif existing.full_name != item["full_name"] and item["role"] in (UserRole.RESTAURANT.value, UserRole.DRIVER.value):
+                existing.full_name = item["full_name"]
+                await self.repository.save(existing)
         if seeded:
             self.logger.info(f"Seeded {len(seeded)} demo accounts: {seeded}")
         return seeded

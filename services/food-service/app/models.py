@@ -194,8 +194,13 @@ class FoodOrder(BaseORMModel, TimestampMixin):
             )
         self.status = FoodOrderStatus.COMPLETED.value
 
-    def cancel_order(self, reason: str = "Cancelled by customer") -> None:
-        """Transition order from 'pending', 'confirmed', or 'preparing' -> 'cancelled'."""
+    def cancel_order(self, reason: str = "Cancelled by customer", by_customer: bool = False) -> None:
+        """Transition order to 'cancelled'. Customers can only cancel when neither restaurant nor driver accepted."""
+        if by_customer:
+            if self.status != FoodOrderStatus.PENDING.value or bool(self.driver_id):
+                raise BusinessRuleViolationException(
+                    "Không thể hủy đơn vì quán ăn hoặc tài xế đã nhận đơn hàng này."
+                )
         if self.status not in (
             FoodOrderStatus.PENDING.value,
             FoodOrderStatus.CONFIRMED.value,

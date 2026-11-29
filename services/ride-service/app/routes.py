@@ -22,7 +22,15 @@ from app.schemas import (
 )
 from app.service import RideApplicationService
 from services.common.exceptions import ForbiddenAccessException
-from services.common.security.firebase_auth import CurrentUser, RequireRole, UserRole, get_current_user
+from services.common.security.firebase_auth import (
+    CurrentUser,
+    RequireRole,
+    UserRole,
+    get_current_user,
+    get_optional_current_user,
+    normalize_vehicle_category,
+    resolve_driver_vehicle_category,
+)
 
 router = APIRouter(tags=["Rides"])
 
@@ -99,10 +107,33 @@ async def list_my_rides(
 @router.get("/api/rides/available", response_model=List[RideResponse])
 async def list_available_rides(
     vehicle_type: Optional[str] = Query(default=None),
+    current_user: Optional[CurrentUser] = Depends(get_optional_current_user),
     service: RideApplicationService = Depends(get_ride_service),
 ) -> List[RideResponse]:
-    """List rides currently in 'searching' state awaiting driver acceptance."""
-    rides = await service.list_available_rides(vehicle_type=vehicle_type)
+    """List rides currently in 'searching' state awaiting driver acceptance (scoped by driver vehicle capability)."""
+    vehicle_types_filter: Optional[List[str]] = None
+    effective_vehicle_type = vehicle_type
+
+    if current_user and current_user.role == UserRole.DRIVER:
+        driver_cat = await resolve_driver_vehicle_category(current_user.uid, current_user)
+        if driver_cat == "BIKE":
+            if vehicle_type and normalize_vehicle_category(vehicle_type) != "BIKE":
+                raise ForbiddenAccessException(
+                    "Tài xế xe máy chỉ được phép xem và nhận cuốc xe máy."
+                )
+            vehicle_types_filter = ["motorbike"]
+            effective_vehicle_type = None
+        elif driver_cat == "CAR":
+            if vehicle_type and normalize_vehicle_category(vehicle_type) != "CAR":
+                raise ForbiddenAccessException(
+                    "Tài xế ô tô chỉ được phép xem và nhận cuốc xe ô tô (4 chỗ, 7 chỗ, Luxury)."
+                )
+            vehicle_types_filter = ["car_4", "car_7", "luxury"] if not vehicle_type else None
+
+    rides = await service.list_available_rides(
+        vehicle_type=effective_vehicle_type,
+        vehicle_types=vehicle_types_filter,
+    )
     return [RideResponse.model_validate(r) for r in rides]
 
 
@@ -163,11 +194,25 @@ async def accept_ride(
     current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
     service: RideApplicationService = Depends(get_ride_service),
 ) -> RideResponse:
-    """Driver accepts an available ride (enforces DRIVER/ADMIN role and prevents driver_id spoofing)."""
+    """Driver accepts an available ride (enforces role + Bike/Car vehicle capability restrictions)."""
     if current_user.role == UserRole.ADMIN and payload and payload.driver_id:
         driver_id = payload.driver_id
     else:
         driver_id = current_user.uid
+
+    if current_user.role == UserRole.DRIVER:
+        existing_ride = await service.get_ride(ride_id)
+        driver_cat = await resolve_driver_vehicle_category(driver_id, current_user)
+        ride_cat = normalize_vehicle_category(existing_ride.vehicle_type)
+        if driver_cat == "BIKE" and ride_cat != "BIKE":
+            raise ForbiddenAccessException(
+                "Tài xế xe máy chỉ được nhận cuốc xe máy, không được phép nhận cuốc ô tô."
+            )
+        if driver_cat == "CAR" and ride_cat != "CAR":
+            raise ForbiddenAccessException(
+                "Tài xế ô tô chỉ được nhận cuốc chở khách ô tô, không được phép nhận cuốc xe máy."
+            )
+
     ride = await service.accept_ride(
         ride_id=ride_id,
         driver_id=driver_id,

@@ -57,6 +57,7 @@ class CurrentUser(BaseModel):
     email: Optional[str] = None
     role: UserRole = UserRole.CUSTOMER
     name: Optional[str] = None
+    vehicle_type: Optional[str] = None
 
     def has_role(self, *allowed_roles: UserRole) -> bool:
         if self.role == UserRole.ADMIN:
@@ -72,6 +73,54 @@ class CurrentUser(BaseModel):
             role=self.role,
             full_name=self.name or "User",
         )
+
+
+DEMO_DRIVER_VEHICLE_TYPES: Dict[str, str] = {
+    "demo-driver-001": "motorbike",
+    "demo-driver-002": "car_4",
+}
+
+
+def normalize_vehicle_category(vehicle_type: Optional[str]) -> Optional[str]:
+    """Normalize any vehicle type identifier into 'BIKE', 'CAR', or None."""
+    if not vehicle_type:
+        return None
+    vt = str(vehicle_type).strip().lower()
+    if vt in ("motorbike", "bike", "ridebike", "xe máy", "xe may"):
+        return "BIKE"
+    if vt in ("car", "car4", "car_4", "car7", "car_7", "luxury", "ridecar", "ô tô", "o to", "xe hoi", "xe hơi"):
+        return "CAR"
+    return None
+
+
+async def resolve_driver_vehicle_category(
+    driver_id: str,
+    current_user: Optional[CurrentUser] = None,
+) -> Optional[str]:
+    """Resolve driver's vehicle category ('BIKE' or 'CAR') via User Service, JWT claim, or demo map."""
+    clean_id = (driver_id or "").strip()
+    user_service_url = os.getenv("USER_SERVICE_URL", "").strip().rstrip("/")
+    if user_service_url and clean_id:
+        try:
+            import httpx
+
+            async with httpx.AsyncClient(timeout=1.5) as client:
+                resp = await client.get(f"{user_service_url}/api/users/drivers/{clean_id}")
+                if resp.status_code == 200:
+                    data = resp.json()
+                    vt = data.get("vehicle_type") if isinstance(data, dict) else None
+                    cat = normalize_vehicle_category(vt)
+                    if cat:
+                        return cat
+        except Exception:
+            pass
+
+    if current_user and current_user.vehicle_type:
+        cat = normalize_vehicle_category(current_user.vehicle_type)
+        if cat:
+            return cat
+
+    return normalize_vehicle_category(DEMO_DRIVER_VEHICLE_TYPES.get(clean_id))
 
 
 class IAuthVerifier(ABC):
@@ -171,17 +220,20 @@ class FirebaseAuthVerifier(IAuthVerifier):
         email: str,
         role: str = "customer",
         name: str = "",
+        vehicle_type: Optional[str] = None,
         expires_in_seconds: int = 86400 * 7,
     ) -> str:
         """Create a cryptographically signed HS256 JWT token with expiration claims."""
         now = int(time.time())
-        claims = {
+        claims: Dict[str, Any] = {
             "email": email,
             "role": role,
             "name": name,
         }
+        if vehicle_type:
+            claims["vehicle_type"] = vehicle_type
         header = {"alg": "HS256", "typ": "JWT"}
-        payload = {
+        payload: Dict[str, Any] = {
             "sub": uid,
             "uid": uid,
             "claims": claims,
@@ -191,6 +243,8 @@ class FirebaseAuthVerifier(IAuthVerifier):
             "iat": now,
             "exp": now + int(expires_in_seconds),
         }
+        if vehicle_type:
+            payload["vehicle_type"] = vehicle_type
         h_b64 = base64.urlsafe_b64encode(
             json.dumps(header, separators=(",", ":")).encode("utf-8")
         ).rstrip(b"=").decode("ascii")
@@ -237,6 +291,7 @@ class FirebaseAuthVerifier(IAuthVerifier):
                 email=claims.get("email") or payload.get("email"),
                 role=UserRole(role_val) if role_val in UserRole._value2member_map_ else UserRole.CUSTOMER,
                 name=claims.get("name") or payload.get("name"),
+                vehicle_type=claims.get("vehicle_type") or payload.get("vehicle_type"),
             )
 
         # 2. Attempt to verify as a Google Firebase ID Token
@@ -303,6 +358,26 @@ async def get_current_user(
         return CurrentUser(uid=x_user_id, email=x_user_email, role=role)
 
     raise UnauthorizedAccessException("Missing Bearer token or X-User-ID header.")
+
+
+async def get_optional_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    x_user_id: Optional[str] = Header(default=None, alias="X-User-ID"),
+    x_user_role: Optional[str] = Header(default=None, alias="X-User-Role"),
+    x_user_email: Optional[str] = Header(default=None, alias="X-User-Email"),
+) -> Optional[CurrentUser]:
+    """Optional FastAPI dependency returning CurrentUser if Bearer/Gateway credentials are supplied."""
+    if not credentials and not x_user_id:
+        return None
+    try:
+        return await get_current_user(
+            credentials=credentials,
+            x_user_id=x_user_id,
+            x_user_role=x_user_role,
+            x_user_email=x_user_email,
+        )
+    except UnauthorizedAccessException:
+        return None
 
 
 class RequireRole:

@@ -87,6 +87,7 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
+      - USER_SERVICE_URL=http://user-service:8002
       - FIREBASE_CREDENTIALS_PATH=/app/config/firebase/serviceAccountKey.json
     volumes:
       - ./config/firebase:/app/config/firebase:ro
@@ -146,6 +147,7 @@ services:
       - MAP_SERVICE_URL=http://map-service:8005
       - PAYMENT_SERVICE_URL=http://payment-service:8006
       - PROMO_SERVICE_URL=http://promo-service:8008
+      - USER_SERVICE_URL=http://user-service:8002
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
     depends_on:
       postgres:
@@ -176,6 +178,7 @@ services:
       - MAP_SERVICE_URL=http://map-service:8005
       - PAYMENT_SERVICE_URL=http://payment-service:8006
       - PROMO_SERVICE_URL=http://promo-service:8008
+      - USER_SERVICE_URL=http://user-service:8002
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
     depends_on:
       postgres:
@@ -301,6 +304,7 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
+      - USER_SERVICE_URL=http://user-service:8002
       - FIREBASE_CREDENTIALS_PATH=/app/config/firebase/serviceAccountKey.json
     volumes:
       - ./config/firebase:/app/config/firebase:ro

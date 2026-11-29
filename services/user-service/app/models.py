@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from services.common.db.base import BaseORMModel, TimestampMixin
 from services.common.exceptions import BusinessRuleViolationException, InvalidStateTransitionException
 
-ALLOWED_VEHICLE_TYPES = {"motorbike", "car4", "car7"}
+ALLOWED_VEHICLE_TYPES = {"motorbike", "car4", "car7", "car_4", "car_7", "luxury"}
 ALLOWED_DRIVER_STATUSES = {"pending", "approved", "rejected"}
 
 

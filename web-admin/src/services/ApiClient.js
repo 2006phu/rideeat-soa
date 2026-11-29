@@ -290,6 +290,7 @@ export class BaseApiClient {
     this.#authToken = null;
     if (typeof window !== 'undefined') {
       try { sessionStorage.removeItem('rideeat_jwt_token'); } catch (_) {}
+      try { localStorage.removeItem('rideeat_jwt_token'); } catch (_) {}
     }
   }
 
@@ -1484,65 +1485,196 @@ export class RideApiService extends BaseApiClient {
 /**
  * 4. FoodApiService (:8004) - Composite Menu, Redis Cart, Order State Machine & AI Recommender
  */
+const SEED_RESTAURANT_CATALOG = [
+  {
+    id: 'rest-pho-thin-01',
+    ownerId: 'demo-restaurant-001',
+    name: 'Phở Thìn & Bún Bò Huế Gia Truyền',
+    category: 'Phở & Bún Bò Huế',
+    categoryCode: 'NOODLE',
+    address: '120 Nguyễn Thị Minh Khai, Quận 1, TP.HCM',
+    rating: 4.9,
+    prepTimeMinutes: 12,
+    distanceKm: 1.2,
+    badge: 'Gia Truyền 5★',
+    banner: 'https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?auto=format&fit=crop&w=800&q=80',
+    menu: [
+      { id: 'f-01', categoryCode: 'NOODLE', name: 'Phở Bò Tái Lăn Đặc Biệt', price: 65000, calories: 580, prepTime: 10, iconCode: 'soup', badge: 'BESTSELLER', tags: ['RAIN', 'HOT', 'DINNER', 'MORNING'], desc: 'Thịt bò thăn xào tỏi thơm nồng chảo gang, nước dùng ninh xương 18 giờ', image: 'https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-02', categoryCode: 'NOODLE', name: 'Phở Bò Chín Nạm Gầu Nước Trong', price: 62000, calories: 520, prepTime: 10, iconCode: 'soup', badge: 'TRUYỀN THỐNG', tags: ['MORNING', 'LIGHT'], desc: 'Nạm gầu giòn sần sật, nước dùng thanh ngọt tự nhiên không mì chính', image: 'https://images.unsplash.com/photo-1576577445504-6af96477db52?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-03', categoryCode: 'NOODLE', name: 'Bún Thang Phố Cổ Hà Nội', price: 68000, calories: 490, prepTime: 12, iconCode: 'cooking-pot', badge: 'CHEF_CHOICE', tags: ['LUNCH', 'SPECIAL'], desc: 'Trứng tráng chỉ mỏng tang, gà ta xé, giò lụa, nấm hương hòa quyện', image: 'https://images.unsplash.com/photo-1617093727343-374698b1b08d?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-04', categoryCode: 'NOODLE', name: 'Quẩy Giòn Hà Nội Nóng Hổi (Đĩa)', price: 15000, calories: 180, prepTime: 3, iconCode: 'cookie', badge: 'ĂN KÈM', tags: ['SIDE'], desc: 'Quẩy chiên vàng ươm giòn rụm, nhúng nước dùng phở béo ngậy', image: 'https://images.unsplash.com/photo-1541696432-82c6da8ce7bf?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-05', categoryCode: 'DRINK', name: 'Trà Đá Thảo Mộc Thanh Nhiệt', price: 10000, calories: 15, prepTime: 2, iconCode: 'cup-soda', badge: 'THANH MÁT', tags: ['DRINK'], desc: 'Trà thảo mộc hoa cúc ủ lạnh thanh mát giải nhiệt tức thì', image: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-11', categoryCode: 'CENTRAL', name: 'Bún Bò Huế Đặc Biệt Thập Cẩm Giò Heo', price: 72000, calories: 620, prepTime: 10, iconCode: 'cooking-pot', badge: 'BESTSELLER', tags: ['HOT', 'DINNER'], desc: 'Nước dùng ruốc sả thơm nồng, bắp hoa bò, móng giò mềm, chả cua Huế', image: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-12', categoryCode: 'CENTRAL', name: 'Bún Bò Tái Bắp Hoa Chả Cua', price: 62000, calories: 510, prepTime: 10, iconCode: 'soup', badge: 'ĐẶC BIỆT', tags: ['LUNCH'], desc: 'Bắp hoa bò giòn sần sật kết hợp chả cua nguyên chất giã tay', image: 'https://images.unsplash.com/photo-1559847844-5315695dadae?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-13', categoryCode: 'CENTRAL', name: 'Bánh Bèo Chén Tôm Cháy Sa Tế (Khay 6 Chén)', price: 38000, calories: 320, prepTime: 7, iconCode: 'utensils', badge: 'MÓN HUẾ', tags: ['SIDE'], desc: 'Bột gạo dẻo mịn rắc tôm cháy đỏ hồng, tóp mỡ da heo và mắm ớt cay', image: 'https://images.unsplash.com/photo-1541544741938-0af808871cc0?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-14', categoryCode: 'CENTRAL', name: 'Nem Lụi Nướng Than Bọc Sả (4 Cây)', price: 45000, calories: 380, prepTime: 8, iconCode: 'flame', badge: 'THƠM LỨNG', tags: ['SNACK'], desc: 'Nem giò sống quấn đầu sả nướng than thơm lừng chấm sốt tương gan', image: 'https://images.unsplash.com/photo-1529193591184-b1d58069ecdd?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-15', categoryCode: 'DRINK', name: 'Nước Mơ Ngâm Chùa Hương Đá', price: 22000, calories: 110, prepTime: 2, iconCode: 'cup-soda', badge: 'THANH MÁT', tags: ['DRINK'], desc: 'Mơ ngâm ủ đường phèn thanh chua kích thích vị giác', image: 'https://images.unsplash.com/photo-1556881286-fc6915169721?auto=format&fit=crop&w=600&q=80' }
+    ]
+  },
+  {
+    id: 'rest-com-tam-02',
+    ownerId: 'demo-restaurant-002',
+    name: 'Cơm Tấm Ba Ghiền - Sài Gòn 1985',
+    category: 'Cơm Tấm & Món Việt',
+    categoryCode: 'RICE',
+    address: '84 Đặng Văn Ngữ, Phú Nhuận, TP.HCM',
+    rating: 4.8,
+    prepTimeMinutes: 14,
+    distanceKm: 1.8,
+    badge: 'Đặc Sản Sài Gòn ★',
+    banner: 'https://images.unsplash.com/photo-1569058242253-92a9c755a0ec?auto=format&fit=crop&w=800&q=80',
+    menu: [
+      { id: 'f-06', categoryCode: 'RICE', name: 'Cơm Tấm Sườn Bì Chả Trứng Đặc Biệt', price: 75000, calories: 760, prepTime: 8, iconCode: 'beef', badge: 'BESTSELLER', tags: ['LUNCH', 'DINNER', 'BESTSELLER'], desc: 'Sườn cốt lết to bản ướp sả ớt nướng than hoa rực hồng, chả trứng béo thơm', image: 'https://images.unsplash.com/photo-1569058242253-92a9c755a0ec?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-07', categoryCode: 'RICE', name: 'Cơm Sườn Cây Nướng Mật Ong Rừng', price: 65000, calories: 680, prepTime: 8, iconCode: 'beef', badge: 'HOT', tags: ['LUNCH', 'HIGH_PROTEIN'], desc: 'Sườn cây nướng mềm róc xương, sốt mật ong bóng bẩy thơm lừng', image: 'https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-08', categoryCode: 'RICE', name: 'Cơm Đùi Gà Xối Mỡ Da Giòn', price: 58000, calories: 640, prepTime: 10, iconCode: 'drumstick', badge: 'GIÒN RỤM', tags: ['LUNCH'], desc: 'Đùi gà góc tư chiên xối mỡ giòn rụm bên ngoài, mọng nước bên trong', image: 'https://images.unsplash.com/photo-1626082927389-6cd097cdc6ec?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-09', categoryCode: 'RICE', name: 'Canh Khổ Qua Nhồi Thịt Thác Lác', price: 25000, calories: 140, prepTime: 5, iconCode: 'soup', badge: 'THANH NHIỆT', tags: ['SOUP'], desc: 'Khổ qua nhồi thịt băm và cá thác lác dẻo dai hầm xương ngọt lịm', image: 'https://images.unsplash.com/photo-1547592180-85f173990554?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-10', categoryCode: 'DRINK', name: 'Trà Tắc Xí Muội Mát Lạnh', price: 18000, calories: 90, prepTime: 3, iconCode: 'cup-soda', badge: 'GIẢI KHÁT', tags: ['DRINK'], desc: 'Chua ngọt mặn mà đậm đà vị xí muội giải ngấy sau bữa cơm', image: 'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?auto=format&fit=crop&w=600&q=80' }
+    ]
+  },
+  {
+    id: 'rest-highlands-04',
+    ownerId: 'demo-restaurant-003',
+    name: 'Katinat & Cà Phê Thủ Công Sài Gòn',
+    category: 'Trà Sữa & Cà Phê',
+    categoryCode: 'DRINK',
+    address: '92 Đồng Khởi, Quận 1, TP.HCM',
+    rating: 4.9,
+    prepTimeMinutes: 8,
+    distanceKm: 0.9,
+    badge: 'Đồ Uống Signature ★',
+    banner: 'https://images.unsplash.com/photo-1558857563-b37df2dd4364?auto=format&fit=crop&w=800&q=80',
+    menu: [
+      { id: 'f-16', categoryCode: 'DRINK', name: 'Trà Sữa Chôm Chôm Nướng Kem Phô Mai', price: 55000, calories: 380, prepTime: 5, iconCode: 'cup-soda', badge: 'BESTSELLER', tags: ['SWEET', 'AFTERNOON'], desc: 'Kem phô mai béo ngậy nướng cháy mặt trên nền trà sữa ô long đậm đà', image: 'https://images.unsplash.com/photo-1558857563-b37df2dd4364?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-17', categoryCode: 'DRINK', name: 'Cà Phê Sữa Đá Sài Gòn Pha Phin', price: 35000, calories: 190, prepTime: 4, iconCode: 'coffee', badge: 'ĐẬM VỊ', tags: ['MORNING', 'ENERGY'], desc: 'Robusta Buôn Ma Thuột rang mộc pha phin, sữa đặc ngọt dịu đậm gu', image: 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-18', categoryCode: 'DRINK', name: 'Trà Đào Hồng Đài Hạt Chia', price: 48000, calories: 160, prepTime: 4, iconCode: 'cup-soda', badge: 'HEALTHY', tags: ['TEA'], desc: 'Hồng trà ủ lạnh thơm thanh, đào miếng giòn sần sật và hạt chia bổ dưỡng', image: 'https://images.unsplash.com/photo-1499638673689-79a0b5115d87?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-19', categoryCode: 'FASTFOOD', name: 'Bánh Croissant Bơ Tỏi Phô Mai Nóng', price: 42000, calories: 310, prepTime: 6, iconCode: 'cake', badge: 'BÁNH TƯƠI', tags: ['BAKERY'], desc: 'Bánh sừng bò ngàn lớp nướng nóng giòn quyện sốt bơ tỏi thơm ngát', image: 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-20', categoryCode: 'DRINK', name: 'Espresso Macchiato Đá Xay Caramel', price: 52000, calories: 290, prepTime: 5, iconCode: 'coffee', badge: 'NGỌT NGÀO', tags: ['COFFEE'], desc: 'Cà phê đậm vị kết hợp sốt caramel muối bồng bềnh béo mịn', image: 'https://images.unsplash.com/photo-1572442388796-11668a67e53d?auto=format&fit=crop&w=600&q=80' }
+    ]
+  },
+  {
+    id: 'rest-green-healthy-06',
+    ownerId: 'demo-restaurant-004',
+    name: 'Green Bowl & Crispy Kitchen',
+    category: 'Healthy & Burger',
+    categoryCode: 'HEALTHY',
+    address: '45 Thảo Điền, TP. Thủ Đức, TP.HCM',
+    rating: 4.8,
+    prepTimeMinutes: 13,
+    distanceKm: 2.1,
+    badge: 'Eat Clean & FastFood ★',
+    banner: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80',
+    menu: [
+      { id: 'f-21', categoryCode: 'FASTFOOD', name: 'Burger Bò Phô Mai Khổng Lồ 2 Tầng', price: 79000, calories: 690, prepTime: 10, iconCode: 'sandwich', badge: 'BESTSELLER', tags: ['FASTFOOD'], desc: '2 lát bò Úc nướng lửa hồng, 2 lát phô mai Cheddar tan chảy, sốt BBQ', image: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-22', categoryCode: 'FASTFOOD', name: 'Gà Rán Cay Giòn Rụm Sốt Mật Ong Tỏi (2 Miếng)', price: 68000, calories: 590, prepTime: 10, iconCode: 'drumstick', badge: 'SPICY & CRISP', tags: ['HOT', 'CHICKEN'], desc: 'Gà tươi tẩm bột 11 loại gia vị chiên giòn tan rắc mè rang thơm nức', image: 'https://images.unsplash.com/photo-1626645738196-c2a7c87a8f58?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-23', categoryCode: 'FASTFOOD', name: 'Burger Gà Giòn Cay Sốt Mayo Tỏi Ớt', price: 59000, calories: 530, prepTime: 8, iconCode: 'sandwich', badge: 'HOT', tags: ['BURGER'], desc: 'Ức gà phi lê chiên giòn kẹp rau xà lách tươi, dưa chuột muối giòn', image: 'https://images.unsplash.com/photo-1615297928064-24977384d0ec?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-24', categoryCode: 'FASTFOOD', name: 'Khoai Tây Chiên Lắc Phô Mai Rong Biển', price: 39000, calories: 340, prepTime: 6, iconCode: 'cookie', badge: 'ĂN VẶT', tags: ['SNACK'], desc: 'Khoai tây cọng Bỉ chiên vàng ươm lắc ngập bột phô mai mặn béo', image: 'https://images.unsplash.com/photo-1576107232684-1279f3908594?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-25', categoryCode: 'DRINK', name: 'Coca-Cola Tươi Ly Khổng Lồ Kèm Chanh Đá', price: 20000, calories: 140, prepTime: 2, iconCode: 'cup-soda', badge: 'GIẢI KHÁT', tags: ['DRINK'], desc: 'Nước ngọt có ga ướp lạnh đánh tan dầu mỡ sảng khoái', image: 'https://images.unsplash.com/photo-1622483767028-3f66f32aef97?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-26', categoryCode: 'HEALTHY', name: 'Salad Ức Gà Nướng Sốt Mè Rang Nhật Bản', price: 65000, calories: 340, prepTime: 7, iconCode: 'salad', badge: 'HIGH_PROTEIN', tags: ['FITNESS'], desc: 'Ức gà thảo mộc xé sợi, xà lách xoăn, cà chua bi, trứng luộc và mè rang', image: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-27', categoryCode: 'HEALTHY', name: 'Bún Gạo Lứt Trộn Nấm Đùi Gà & Đậu Hũ Non', price: 55000, calories: 310, prepTime: 8, iconCode: 'leaf', badge: 'THUẦN CHAY', tags: ['VEGAN'], desc: 'Bún lứt dai giòn sốt xì dầu tỏi ớt, nấm kho tiêu và đậu non chiên vàng', image: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-28', categoryCode: 'HEALTHY', name: 'Poke Bowl Cá Hồi Tươi Bơ Sáp & Trứng Tôm', price: 89000, calories: 450, prepTime: 9, iconCode: 'fish', badge: 'CHEF_CHOICE', tags: ['SPECIAL'], desc: 'Cá hồi Na Uy sốt Ponzu mè, bơ sáp Đắk Lắk trên nền cơm gạo lứt', image: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-29', categoryCode: 'HEALTHY', name: 'Nước Ép Cần Tây Táo Xanh Detox Giữ Dáng', price: 42000, calories: 85, prepTime: 4, iconCode: 'apple', badge: 'DETOX', tags: ['DETOX'], desc: 'Ép lạnh nguyên chất 100% không thêm đường thanh lọc cơ thể', image: 'https://images.unsplash.com/photo-1613478223719-2ab802602423?auto=format&fit=crop&w=600&q=80' },
+      { id: 'f-30', categoryCode: 'HEALTHY', name: 'Sữa Hạt Hạnh Nhân Yến Mạch Dưỡng Nhan', price: 38000, calories: 120, prepTime: 3, iconCode: 'heart-pulse', badge: 'DINH DƯỠNG', tags: ['ORGANIC'], desc: 'Sữa hạt organic nấu mới mỗi ngày giàu vitamin E và chất xơ hòa tan', image: 'https://images.unsplash.com/photo-1550583724-b2692b85b150?auto=format&fit=crop&w=600&q=80' }
+    ]
+  }
+];
+
+const DISH_META_BY_NAME = new Map(
+  SEED_RESTAURANT_CATALOG.flatMap((r) =>
+    r.menu.map((d) => [d.name.toLowerCase(), { ...d, restCategoryCode: r.categoryCode }])
+  )
+);
+const REST_META_BY_ID = new Map(SEED_RESTAURANT_CATALOG.map((r) => [r.id, r]));
+
 export class FoodApiService extends BaseApiClient {
   constructor() {
     super('food-service:8004', '/api/food');
   }
 
-  async getRestaurants() {
-    const defaultCatalog = () => ({
-      restaurants: [
-        {
-          id: 'rest-pho-thin-01',
-          name: 'Bếp Trung Tâm RideEat Kitchen - Đa Ẩm Thực',
-          category: 'Đa Ẩm Thực (Phở, Cơm, Bún Bò, Đồ Uống, Healthy)',
-          categoryCode: 'ALL',
-          rating: 4.9,
-          prepTimeMinutes: 12,
-          distanceKm: 1.2,
-          badge: 'Bếp Trung Tâm 5★',
-          banner: 'https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?auto=format&fit=crop&w=800&q=80',
-          menu: [
-            { id: 'f-01', categoryCode: 'NOODLE', name: 'Phở Bò Tái Lăn Đặc Biệt', price: 65000, calories: 580, prepTime: 10, iconCode: 'soup', badge: 'BESTSELLER', tags: ['RAIN', 'HOT', 'DINNER', 'MORNING'], desc: 'Thịt bò thăn xào tỏi thơm nồng chảo gang, nước dùng ninh xương 18 giờ', image: 'https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-02', categoryCode: 'NOODLE', name: 'Phở Bò Chín Nạm Gầu Nước Trong', price: 62000, calories: 520, prepTime: 10, iconCode: 'soup', badge: 'TRUYỀN THỐNG', tags: ['MORNING', 'LIGHT'], desc: 'Nạm gầu giòn sần sật, nước dùng thanh ngọt tự nhiên không mì chính', image: 'https://images.unsplash.com/photo-1576577445504-6af96477db52?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-03', categoryCode: 'NOODLE', name: 'Bún Thang Phố Cổ Hà Nội', price: 68000, calories: 490, prepTime: 12, iconCode: 'cooking-pot', badge: 'CHEF_CHOICE', tags: ['LUNCH', 'SPECIAL'], desc: 'Trứng tráng chỉ mỏng tang, gà ta xé, giò lụa, nấm hương hòa quyện', image: 'https://images.unsplash.com/photo-1617093727343-374698b1b08d?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-04', categoryCode: 'NOODLE', name: 'Quẩy Giòn Hà Nội Nóng Hổi (Đĩa)', price: 15000, calories: 180, prepTime: 3, iconCode: 'cookie', badge: 'ĂN KÈM', tags: ['SIDE'], desc: 'Quẩy chiên vàng ươm giòn rụm, nhúng nước dùng phở béo ngậy', image: 'https://images.unsplash.com/photo-1541696432-82c6da8ce7bf?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-05', categoryCode: 'DRINK', name: 'Trà Đá Thảo Mộc Thanh Nhiệt', price: 10000, calories: 15, prepTime: 2, iconCode: 'cup-soda', badge: 'THANH MÁT', tags: ['DRINK'], desc: 'Trà thảo mộc hoa cúc ủ lạnh thanh mát giải nhiệt tức thì', image: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-06', categoryCode: 'RICE', name: 'Cơm Tấm Sườn Bì Chả Trứng Đặc Biệt', price: 75000, calories: 760, prepTime: 8, iconCode: 'beef', badge: 'BESTSELLER', tags: ['LUNCH', 'DINNER', 'BESTSELLER'], desc: 'Sườn cốt lết to bản ướp sả ớt nướng than hoa rực hồng, chả trứng béo thơm', image: 'https://images.unsplash.com/photo-1569058242253-92a9c755a0ec?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-07', categoryCode: 'RICE', name: 'Cơm Sườn Cây Nướng Mật Ong Rừng', price: 65000, calories: 680, prepTime: 8, iconCode: 'beef', badge: 'HOT', tags: ['LUNCH', 'HIGH_PROTEIN'], desc: 'Sườn cây nướng mềm róc xương, sốt mật ong bóng bẩy thơm lừng', image: 'https://images.unsplash.com/photo-1544025162-d76694265947?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-08', categoryCode: 'RICE', name: 'Cơm Đùi Gà Xối Mỡ Da Giòn', price: 58000, calories: 640, prepTime: 10, iconCode: 'drumstick', badge: 'GIÒN RỤM', tags: ['LUNCH'], desc: 'Đùi gà góc tư chiên xối mỡ giòn rụm bên ngoài, mọng nước bên trong', image: 'https://images.unsplash.com/photo-1626082927389-6cd097cdc6ec?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-09', categoryCode: 'RICE', name: 'Canh Khổ Qua Nhồi Thịt Thác Lác', price: 25000, calories: 140, prepTime: 5, iconCode: 'soup', badge: 'THANH NHIỆT', tags: ['SOUP'], desc: 'Khổ qua nhồi thịt băm và cá thác lác dẻo dai hầm xương ngọt lịm', image: 'https://images.unsplash.com/photo-1547592180-85f173990554?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-10', categoryCode: 'DRINK', name: 'Trà Tắc Xí Muội Mát Lạnh', price: 18000, calories: 90, prepTime: 3, iconCode: 'cup-soda', badge: 'GIẢI KHÁT', tags: ['DRINK'], desc: 'Chua ngọt mặn mà đậm đà vị xí muội giải ngấy sau bữa cơm', image: 'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-11', categoryCode: 'CENTRAL', name: 'Bún Bò Huế Thập Cẩm Giò Heo', price: 72000, calories: 620, prepTime: 10, iconCode: 'cooking-pot', badge: 'BESTSELLER', tags: ['HOT', 'DINNER'], desc: 'Nước dùng ruốc sả thơm nồng, bắp hoa bò, móng giò mềm, chả cua Huế', image: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-12', categoryCode: 'CENTRAL', name: 'Bún Bò Tái Bắp Hoa Chả Cua', price: 62000, calories: 510, prepTime: 10, iconCode: 'soup', badge: 'ĐẶC BIỆT', tags: ['LUNCH'], desc: 'Bắp hoa bò giòn sần sật kết hợp chả cua nguyên chất giã tay', image: 'https://images.unsplash.com/photo-1559847844-5315695dadae?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-13', categoryCode: 'CENTRAL', name: 'Bánh Bèo Chén Tôm Cháy Sa Tế (6 Chén)', price: 38000, calories: 320, prepTime: 7, iconCode: 'utensils', badge: 'MÓN HUẾ', tags: ['SIDE'], desc: 'Bột gạo dẻo mịn rắc tôm cháy đỏ hồng, tóp mỡ da heo và mắm ớt cay', image: 'https://images.unsplash.com/photo-1541544741938-0af808871cc0?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-14', categoryCode: 'CENTRAL', name: 'Nem Lụi Nướng Than Bọc Sả (4 Cây)', price: 45000, calories: 380, prepTime: 8, iconCode: 'flame', badge: 'THƠM LỨNG', tags: ['SNACK'], desc: 'Nem giò sống quấn đầu sả nướng than thơm lừng chấm sốt tương gan', image: 'https://images.unsplash.com/photo-1529193591184-b1d58069ecdd?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-15', categoryCode: 'DRINK', name: 'Nước Mơ Ngâm Chùa Hương Đá', price: 22000, calories: 110, prepTime: 2, iconCode: 'cup-soda', badge: 'THANH MÁT', tags: ['DRINK'], desc: 'Mơ ngâm ủ đường phèn thanh chua kích thích vị giác', image: 'https://images.unsplash.com/photo-1556881286-fc6915169721?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-16', categoryCode: 'DRINK', name: 'Trà Sữa Chôm Chôm Nướng Phô Mai', price: 55000, calories: 380, prepTime: 5, iconCode: 'cup-soda', badge: 'BESTSELLER', tags: ['SWEET', 'AFTERNOON'], desc: 'Kem phô mai béo ngậy nướng cháy mặt trên nền trà sữa ô long đậm đà', image: 'https://images.unsplash.com/photo-1558857563-b37df2dd4364?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-17', categoryCode: 'DRINK', name: 'Cà Phê Sữa Đá Sài Gòn Pha Phin', price: 35000, calories: 190, prepTime: 4, iconCode: 'coffee', badge: 'ĐẬM VỊ', tags: ['MORNING', 'ENERGY'], desc: 'Robusta Buôn Ma Thuột rang mộc pha phin, sữa đặc ngọt dịu đậm gu', image: 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-18', categoryCode: 'DRINK', name: 'Trà Đào Hồng Đài Hạt Chia', price: 48000, calories: 160, prepTime: 4, iconCode: 'cup-soda', badge: 'HEALTHY', tags: ['TEA'], desc: 'Hồng trà ủ lạnh thơm thanh, đào miếng giòn sần sật và hạt chia bổ dưỡng', image: 'https://images.unsplash.com/photo-1499638673689-79a0b5115d87?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-19', categoryCode: 'FASTFOOD', name: 'Bánh Croissant Bơ Tỏi Phô Mai Nóng', price: 42000, calories: 310, prepTime: 6, iconCode: 'cake', badge: 'BÁNH TƯƠI', tags: ['BAKERY'], desc: 'Bánh sừng bò ngàn lớp nướng nóng giòn quyện sốt bơ tỏi thơm ngát', image: 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-20', categoryCode: 'DRINK', name: 'Espresso Macchiato Đá Xay Caramel', price: 52000, calories: 290, prepTime: 5, iconCode: 'coffee', badge: 'NGỌT NGÀO', tags: ['COFFEE'], desc: 'Cà phê đậm vị kết hợp sốt caramel muối bồng bềnh béo mịn', image: 'https://images.unsplash.com/photo-1572442388796-11668a67e53d?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-21', categoryCode: 'FASTFOOD', name: 'Burger Bò Phô Mai Khổng Lồ 2 Tầng', price: 79000, calories: 690, prepTime: 10, iconCode: 'sandwich', badge: 'BESTSELLER', tags: ['FASTFOOD'], desc: '2 lát bò Úc nướng lửa hồng, 2 lát phô mai Cheddar tan chảy, sốt BBQ', image: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-22', categoryCode: 'FASTFOOD', name: 'Gà Rán Cay Giòn Cay Sốt Mật Ong (2 Miếng)', price: 68000, calories: 590, prepTime: 10, iconCode: 'drumstick', badge: 'SPICY & CRISP', tags: ['HOT', 'CHICKEN'], desc: 'Gà tươi tẩm bột 11 loại gia vị chiên giòn tan rắc mè rang thơm nức', image: 'https://images.unsplash.com/photo-1626645738196-c2a7c87a8f58?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-23', categoryCode: 'FASTFOOD', name: 'Burger Gà Giòn Sốt Mayo Tỏi Ớt', price: 59000, calories: 530, prepTime: 8, iconCode: 'sandwich', badge: 'HOT', tags: ['BURGER'], desc: 'Ức gà phi lê chiên giòn kẹp rau xà lách tươi, dưa chuột muối giòn', image: 'https://images.unsplash.com/photo-1615297928064-24977384d0ec?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-24', categoryCode: 'FASTFOOD', name: 'Khoai Tây Chiên Lắc Phô Mai Rong Biển', price: 39000, calories: 340, prepTime: 6, iconCode: 'cookie', badge: 'ĂN VẶT', tags: ['SNACK'], desc: 'Khoai tây cọng Bỉ chiên vàng ươm lắc ngập bột phô mai mặn béo', image: 'https://images.unsplash.com/photo-1576107232684-1279f3908594?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-25', categoryCode: 'DRINK', name: 'Coca-Cola Tươi Khổng Lồ Kèm Chanh Đá', price: 20000, calories: 140, prepTime: 2, iconCode: 'cup-soda', badge: 'GIẢI KHÁT', tags: ['DRINK'], desc: 'Nước ngọt có ga ướp lạnh đánh tan dầu mỡ sảng khoái', image: 'https://images.unsplash.com/photo-1622483767028-3f66f32aef97?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-26', categoryCode: 'HEALTHY', name: 'Salad Ức Gà Nướng Sốt Mè Rang Nhật Bản', price: 65000, calories: 340, prepTime: 7, iconCode: 'salad', badge: 'HIGH_PROTEIN', tags: ['FITNESS'], desc: 'Ức gà thảo mộc xé sợi, xà lách xoăn, cà chua bi, trứng luộc và mè rang', image: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-27', categoryCode: 'HEALTHY', name: 'Bún Gạo Lứt Trộn Nấm Đùi Gà & Đậu Hũ', price: 55000, calories: 310, prepTime: 8, iconCode: 'leaf', badge: 'THUẦN CHAY', tags: ['VEGAN'], desc: 'Bún lứt dai giòn sốt xì dầu tỏi ớt, nấm kho tiêu và đậu non chiên vàng', image: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-28', categoryCode: 'HEALTHY', name: 'Poke Bowl Cá Hồi Tươi Bơ Sáp & Trứng Tôm', price: 89000, calories: 450, prepTime: 9, iconCode: 'fish', badge: 'CHEF_CHOICE', tags: ['SPECIAL'], desc: 'Cá hồi Na Uy sốt Ponzu mè, bơ sáp Đắk Lắk trên nền cơm gạo lứt', image: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-29', categoryCode: 'HEALTHY', name: 'Nước Ép Cần Tây Táo Xanh Detox Giữ Dáng', price: 42000, calories: 85, prepTime: 4, iconCode: 'apple', badge: 'DETOX', tags: ['DETOX'], desc: 'Ép lạnh nguyên chất 100% không thêm đường thanh lọc cơ thể', image: 'https://images.unsplash.com/photo-1613478223719-2ab802602423?auto=format&fit=crop&w=600&q=80' },
-            { id: 'f-30', categoryCode: 'HEALTHY', name: 'Sữa Hạt Hạnh Nhân Yến Mạch Dưỡng Nhan', price: 38000, calories: 120, prepTime: 3, iconCode: 'heart-pulse', badge: 'DINH DƯỠNG', tags: ['ORGANIC'], desc: 'Sữa hạt organic nấu mới mỗi ngày giàu vitamin E và chất xơ hòa tan', image: 'https://images.unsplash.com/photo-1550583724-b2692b85b150?auto=format&fit=crop&w=600&q=80' }
-          ]
-        }
-      ]
-    });
-    const res = await this.request('/restaurants', { method: 'GET' }, defaultCatalog);
-    if (res && (!res.restaurants || res.restaurants.length === 0)) {
-      const fallback = defaultCatalog();
-      return { ...res, restaurants: fallback.restaurants };
+  async getRestaurants(search = '') {
+    const cleanSearch = (search || '').trim();
+    const defaultCatalog = () => {
+      const q = cleanSearch.toLowerCase();
+      const filtered = q
+        ? SEED_RESTAURANT_CATALOG.filter(
+            (r) =>
+              r.name.toLowerCase().includes(q) ||
+              r.category.toLowerCase().includes(q) ||
+              r.address.toLowerCase().includes(q) ||
+              (r.menu || []).some((d) => d.name.toLowerCase().includes(q))
+          )
+        : SEED_RESTAURANT_CATALOG;
+      return { restaurants: filtered };
+    };
+
+    const query = cleanSearch ? `?search=${encodeURIComponent(cleanSearch)}` : '';
+    const res = await this.request(`/restaurants${query}`, { method: 'GET' }, defaultCatalog);
+
+    if (res?._mode === 'LIVE_BACKEND' && Array.isArray(res.items)) {
+      const hydrated = await Promise.all(
+        res.items.map(async (r) => {
+          const restSeed = REST_META_BY_ID.get(r.id);
+          let menuItems = [];
+          try {
+            const menuRes = await this.request(`/restaurants/${encodeURIComponent(r.id)}/menu`, { method: 'GET' }, () => ({ items: [] }));
+            menuItems = Array.isArray(menuRes?.items) ? menuRes.items : [];
+          } catch (_) {}
+
+          return {
+            id: r.id,
+            ownerId: r.owner_id,
+            name: r.name,
+            category: r.category,
+            categoryCode: restSeed?.categoryCode || 'ALL',
+            address: r.address,
+            latitude: r.latitude,
+            longitude: r.longitude,
+            isOpen: r.is_open !== false,
+            rating: r.rating || 4.8,
+            prepTimeMinutes: restSeed?.prepTimeMinutes || 12,
+            distanceKm: restSeed?.distanceKm || 1.5,
+            badge: restSeed?.badge || 'Đối tác RideEat ★',
+            banner: r.banner_url || restSeed?.banner,
+            menu:
+              menuItems.length > 0
+                ? menuItems.map((m) => {
+                    const meta = DISH_META_BY_NAME.get(String(m.name || '').toLowerCase());
+                    return {
+                      id: m.id,
+                      categoryCode: meta?.categoryCode || restSeed?.categoryCode || 'ALL',
+                      name: m.name,
+                      price: Math.round(m.price || 0),
+                      calories: meta?.calories || 420,
+                      prepTime: meta?.prepTime || 10,
+                      iconCode: m.category || meta?.iconCode || 'utensils',
+                      badge: meta?.badge || (m.is_available === false ? 'TẠM HẾT' : 'ĐẶC SẢN'),
+                      desc: m.description || meta?.desc || '',
+                      isAvailable: m.is_available !== false,
+                      image: m.image_url || meta?.image || null
+                    };
+                  })
+                : restSeed?.menu || []
+          };
+        })
+      );
+      return { ...res, restaurants: hydrated };
+    }
+
+    if (res && (!res.restaurants || res.restaurants.length === 0) && !cleanSearch) {
+      return { ...res, restaurants: SEED_RESTAURANT_CATALOG };
     }
     return res;
+  }
+
+  async cancelOrder(orderId, reason = 'Khách hàng hủy trước khi quán & tài xế nhận đơn') {
+    return this.request(
+      `/orders/${encodeURIComponent(orderId)}/cancel`,
+      {
+        method: 'POST',
+        strict: true,
+        body: JSON.stringify({ reason })
+      },
+      () => ({ id: orderId, status: 'cancelled', cancel_reason: reason })
+    );
   }
 
   async createOrder(orderPayload) {
@@ -1604,6 +1736,7 @@ export class FoodApiService extends BaseApiClient {
       return {
         ...res,
         order_id: res.id,
+        backendStatus: String(res.status || 'pending').toLowerCase(),
         state: mapBackendStatus(res.status),
         shipper: null,
         fromBackend: true
@@ -1666,18 +1799,6 @@ export class FoodApiService extends BaseApiClient {
       `/orders/${encodeURIComponent(orderId)}/complete`,
       { method: 'POST', strict: true },
       () => ({ id: orderId, status: 'completed' })
-    );
-  }
-
-  async cancelFoodOrder(orderId, reason = 'Khách hàng hủy đơn trước khi Quán & Tài xế nhận') {
-    return this.request(
-      `/orders/${encodeURIComponent(orderId)}/cancel`,
-      {
-        method: 'POST',
-        strict: true,
-        body: JSON.stringify({ reason })
-      },
-      () => ({ id: orderId, status: 'cancelled', cancel_reason: reason })
     );
   }
 

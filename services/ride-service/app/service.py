@@ -233,9 +233,16 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             return await self._repository.list_all(skip=skip, limit=limit)
         return await self._repository.list_by_customer(user_id, skip=skip, limit=limit)
 
-    async def list_available_rides(self, vehicle_type: Optional[str] = None) -> List[Ride]:
+    async def list_available_rides(
+        self,
+        vehicle_type: Optional[str] = None,
+        vehicle_types: Optional[List[str]] = None,
+    ) -> List[Ride]:
         """List rides in 'searching' state available for drivers to accept."""
-        return await self._repository.list_searching_rides(vehicle_type=vehicle_type)
+        return await self._repository.list_searching_rides(
+            vehicle_type=vehicle_type,
+            vehicle_types=vehicle_types,
+        )
 
     async def accept_ride(
         self,

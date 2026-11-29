@@ -42,11 +42,16 @@ class RideRepository(SqlAlchemyRepository[Ride]):
     async def list_searching_rides(
         self,
         vehicle_type: Optional[str] = None,
+        vehicle_types: Optional[List[str]] = None,
         limit: int = 50,
     ) -> List[Ride]:
         """List available rides currently in 'searching' state awaiting a driver."""
         stmt = select(Ride).where(Ride.status == RideStatus.SEARCHING.value)
-        if vehicle_type:
+        if vehicle_types:
+            normalized = [vt.strip().lower() for vt in vehicle_types if vt and vt.strip()]
+            if normalized:
+                stmt = stmt.where(Ride.vehicle_type.in_(normalized))
+        elif vehicle_type:
             stmt = stmt.where(Ride.vehicle_type == vehicle_type.strip().lower())
         stmt = stmt.order_by(Ride.created_at.desc()).limit(limit)
         result = await self._session.execute(stmt)

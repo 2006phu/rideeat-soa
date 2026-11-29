@@ -30,6 +30,8 @@ const LoginForm = ({
   selectedPresetRole,
   handleSelectRolePreset,
   DEMO_ACCOUNTS,
+  DEMO_DRIVER_ACCOUNTS = [],
+  DEMO_RESTAURANT_ACCOUNTS = [],
   loginEmail,
   setLoginEmail,
   loginPassword,
@@ -134,6 +136,77 @@ const LoginForm = ({
               );
             })}
         </div>
+
+        {/* Sub-account quick selector when LOGIN with DRIVER (Bike vs Car) or RESTAURANT (4 stores) */}
+        {authMode === 'LOGIN' && selectedPresetRole === 'DRIVER' && DEMO_DRIVER_ACCOUNTS.length > 0 && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', marginBottom: '12px' }}>
+            {DEMO_DRIVER_ACCOUNTS.map((drv) => {
+              const active = loginEmail.trim().toLowerCase() === drv.email.toLowerCase();
+              return (
+                <button
+                  key={drv.email}
+                  type="button"
+                  onClick={() => {
+                    setLoginEmail(drv.email);
+                    setLoginPassword('Password123!');
+                  }}
+                  style={{
+                    padding: '7px 8px',
+                    borderRadius: '12px',
+                    border: `1.5px solid ${active ? '#00b14f' : (isDark ? '#334155' : '#cbd5e1')}`,
+                    background: active ? (isDark ? 'rgba(0,177,79,0.2)' : '#ecfdf5') : 'transparent',
+                    color: active ? (isDark ? '#6ee7b7' : '#047857') : (isDark ? '#cbd5e1' : '#475569'),
+                    fontSize: '0.73rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    lineHeight: 1.3
+                  }}
+                >
+                  <div>{drv.icon} {drv.shortLabel}</div>
+                  <div style={{ fontSize: '0.66rem', fontWeight: 500, opacity: 0.85 }}>{drv.capabilityHint}</div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {authMode === 'LOGIN' && selectedPresetRole === 'RESTAURANT' && DEMO_RESTAURANT_ACCOUNTS.length > 0 && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', marginBottom: '12px' }}>
+            {DEMO_RESTAURANT_ACCOUNTS.map((rst) => {
+              const active = loginEmail.trim().toLowerCase() === rst.email.toLowerCase();
+              return (
+                <button
+                  key={rst.email}
+                  type="button"
+                  onClick={() => {
+                    setLoginEmail(rst.email);
+                    setLoginPassword('Password123!');
+                  }}
+                  style={{
+                    padding: '7px 8px',
+                    borderRadius: '12px',
+                    border: `1.5px solid ${active ? '#f59e0b' : (isDark ? '#334155' : '#cbd5e1')}`,
+                    background: active ? (isDark ? 'rgba(245,158,11,0.2)' : '#fffbeb') : 'transparent',
+                    color: active ? (isDark ? '#fcd34d' : '#b45309') : (isDark ? '#cbd5e1' : '#475569'),
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    lineHeight: 1.25
+                  }}
+                >
+                  <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {rst.icon} {rst.shortLabel}
+                  </div>
+                  <div style={{ fontSize: '0.65rem', fontWeight: 500, opacity: 0.85, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {rst.email}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Form Body */}
         <form className="form" onSubmit={handleAuthSubmit}>

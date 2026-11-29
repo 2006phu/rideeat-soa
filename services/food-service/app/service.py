@@ -431,11 +431,20 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         limit: int = 50,
     ) -> List[FoodOrder]:
         await self.auto_cancel_expired_orders()
+        if role == "restaurant":
+            owned_ids = await self._restaurant_repo.list_ids_by_owner(user_id)
+            if restaurant_id:
+                if restaurant_id in owned_ids:
+                    return await self._repository.list_by_restaurant(restaurant_id, skip=skip, limit=limit)
+                return []
+            if owned_ids:
+                return await self._repository.list_by_restaurants(owned_ids, skip=skip, limit=limit)
+            return []
         if restaurant_id:
             return await self._repository.list_by_restaurant(restaurant_id, skip=skip, limit=limit)
         if role == "driver":
             return await self._repository.list_by_driver(user_id, skip=skip, limit=limit)
-        if role in ("admin", "restaurant"):
+        if role == "admin":
             return await self._repository.list_all(skip=skip, limit=limit)
         return await self._repository.list_by_customer(user_id, skip=skip, limit=limit)
 
@@ -551,10 +560,10 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         )
         return saved
 
-    async def cancel_order(self, order_id: str, reason: str) -> FoodOrder:
+    async def cancel_order(self, order_id: str, reason: str, by_customer: bool = False) -> FoodOrder:
         """Cancel a food order and emit 'order.cancelled'."""
         order = await self._repository.get_by_id_or_raise(order_id)
-        order.cancel_order(reason=reason)
+        order.cancel_order(reason=reason, by_customer=by_customer)
         saved = await self._repository.save(order)
 
         event_payload = {
@@ -608,124 +617,165 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
 
 
 async def seed_initial_vietnamese_restaurants(session) -> None:
-    """Ensure 1 unified multi-cuisine restaurant ('Bếp Trung Tâm RideEat Kitchen - Đa Ẩm Thực') owns all 30 seeded dishes."""
-    from sqlalchemy import delete, update
-    from app.models import FoodOrder, Restaurant
-
-    UNIFIED_REST_ID = "rest-pho-thin-01"
-    UNIFIED_REST_NAME = "Bếp Trung Tâm RideEat Kitchen - Đa Ẩm Thực"
-    UNIFIED_REST_CAT = "Đa Ẩm Thực Sài Gòn"
-    LEGACY_REST_IDS = (
-        "rest-com-tam-02",
-        "rest-bun-bo-03",
-        "rest-highlands-04",
-        "rest-crispy-burger-05",
-        "rest-green-healthy-06",
-    )
-
-    # Migrate any existing multi-restaurant seed rows into the single flagship restaurant
-    await session.execute(
-        update(Restaurant)
-        .where(Restaurant.id == UNIFIED_REST_ID)
-        .values(
-            owner_id="demo-restaurant-001",
-            name=UNIFIED_REST_NAME,
-            category=UNIFIED_REST_CAT,
-        )
-    )
-    await session.execute(
-        update(MenuItem)
-        .where(MenuItem.restaurant_id.in_(LEGACY_REST_IDS))
-        .values(restaurant_id=UNIFIED_REST_ID)
-    )
-    await session.execute(
-        update(FoodOrder)
-        .where(FoodOrder.restaurant_id.in_(LEGACY_REST_IDS))
-        .values(restaurant_id=UNIFIED_REST_ID)
-    )
-    await session.execute(delete(Restaurant).where(Restaurant.id.in_(LEGACY_REST_IDS)))
-    await session.commit()
+    """Idempotently seed 4 Vietnamese partner restaurants (owned by demo-restaurant-001..004) and distribute 30 dishes."""
+    from sqlalchemy import select, update
+    from app.models import Restaurant
 
     rest_repo = RestaurantRepository(session=session)
-    if await rest_repo.count_all() > 0:
-        return
-
     menu_repo = MenuItemRepository(session=session)
+
     seeds = [
         {
-            "id": UNIFIED_REST_ID,
+            "id": "rest-pho-thin-01",
             "owner_id": "demo-restaurant-001",
-            "name": UNIFIED_REST_NAME,
+            "name": "Phở Thìn & Bún Bò Huế Gia Truyền",
             "address": "120 Nguyễn Thị Minh Khai, Quận 1, TP.HCM",
             "latitude": 10.7798,
             "longitude": 106.6945,
-            "category": UNIFIED_REST_CAT,
+            "category": "Phở & Bún Bò Huế",
             "open_time": "06:00",
-            "close_time": "23:30",
+            "close_time": "23:00",
             "rating": 4.9,
             "banner_url": "https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?w=800",
             "dishes": [
-                ("Phở Bò Tái Lăn Đặc Biệt", "Thịt bò thăn xào tỏi thơm nồng trên chảo gang, nước ninh xương 18 giờ", 65000.0, "soup", "BESTSELLER", 580),
-                ("Phở Bò Chín Nạm Gầu Nước Trong", "Nạm gầu giòn sần sật, nước dùng thanh ngọt tự nhiên không mì chính", 62000.0, "soup", "TRUYỀN THỐNG", 520),
-                ("Bún Thang Phố Cổ Hà Nội", "Trứng tráng chỉ, gà xé, giò lụa, nấm hương nước dùng thơm ngát", 68000.0, "cooking-pot", "CHEF_CHOICE", 490),
-                ("Quẩy Giòn Hà Nội Nóng Hổi (Đĩa)", "Quẩy chiên vàng ruộm giòn tan, nhúng nước phở béo ngậy", 15000.0, "cookie", "ĂN KÈM", 180),
-                ("Trà Đá Thảo Mộc Thanh Nhiệt", "Trà thảo mộc hoa cúc ủ lạnh giải nhiệt sảng khoái", 10000.0, "cup-soda", "THANH MÁT", 15),
-                ("Cơm Tấm Sườn Bì Chả Trứng Đặc Biệt", "Miếng sườn cốt lết to bản ướp sả ớt nướng than hoa kèm chả trứng", 75000.0, "beef", "BESTSELLER", 760),
-                ("Cơm Sườn Cây Nướng Mật Ong Rừng", "Sườn cây nướng mềm róc xương, sốt mật ong bóng bẩy thơm lừng", 65000.0, "beef", "HOT", 680),
-                ("Cơm Đùi Gà Xối Mỡ Da Giòn", "Đùi gà góc tư chiên xối mỡ giòn rụm bên ngoài mọng nước bên trong", 58000.0, "drumstick", "GIÒN RỤM", 640),
-                ("Canh Khổ Qua Nhồi Thịt Thác Lác", "Khổ qua nhồi thịt băm và cá thác lác dẻo dai hầm xương ngọt lịm", 25000.0, "soup", "THANH NHIỆT", 140),
-                ("Trà Tắc Xí Muội Mát Lạnh", "Chua ngọt mặn mà đậm đà vị xí muội giải nhiệt sau bữa trưa", 18000.0, "cup-soda", "GIẢI KHÁT", 90),
-                ("Bún Bò Huế Đặc Biệt Thập Cẩm Giò Heo", "Nước dùng ruốc sả thơm nồng, bắp hoa, chả cua, móng giò heo mềm", 72000.0, "cooking-pot", "BESTSELLER", 620),
-                ("Bún Bò Tái Bắp Hoa Chả Cua", "Bắp hoa bò giòn sần sật kết hợp chả cua nguyên chất giã tay xứ Huế", 62000.0, "soup", "ĐẶC BIỆT", 510),
-                ("Bánh Bèo Chén Tôm Cháy Sa Tế (Khay 6 Chén)", "Bột gạo dẻo mịn rắc tôm cháy đỏ hồng, tóp mỡ da heo sốt mắm ớt", 38000.0, "utensils", "MÓN HUẾ", 320),
-                ("Nem Lụi Nướng Than Bọc Sả (4 Cây)", "Nem giò sống quấn đầu sả nướng vàng, chấm sốt đậu phộng gan bùi béo", 45000.0, "flame", "THƠM LỨNG", 380),
-                ("Nước Mơ Ngâm Chùa Hương Đá", "Mơ ngâm ủ đường phèn thanh chua kích thích vị giác", 22000.0, "cup-soda", "THANH MÁT", 110),
-                ("Trà Sữa Chôm Chôm Nướng Kem Phô Mai", "Kem phô mai béo ngậy nướng cháy mặt trên nền trà sữa ô long đậm vị", 55000.0, "cup-soda", "BESTSELLER", 380),
-                ("Cà Phê Sữa Đá Sài Gòn Pha Phin", "Robusta Buôn Ma Thuột rang mộc pha phin, sữa đặc ngọt dịu đậm đà", 35000.0, "coffee", "ĐẬM VỊ", 190),
-                ("Trà Đào Hồng Đài Hạt Chia", "Hồng trà ủ lạnh thơm thanh, đào miếng giòn và hạt chia bổ dưỡng", 48000.0, "cup-soda", "HEALTHY", 160),
-                ("Bánh Croissant Bơ Tỏi Phô Mai Nóng", "Bánh sừng bò ngàn lớp nướng nóng giòn quyện sốt bơ tỏi thơm lừng", 42000.0, "cake", "BÁNH TƯƠI", 310),
-                ("Espresso Macchiato Đá Xay Caramel", "Cà phê đậm vị kết hợp sốt caramel muối bồng bềnh béo mịn", 52000.0, "coffee", "NGỌT NGÀO", 290),
-                ("Burger Bò Phô Mai Khổng Lồ 2 Tầng", "2 lát bò Úc nướng lửa hồng, 2 lát phô mai Cheddar tan chảy, sốt BBQ khói", 79000.0, "sandwich", "BESTSELLER", 690),
-                ("Gà Rán Cay Giòn Rụm Sốt Mật Ong Tỏi (2 Miếng)", "Gà tươi tẩm bột 11 gia vị chiên giòn tan rắc mè rang thơm nức", 68000.0, "drumstick", "SPICY & CRISP", 590),
-                ("Burger Gà Giòn Cay Sốt Mayo Tỏi Ớt", "Ức gà phi lê chiên giòn kẹp rau xà lách tươi, dưa chuột muối giòn", 59000.0, "sandwich", "HOT", 530),
-                ("Khoai Tây Chiên Lắc Phô Mai Rong Biển", "Khoai tây cọng Bỉ chiên vàng ươm lắc ngập bột phô mai mặn béo", 39000.0, "cookie", "ĂN VẶT", 340),
-                ("Coca-Cola Tươi Ly Khổng Lồ Kèm Chanh Đá", "Nước ngọt có ga ướp lạnh đánh tan dầu mỡ sảng khoái", 20000.0, "cup-soda", "GIẢI KHÁT", 140),
-                ("Salad Ức Gà Nướng Sốt Mè Rang Nhật Bản", "Ức gà thảo mộc xé sợi, xà lách xoăn, cà chua bi, trứng luộc và mè rang", 65000.0, "salad", "HIGH_PROTEIN", 340),
-                ("Bún Gạo Lứt Trộn Nấm Đùi Gà & Đậu Hũ Non", "Bún lứt dai giòn sốt xì dầu tỏi ớt, nấm kho tiêu và đậu non chiên vàng", 55000.0, "leaf", "THUẦN CHAY", 310),
-                ("Poke Bowl Cá Hồi Tươi Bơ Sáp & Trứng Tôm", "Cá hồi Na Uy sốt Ponzu mè, bơ sáp Đắk Lắk trên nền cơm gạo lứt", 89000.0, "fish", "CHEF_CHOICE", 450),
-                ("Nước Ép Cần Tây Táo Xanh Detox Giữ Dáng", "Ép lạnh nguyên chất 100% không thêm đường thanh lọc cơ thể", 42000.0, "apple", "DETOX", 85),
-                ("Sữa Hạt Hạnh Nhân Yến Mạch Dưỡng Nhan", "Sữa hạt organic nấu mới mỗi ngày giàu vitamin E và chất xơ hòa tan", 38000.0, "heart-pulse", "DINH DƯỠNG", 120),
+                ("Phở Bò Tái Lăn Đặc Biệt", "Thịt bò thăn xào tỏi thơm nồng trên chảo gang, nước ninh xương 18 giờ", 65000.0, "soup"),
+                ("Phở Bò Chín Nạm Gầu Nước Trong", "Nạm gầu giòn sần sật, nước dùng thanh ngọt tự nhiên không mì chính", 62000.0, "soup"),
+                ("Bún Thang Phố Cổ Hà Nội", "Trứng tráng chỉ, gà xé, giò lụa, nấm hương nước dùng thơm ngát", 68000.0, "cooking-pot"),
+                ("Quẩy Giòn Hà Nội Nóng Hổi (Đĩa)", "Quẩy chiên vàng ruộm giòn tan, nhúng nước phở béo ngậy", 15000.0, "cookie"),
+                ("Trà Đá Thảo Mộc Thanh Nhiệt", "Trà thảo mộc hoa cúc ủ lạnh giải nhiệt sảng khoái", 10000.0, "cup-soda"),
+                ("Bún Bò Huế Đặc Biệt Thập Cẩm Giò Heo", "Nước dùng ruốc sả thơm nồng, bắp hoa, chả cua, móng giò heo mềm", 72000.0, "cooking-pot"),
+                ("Bún Bò Tái Bắp Hoa Chả Cua", "Bắp hoa bò giòn sần sật kết hợp chả cua nguyên chất giã tay xứ Huế", 62000.0, "soup"),
+                ("Bánh Bèo Chén Tôm Cháy Sa Tế (Khay 6 Chén)", "Bột gạo dẻo mịn rắc tôm cháy đỏ hồng, tóp mỡ da heo sốt mắm ớt", 38000.0, "utensils"),
+                ("Nem Lụi Nướng Than Bọc Sả (4 Cây)", "Nem giò sống quấn đầu sả nướng vàng, chấm sốt đậu phộng gan bùi béo", 45000.0, "flame"),
+                ("Nước Mơ Ngâm Chùa Hương Đá", "Mơ ngâm ủ đường phèn thanh chua kích thích vị giác", 22000.0, "cup-soda"),
+            ],
+        },
+        {
+            "id": "rest-com-tam-02",
+            "owner_id": "demo-restaurant-002",
+            "name": "Cơm Tấm Ba Ghiền - Sài Gòn 1985",
+            "address": "84 Đặng Văn Ngữ, Phú Nhuận, TP.HCM",
+            "latitude": 10.7931,
+            "longitude": 106.6708,
+            "category": "Cơm Tấm & Món Việt",
+            "open_time": "06:30",
+            "close_time": "22:30",
+            "rating": 4.8,
+            "banner_url": "https://images.unsplash.com/photo-1569058242253-92a9c755a0ec?w=800",
+            "dishes": [
+                ("Cơm Tấm Sườn Bì Chả Trứng Đặc Biệt", "Miếng sườn cốt lết to bản ướp sả ớt nướng than hoa kèm chả trứng", 75000.0, "beef"),
+                ("Cơm Sườn Cây Nướng Mật Ong Rừng", "Sườn cây nướng mềm róc xương, sốt mật ong bóng bẩy thơm lừng", 65000.0, "beef"),
+                ("Cơm Đùi Gà Xối Mỡ Da Giòn", "Đùi gà góc tư chiên xối mỡ giòn rụm bên ngoài mọng nước bên trong", 58000.0, "drumstick"),
+                ("Canh Khổ Qua Nhồi Thịt Thác Lác", "Khổ qua nhồi thịt băm và cá thác lác dẻo dai hầm xương ngọt lịm", 25000.0, "soup"),
+                ("Trà Tắc Xí Muội Mát Lạnh", "Chua ngọt mặn mà đậm đà vị xí muội giải nhiệt sau bữa trưa", 18000.0, "cup-soda"),
+            ],
+        },
+        {
+            "id": "rest-highlands-04",
+            "owner_id": "demo-restaurant-003",
+            "name": "Katinat & Cà Phê Thủ Công Sài Gòn",
+            "address": "92 Đồng Khởi, Quận 1, TP.HCM",
+            "latitude": 10.7756,
+            "longitude": 106.7034,
+            "category": "Trà Sữa & Cà Phê",
+            "open_time": "07:00",
+            "close_time": "23:30",
+            "rating": 4.9,
+            "banner_url": "https://images.unsplash.com/photo-1558857563-b37df2dd4364?w=800",
+            "dishes": [
+                ("Trà Sữa Chôm Chôm Nướng Kem Phô Mai", "Kem phô mai béo ngậy nướng cháy mặt trên nền trà sữa ô long đậm vị", 55000.0, "cup-soda"),
+                ("Cà Phê Sữa Đá Sài Gòn Pha Phin", "Robusta Buôn Ma Thuột rang mộc pha phin, sữa đặc ngọt dịu đậm đà", 35000.0, "coffee"),
+                ("Trà Đào Hồng Đài Hạt Chia", "Hồng trà ủ lạnh thơm thanh, đào miếng giòn và hạt chia bổ dưỡng", 48000.0, "cup-soda"),
+                ("Bánh Croissant Bơ Tỏi Phô Mai Nóng", "Bánh sừng bò ngàn lớp nướng nóng giòn quyện sốt bơ tỏi thơm lừng", 42000.0, "cake"),
+                ("Espresso Macchiato Đá Xay Caramel", "Cà phê đậm vị kết hợp sốt caramel muối bồng bềnh béo mịn", 52000.0, "coffee"),
+            ],
+        },
+        {
+            "id": "rest-green-healthy-06",
+            "owner_id": "demo-restaurant-004",
+            "name": "Green Bowl & Crispy Kitchen",
+            "address": "45 Thảo Điền, TP. Thủ Đức, TP.HCM",
+            "latitude": 10.8045,
+            "longitude": 106.7336,
+            "category": "Healthy & Burger",
+            "open_time": "08:00",
+            "close_time": "22:30",
+            "rating": 4.8,
+            "banner_url": "https://images.unsplash.com/photo-1540420773420-3366772f4999?w=800",
+            "dishes": [
+                ("Burger Bò Phô Mai Khổng Lồ 2 Tầng", "2 lát bò Úc nướng lửa hồng, 2 lát phô mai Cheddar tan chảy, sốt BBQ khói", 79000.0, "sandwich"),
+                ("Gà Rán Cay Giòn Rụm Sốt Mật Ong Tỏi (2 Miếng)", "Gà tươi tẩm bột 11 gia vị chiên giòn tan rắc mè rang thơm nức", 68000.0, "drumstick"),
+                ("Burger Gà Giòn Cay Sốt Mayo Tỏi Ớt", "Ức gà phi lê chiên giòn kẹp rau xà lách tươi, dưa chuột muối giòn", 59000.0, "sandwich"),
+                ("Khoai Tây Chiên Lắc Phô Mai Rong Biển", "Khoai tây cọng Bỉ chiên vàng ươm lắc ngập bột phô mai mặn béo", 39000.0, "cookie"),
+                ("Coca-Cola Tươi Ly Khổng Lồ Kèm Chanh Đá", "Nước ngọt có ga ướp lạnh đánh tan dầu mỡ sảng khoái", 20000.0, "cup-soda"),
+                ("Salad Ức Gà Nướng Sốt Mè Rang Nhật Bản", "Ức gà thảo mộc xé sợi, xà lách xoăn, cà chua bi, trứng luộc và mè rang", 65000.0, "salad"),
+                ("Bún Gạo Lứt Trộn Nấm Đùi Gà & Đậu Hũ Non", "Bún lứt dai giòn sốt xì dầu tỏi ớt, nấm kho tiêu và đậu non chiên vàng", 55000.0, "leaf"),
+                ("Poke Bowl Cá Hồi Tươi Bơ Sáp & Trứng Tôm", "Cá hồi Na Uy sốt Ponzu mè, bơ sáp Đắk Lắk trên nền cơm gạo lứt", 89000.0, "fish"),
+                ("Nước Ép Cần Tây Táo Xanh Detox Giữ Dáng", "Ép lạnh nguyên chất 100% không thêm đường thanh lọc cơ thể", 42000.0, "apple"),
+                ("Sữa Hạt Hạnh Nhân Yến Mạch Dưỡng Nhan", "Sữa hạt organic nấu mới mỗi ngày giàu vitamin E và chất xơ hòa tan", 38000.0, "heart-pulse"),
             ],
         },
     ]
 
     for r_data in seeds:
-        restaurant = Restaurant(
-            id=r_data["id"],
-            owner_id=r_data["owner_id"],
-            name=r_data["name"],
-            address=r_data["address"],
-            latitude=r_data["latitude"],
-            longitude=r_data["longitude"],
-            category=r_data["category"],
-            open_time=r_data["open_time"],
-            close_time=r_data["close_time"],
-            rating=r_data["rating"],
-            banner_url=r_data["banner_url"],
-            is_open=True,
-        )
-        await rest_repo.save(restaurant)
+        existing_rest = await rest_repo.get_by_id(r_data["id"])
+        if existing_rest is None:
+            restaurant = Restaurant(
+                id=r_data["id"],
+                owner_id=r_data["owner_id"],
+                name=r_data["name"],
+                address=r_data["address"],
+                latitude=r_data["latitude"],
+                longitude=r_data["longitude"],
+                category=r_data["category"],
+                open_time=r_data["open_time"],
+                close_time=r_data["close_time"],
+                rating=r_data["rating"],
+                banner_url=r_data["banner_url"],
+                is_open=True,
+            )
+            await rest_repo.save(restaurant)
+        else:
+            existing_rest.owner_id = r_data["owner_id"]
+            existing_rest.name = r_data["name"]
+            existing_rest.address = r_data["address"]
+            existing_rest.latitude = r_data["latitude"]
+            existing_rest.longitude = r_data["longitude"]
+            existing_rest.category = r_data["category"]
+            existing_rest.open_time = r_data["open_time"]
+            existing_rest.close_time = r_data["close_time"]
+            existing_rest.rating = r_data["rating"]
+            existing_rest.banner_url = r_data["banner_url"]
+            await rest_repo.save(existing_rest)
+
         for idx, d_data in enumerate(r_data["dishes"], start=1):
             d_name, d_desc, d_price, d_cat = d_data[0], d_data[1], d_data[2], d_data[3]
-            menu_item = MenuItem(
-                id=f"{r_data['id']}-item-{idx:02d}",
-                restaurant_id=restaurant.id,
-                name=d_name,
-                description=d_desc,
-                price=d_price,
-                category=d_cat,
-                is_available=True,
-            )
-            await menu_repo.save(menu_item)
+            res = await session.execute(select(MenuItem).where(MenuItem.name == d_name).limit(1))
+            existing_item = res.scalar_one_or_none()
+            if existing_item is not None:
+                if existing_item.restaurant_id != r_data["id"]:
+                    await session.execute(
+                        update(MenuItem)
+                        .where(MenuItem.id == existing_item.id)
+                        .values(restaurant_id=r_data["id"])
+                    )
+            else:
+                candidate_id = f"{r_data['id']}-item-{idx:02d}"
+                by_id = await menu_repo.get_by_id(candidate_id)
+                if by_id is None:
+                    menu_item = MenuItem(
+                        id=candidate_id,
+                        restaurant_id=r_data["id"],
+                        name=d_name,
+                        description=d_desc,
+                        price=d_price,
+                        category=d_cat,
+                        is_available=True,
+                    )
+                    await menu_repo.save(menu_item)
+                elif by_id.restaurant_id != r_data["id"]:
+                    by_id.restaurant_id = r_data["id"]
+                    await menu_repo.save(by_id)
 
-    logger.info("Seeded 6 realistic Vietnamese restaurants and 30 authentic menu items.")
+    await session.commit()
+    logger.info("Seeded 4 distinct Vietnamese partner restaurants and 30 authentic menu items.")

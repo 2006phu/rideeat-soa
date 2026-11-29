@@ -298,7 +298,7 @@ class UserApplicationService(BaseApplicationService[UserProfileRepository]):
             )
             await self._profile_repo.save(driver_user_profile)
 
-        # Approved & Online Demo Driver
+        # Approved & Online Demo Motorbike Driver
         approved_driver = await self._driver_repo.get_by_user_id("demo-driver-001")
         if approved_driver is None:
             approved_driver = DriverProfile(
@@ -313,11 +313,25 @@ class UserApplicationService(BaseApplicationService[UserProfileRepository]):
             approved_driver.approve()
             approved_driver.set_online(True)
             await self._driver_repo.save(approved_driver)
+        elif approved_driver.vehicle_type != "motorbike":
+            approved_driver.vehicle_type = "motorbike"
+            await self._driver_repo.save(approved_driver)
 
-        # Pending Demo Driver for Admin Approval Workflow testing
-        pending_driver = await self._driver_repo.get_by_user_id("demo-driver-002")
-        if pending_driver is None:
-            pending_driver = DriverProfile(
+        # Approved & Online Demo Car Driver (demo-driver-002 -> drivercar@rideeat.vn)
+        car_user_profile = await self._profile_repo.get_by_user_id("demo-driver-002")
+        if car_user_profile is None:
+            car_user_profile = UserProfile(
+                id="profile-driver-002",
+                user_id="demo-driver-002",
+                full_name="Le Van Tai Xe O To",
+                phone="0901000005",
+                avatar_url="https://api.dicebear.com/7.x/avataaars/svg?seed=driver002",
+            )
+            await self._profile_repo.save(car_user_profile)
+
+        car_driver = await self._driver_repo.get_by_user_id("demo-driver-002")
+        if car_driver is None:
+            car_driver = DriverProfile(
                 id="driver-profile-002",
                 user_id="demo-driver-002",
                 vehicle_type="car4",
@@ -326,6 +340,19 @@ class UserApplicationService(BaseApplicationService[UserProfileRepository]):
                 status="pending",
                 is_online=False,
             )
-            await self._driver_repo.save(pending_driver)
+            car_driver.approve()
+            car_driver.set_online(True)
+            await self._driver_repo.save(car_driver)
+        else:
+            changed = False
+            if not car_driver.vehicle_type:
+                car_driver.vehicle_type = "car4"
+                changed = True
+            if car_driver.status != "approved":
+                car_driver.approve()
+                car_driver.set_online(True)
+                changed = True
+            if changed:
+                await self._driver_repo.save(car_driver)
 
         return {"seeded": True}

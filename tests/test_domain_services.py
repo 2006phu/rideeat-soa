@@ -253,6 +253,86 @@ class TestCoreDomainServices(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(geo_res.latitude, 10.7725, places=2)
         self.assertAlmostEqual(geo_res.longitude, 106.6980, places=2)
 
+    def test_08_food_customer_cancel_restrictions(self) -> None:
+        """Customers can cancel only when BOTH restaurant (pending) and driver (driver_id=None) have not accepted."""
+        # Case 1: pending + no driver -> cancel succeeds
+        pending_order = food_models.FoodOrder(
+            id="food-cancel-ok",
+            customer_id="cust-01",
+            restaurant_id="rest-pho-thin-01",
+            items_json='[{"menu_item_id": "m1", "name": "Pho", "price": 65000, "quantity": 1}]',
+            subtotal=65000.0,
+            delivery_fee=15000.0,
+            discount_amount=0.0,
+            total_amount=80000.0,
+            delivery_address="Ben Thanh",
+            delivery_lat=10.7725,
+            delivery_lng=106.6980,
+            status=food_models.FoodOrderStatus.PENDING.value,
+        )
+        pending_order.cancel_order(reason="Khach doi y", by_customer=True)
+        self.assertEqual(pending_order.status, "cancelled")
+
+        # Case 2: driver accepted while pending -> customer cancel raises BusinessRuleViolationException
+        driver_accepted = food_models.FoodOrder(
+            id="food-cancel-drv",
+            customer_id="cust-01",
+            restaurant_id="rest-pho-thin-01",
+            driver_id="demo-driver-001",
+            items_json='[{"menu_item_id": "m1", "name": "Pho", "price": 65000, "quantity": 1}]',
+            subtotal=65000.0,
+            delivery_fee=15000.0,
+            discount_amount=0.0,
+            total_amount=80000.0,
+            delivery_address="Ben Thanh",
+            delivery_lat=10.7725,
+            delivery_lng=106.6980,
+            status=food_models.FoodOrderStatus.PENDING.value,
+        )
+        with self.assertRaises(BusinessRuleViolationException):
+            driver_accepted.cancel_order(reason="Khach huy tre", by_customer=True)
+
+        # Case 3: restaurant confirmed -> customer cancel raises BusinessRuleViolationException
+        rest_confirmed = food_models.FoodOrder(
+            id="food-cancel-rest",
+            customer_id="cust-01",
+            restaurant_id="rest-pho-thin-01",
+            items_json='[{"menu_item_id": "m1", "name": "Pho", "price": 65000, "quantity": 1}]',
+            subtotal=65000.0,
+            delivery_fee=15000.0,
+            discount_amount=0.0,
+            total_amount=80000.0,
+            delivery_address="Ben Thanh",
+            delivery_lat=10.7725,
+            delivery_lng=106.6980,
+            status=food_models.FoodOrderStatus.CONFIRMED.value,
+        )
+        with self.assertRaises(BusinessRuleViolationException):
+            rest_confirmed.cancel_order(reason="Khach huy tre", by_customer=True)
+
+    def test_09_vehicle_category_normalization_and_jwt(self) -> None:
+        """Verifies Bike vs Car vehicle category normalization and JWT vehicle_type preservation."""
+        from services.common.security.firebase_auth import FirebaseAuthVerifier, normalize_vehicle_category
+
+        self.assertEqual(normalize_vehicle_category("motorbike"), "BIKE")
+        self.assertEqual(normalize_vehicle_category("BIKE"), "BIKE")
+        self.assertEqual(normalize_vehicle_category("car4"), "CAR")
+        self.assertEqual(normalize_vehicle_category("car_4"), "CAR")
+        self.assertEqual(normalize_vehicle_category("car_7"), "CAR")
+        self.assertEqual(normalize_vehicle_category("luxury"), "CAR")
+
+        verifier = FirebaseAuthVerifier(secret_key="test-secret-key")
+        car_token = verifier.create_signed_token(
+            uid="demo-driver-002",
+            email="drivercar@rideeat.vn",
+            role="driver",
+            name="Le Van Hung",
+            vehicle_type="car4",
+        )
+        principal = verifier.verify_token(car_token)
+        self.assertEqual(principal.uid, "demo-driver-002")
+        self.assertEqual(principal.vehicle_type, "car4")
+
 
 if __name__ == "__main__":
     unittest.main()

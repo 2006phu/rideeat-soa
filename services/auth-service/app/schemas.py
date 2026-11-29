@@ -69,6 +69,7 @@ class UserAccountResponse(BaseModel):
     role: str
     is_active: bool
     firebase_uid: Optional[str] = None
+    vehicle_type: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

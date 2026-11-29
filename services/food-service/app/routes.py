@@ -4,7 +4,6 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Query, Request, WebSocket, WebSocketDisconnect, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import FoodOrderStatus
 from app.repositories import FoodOrderRepository, MenuItemRepository, RestaurantRepository
 from app.schemas import (
     AssignDriverRequest,
@@ -21,8 +20,14 @@ from app.schemas import (
     UpdateMenuItemRequest,
 )
 from app.service import FoodApplicationService
-from services.common.exceptions import BusinessRuleViolationException, ForbiddenAccessException
-from services.common.security.firebase_auth import CurrentUser, RequireRole, UserRole, get_current_user
+from services.common.exceptions import ForbiddenAccessException
+from services.common.security.firebase_auth import (
+    CurrentUser,
+    RequireRole,
+    UserRole,
+    get_current_user,
+    resolve_driver_vehicle_category,
+)
 
 router = APIRouter(tags=["Food & Restaurants"])
 
@@ -236,6 +241,17 @@ async def list_food_orders(
     return [FoodOrderResponse.model_validate(o) for o in orders]
 
 
+async def _ensure_food_delivery_eligible(current_user: CurrentUser) -> None:
+    """Enforce that only Motorbike drivers (or Admin) can view/accept/deliver food orders."""
+    if current_user.role == UserRole.ADMIN:
+        return
+    vehicle_cat = await resolve_driver_vehicle_category(current_user.uid, current_user)
+    if vehicle_cat == "CAR":
+        raise ForbiddenAccessException(
+            "Tài xế ô tô chỉ được nhận cuốc chở khách bằng ô tô, không được phép nhận đơn giao đồ ăn."
+        )
+
+
 @router.get("/api/food/orders/available", response_model=List[FoodOrderResponse])
 async def list_available_food_orders(
     skip: int = Query(default=0, ge=0),
@@ -243,7 +259,8 @@ async def list_available_food_orders(
     current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> List[FoodOrderResponse]:
-    """List food orders ready for driver pickup (unassigned confirmed/preparing orders)."""
+    """List food orders ready for motorbike driver acceptance."""
+    await _ensure_food_delivery_eligible(current_user)
     orders = await service.list_available_orders(skip=skip, limit=limit)
     return [FoodOrderResponse.model_validate(o) for o in orders]
 
@@ -265,6 +282,11 @@ async def confirm_food_order(
     service: FoodApplicationService = Depends(get_food_service),
 ) -> FoodOrderResponse:
     """Restaurant confirms a pending food order and publishes 'order.confirmed'."""
+    if current_user.role == UserRole.RESTAURANT:
+        existing = await service.get_order(order_id)
+        owned_ids = await service._restaurant_repo.list_ids_by_owner(current_user.uid)
+        if existing.restaurant_id not in owned_ids:
+            raise ForbiddenAccessException("Quán chỉ được phép xác nhận đơn thuộc cửa hàng của mình.")
     order = await service.confirm_order(order_id)
     return FoodOrderResponse.model_validate(order)
 
@@ -276,6 +298,11 @@ async def prepare_food_order(
     service: FoodApplicationService = Depends(get_food_service),
 ) -> FoodOrderResponse:
     """Restaurant marks food order as ready for driver pickup ('preparing')."""
+    if current_user.role == UserRole.RESTAURANT:
+        existing = await service.get_order(order_id)
+        owned_ids = await service._restaurant_repo.list_ids_by_owner(current_user.uid)
+        if existing.restaurant_id not in owned_ids:
+            raise ForbiddenAccessException("Quán chỉ được phép chế biến đơn thuộc cửa hàng của mình.")
     order = await service.prepare_order(order_id)
     return FoodOrderResponse.model_validate(order)
 
@@ -287,7 +314,8 @@ async def assign_driver_to_order(
     current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> FoodOrderResponse:
-    """Assign delivery driver and transition order to 'delivering'."""
+    """Assign motorbike delivery driver concurrently or start delivering if preparing."""
+    await _ensure_food_delivery_eligible(current_user)
     if current_user.role == UserRole.ADMIN and payload and payload.driver_id:
         driver_id = payload.driver_id
     else:
@@ -302,7 +330,8 @@ async def pickup_food_order(
     current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> FoodOrderResponse:
-    """Driver picks up prepared order from restaurant and transitions to 'delivering'."""
+    """Motorbike driver picks up prepared order from restaurant and transitions to 'delivering'."""
+    await _ensure_food_delivery_eligible(current_user)
     order = await service.pickup_order(order_id=order_id, driver_id=current_user.uid)
     return FoodOrderResponse.model_validate(order)
 
@@ -328,7 +357,7 @@ async def cancel_food_order(
     current_user: CurrentUser = Depends(get_current_user),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> FoodOrderResponse:
-    """Cancel a pending/confirmed/preparing food order and publish 'order.cancelled'."""
+    """Cancel a food order. Customers can only cancel when neither restaurant nor driver has accepted."""
     existing = await service.get_order(order_id)
     if (
         current_user.role not in (UserRole.ADMIN, UserRole.RESTAURANT)
@@ -336,12 +365,9 @@ async def cancel_food_order(
         and existing.driver_id != current_user.uid
     ):
         raise ForbiddenAccessException("Only the customer, restaurant, or assigned driver can cancel this order.")
-    if current_user.role == UserRole.CUSTOMER and (
-        existing.status != FoodOrderStatus.PENDING.value or existing.driver_id
-    ):
-        raise BusinessRuleViolationException("Không thể hủy đơn vì Quán hoặc Tài xế đã nhận đơn.")
     reason = payload.reason if payload else "Cancelled by customer"
-    order = await service.cancel_order(order_id=order_id, reason=reason)
+    by_customer = current_user.role == UserRole.CUSTOMER
+    order = await service.cancel_order(order_id=order_id, reason=reason, by_customer=by_customer)
     return FoodOrderResponse.model_validate(order)
 
 

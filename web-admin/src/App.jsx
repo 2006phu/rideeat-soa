@@ -207,13 +207,116 @@ const RIDE_STATE_LABELS = {
 
 const FOOD_STATES = ['CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'];
 const FOOD_STATE_LABELS = {
-  PENDING: 'Chờ Quán & Tài xế',
-  CONFIRMED: 'Quán đã xác nhận',
-  PREPARING: 'Đã làm món xong',
-  READY: 'Đã làm món xong',
+  PENDING: 'Chờ Quán & Tài xế nhận',
+  CONFIRMED: 'Quán & Tài xế nhận đơn',
+  PREPARING: 'Bếp đang làm món',
+  READY: 'Bếp làm xong • Chờ lấy',
   DELIVERING: 'Tài xế đang giao',
   DELIVERED: 'Đã giao xong',
   CANCELLED: 'Đã hủy'
+};
+
+const DEMO_DRIVER_ACCOUNTS = [
+  {
+    id: 'demo-driver-001',
+    role: 'DRIVER',
+    roleLabel: 'Tài xế Xe máy (RideBike)',
+    shortLabel: 'Tài xế Xe máy',
+    capabilityHint: 'Cuốc Xe máy & Giao đồ ăn',
+    icon: '🛵',
+    name: 'Trần Minh Tài (Xe Máy)',
+    email: 'driver@rideeat.vn',
+    vehicle: 'Honda SH 150i (59-A1 123.45)',
+    licensePlate: '59-A1 123.45',
+    vehicleType: 'motorbike',
+    vehicleCategory: 'BIKE',
+    rating: 4.96,
+    defaultTab: 'PARTNER',
+    allowedTabs: ['PARTNER', 'WALLET']
+  },
+  {
+    id: 'demo-driver-002',
+    role: 'DRIVER',
+    roleLabel: 'Tài xế Ô tô 4 chỗ (RideCar)',
+    shortLabel: 'Tài xế Xe hơi',
+    capabilityHint: 'Chỉ đón khách Ô tô • Không giao đồ ăn',
+    icon: '🚗',
+    name: 'Lê Văn Hùng (Ô Tô 4 Chỗ)',
+    email: 'drivercar@rideeat.vn',
+    vehicle: 'Toyota Vios 4 Chỗ (51F-888.99)',
+    licensePlate: '51F-888.99',
+    vehicleType: 'car4',
+    vehicleCategory: 'CAR',
+    rating: 4.94,
+    defaultTab: 'PARTNER',
+    allowedTabs: ['PARTNER', 'WALLET']
+  }
+];
+
+const DEMO_RESTAURANT_ACCOUNTS = [
+  {
+    id: 'demo-restaurant-001',
+    restaurantId: 'rest-pho-thin-01',
+    role: 'RESTAURANT',
+    roleLabel: 'Chủ quán (GrabMerchant)',
+    shortLabel: 'Phở Thìn & Bún Bò',
+    icon: '🍜',
+    name: 'Phở Thìn & Bún Bò Huế Gia Truyền',
+    email: 'restaurant@rideeat.vn',
+    category: 'Phở & Bún Bò Huế',
+    address: '120 Nguyễn Thị Minh Khai, Quận 1, TP.HCM',
+    defaultTab: 'MERCHANT',
+    allowedTabs: ['MERCHANT', 'WALLET']
+  },
+  {
+    id: 'demo-restaurant-002',
+    restaurantId: 'rest-com-tam-02',
+    role: 'RESTAURANT',
+    roleLabel: 'Chủ quán (GrabMerchant)',
+    shortLabel: 'Cơm Tấm Ba Ghiền',
+    icon: '🍚',
+    name: 'Cơm Tấm Ba Ghiền - Sài Gòn 1985',
+    email: 'comtam@rideeat.vn',
+    category: 'Cơm Tấm & Món Việt',
+    address: '84 Đặng Văn Ngữ, Phú Nhuận, TP.HCM',
+    defaultTab: 'MERCHANT',
+    allowedTabs: ['MERCHANT', 'WALLET']
+  },
+  {
+    id: 'demo-restaurant-003',
+    restaurantId: 'rest-highlands-04',
+    role: 'RESTAURANT',
+    roleLabel: 'Chủ quán (GrabMerchant)',
+    shortLabel: 'Katinat & Cà Phê',
+    icon: '🧋',
+    name: 'Katinat & Cà Phê Thủ Công Sài Gòn',
+    email: 'katinat@rideeat.vn',
+    category: 'Trà Sữa & Cà Phê',
+    address: '92 Đồng Khởi, Quận 1, TP.HCM',
+    defaultTab: 'MERCHANT',
+    allowedTabs: ['MERCHANT', 'WALLET']
+  },
+  {
+    id: 'demo-restaurant-004',
+    restaurantId: 'rest-green-healthy-06',
+    role: 'RESTAURANT',
+    roleLabel: 'Chủ quán (GrabMerchant)',
+    shortLabel: 'Green Bowl & Burger',
+    icon: '🥗',
+    name: 'Green Bowl & Crispy Kitchen',
+    email: 'healthy@rideeat.vn',
+    category: 'Healthy & Burger',
+    address: '45 Thảo Điền, TP. Thủ Đức, TP.HCM',
+    defaultTab: 'MERCHANT',
+    allowedTabs: ['MERCHANT', 'WALLET']
+  }
+];
+
+const normalizeDriverVehicleCat = (vt) => {
+  const s = String(vt || '').trim().toLowerCase();
+  if (['car', 'car4', 'car_4', 'car7', 'car_7', 'luxury', 'ridecar'].includes(s)) return 'CAR';
+  if (['motorbike', 'bike', 'ridebike'].includes(s)) return 'BIKE';
+  return null;
 };
 
 const DEMO_ACCOUNTS = {
@@ -228,29 +331,13 @@ const DEMO_ACCOUNTS = {
     allowedTabs: ['HOME', 'RIDE', 'FOOD', 'CART', 'WALLET', 'PROMO', 'RATING']
   },
   DRIVER: {
-    id: 'drv-partner-001',
-    role: 'DRIVER',
-    roleLabel: 'Tài xế đối tác (GrabDriver)',
-    icon: '🛵',
-    name: 'Trần Minh Tài',
-    email: 'driver@rideeat.vn',
-    vehicle: 'Honda SH 150i (59-X3 888.99)',
-    vehicleType: 'BIKE',
-    rating: 4.96,
-    defaultTab: 'PARTNER',
-    allowedTabs: ['PARTNER', 'WALLET']
+    ...DEMO_DRIVER_ACCOUNTS[0],
+    roleLabel: 'Tài xế đối tác (GrabDriver)'
   },
   RESTAURANT: {
-    id: 'rst-partner-001',
-    role: 'RESTAURANT',
+    ...DEMO_RESTAURANT_ACCOUNTS[0],
     roleLabel: 'Chủ quán ăn (GrabMerchant)',
-    icon: '🏪',
-    name: 'Bếp Trung Tâm RideEat Kitchen - Đa Ẩm Thực',
-    email: 'restaurant@rideeat.vn',
-    category: 'Đa Ẩm Thực Sài Gòn',
-    address: '120 Nguyễn Thị Minh Khai, Quận 1, TP.HCM',
-    defaultTab: 'MERCHANT',
-    allowedTabs: ['MERCHANT', 'WALLET']
+    icon: '🏪'
   },
   ADMIN: {
     id: 'adm-system-001',
@@ -556,16 +643,9 @@ export default function App() {
   // Food State
   const [restaurants, setRestaurants] = useState([]);
   const [selectedRestaurant, setSelectedRestaurant] = useState(null);
-  const [cart, setCart] = useState([
-    {
-      id: 'f-01',
-      name: 'Phở Bò Tái Lăn Đặc Biệt',
-      price: 65000,
-      quantity: 1,
-      image: 'https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?auto=format&fit=crop&w=600&q=80',
-      iconCode: 'soup'
-    }
-  ]);
+  const [foodSearchQuery, setFoodSearchQuery] = useState('');
+  const [foodSearchLoading, setFoodSearchLoading] = useState(false);
+  const [cart, setCart] = useState([]);
   const [activeFoodOrder, setActiveFoodOrder] = useState(null);
 
   // Invoice & Rating State
@@ -902,6 +982,18 @@ export default function App() {
   const handleAcceptRideOffer = async () => {
     if (!incomingRideOffer) return;
     const offer = incomingRideOffer;
+    const drvCat = currentUser?.vehicleCategory || normalizeDriverVehicleCat(currentUser?.vehicleType) || 'BIKE';
+    const rideCat = normalizeDriverVehicleCat(offer.vehicleCode) || 'BIKE';
+    if (drvCat === 'BIKE' && rideCat !== 'BIKE') {
+      alert('⚠️ Tài xế xe máy chỉ được nhận cuốc xe máy.');
+      setIncomingRideOffer(null);
+      return;
+    }
+    if (drvCat === 'CAR' && rideCat !== 'CAR') {
+      alert('⚠️ Tài xế ô tô chỉ được nhận cuốc ô tô (4 chỗ, 7 chỗ, Luxury).');
+      setIncomingRideOffer(null);
+      return;
+    }
     let acceptResp = null;
 
     if (offer.fromBackend && !String(offer.rideId || '').startsWith('RIDE-')) {
@@ -1188,6 +1280,12 @@ export default function App() {
   // Driver Food Delivery Handlers (3-Role Concurrent GrabFood Workflow)
   const handleAcceptFoodOffer = async () => {
     if (!incomingFoodOffer) return;
+    const drvCat = currentUser?.vehicleCategory || normalizeDriverVehicleCat(currentUser?.vehicleType) || 'BIKE';
+    if (drvCat === 'CAR') {
+      alert('⚠️ Tài xế ô tô chỉ được nhận cuốc chở khách ô tô, không được phép nhận đơn giao đồ ăn.');
+      setIncomingFoodOffer(null);
+      return;
+    }
     const offer = incomingFoodOffer;
     let acceptResp = null;
 
@@ -1551,13 +1649,16 @@ export default function App() {
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     const emailLower = loginEmail.trim().toLowerCase();
+    const matchedDriverAccount = DEMO_DRIVER_ACCOUNTS.find((d) => d.email.toLowerCase() === emailLower);
+    const matchedRestAccount = DEMO_RESTAURANT_ACCOUNTS.find((r) => r.email.toLowerCase() === emailLower);
+
     let matchedRole = selectedPresetRole;
-    if (emailLower.includes('driver')) matchedRole = 'DRIVER';
-    else if (emailLower.includes('restaurant')) matchedRole = 'RESTAURANT';
+    if (matchedDriverAccount || emailLower.includes('driver')) matchedRole = 'DRIVER';
+    else if (matchedRestAccount || emailLower.includes('restaurant')) matchedRole = 'RESTAURANT';
     else if (emailLower.includes('admin')) matchedRole = 'ADMIN';
     else if (emailLower.includes('customer')) matchedRole = 'CUSTOMER';
 
-    const preset = DEMO_ACCOUNTS[matchedRole] || DEMO_ACCOUNTS.CUSTOMER;
+    const preset = matchedDriverAccount || matchedRestAccount || DEMO_ACCOUNTS[matchedRole] || DEMO_ACCOUNTS.CUSTOMER;
 
     if (authMode === 'REGISTER') {
       const regRes = await apiRegistry.auth.register({
@@ -1580,7 +1681,8 @@ export default function App() {
           name: registerName.trim() || 'Tài xế mới',
           phone: registerPhone.trim(),
           vehicle: `${driverVehicleType === 'BIKE' ? 'Xe máy RideBike' : 'Ô tô 4 chỗ RideCar'} (${driverLicensePlate.trim() || '59-X3 888.99'})`,
-          vehicleType: driverVehicleType,
+          vehicleType: driverVehicleType === 'CAR' ? 'car4' : 'motorbike',
+          vehicleCategory: driverVehicleType === 'CAR' ? 'CAR' : 'BIKE',
           licensePlate: driverLicensePlate.trim() || '59-X3 888.99',
           cccd: driverCccd.trim(),
           driverLicense: driverLicenseNumber.trim(),
@@ -1680,28 +1782,56 @@ export default function App() {
 
     // Standard LOGIN
     const res = await apiRegistry.auth.login(loginEmail.trim(), loginPassword, matchedRole);
-    const displayName = res?.user?.full_name || preset.name;
-    let hydratedAvatar = res?.user?.avatar_url || preset.photoURL || null;
+    const resolvedBackendRole = res?.user?.role ? String(res.user.role).toUpperCase() : matchedRole;
+    const finalPreset =
+      matchedDriverAccount ||
+      matchedRestAccount ||
+      DEMO_ACCOUNTS[resolvedBackendRole] ||
+      preset;
+    const displayName = res?.user?.full_name || finalPreset.name;
+    let hydratedAvatar = res?.user?.avatar_url || finalPreset.photoURL || null;
     let hydratedLicenseUrl = null;
+    let hydratedVehicleType = res?.user?.vehicle_type || finalPreset.vehicleType || null;
+    let hydratedLicensePlate = finalPreset.licensePlate || null;
+
     if (res?._mode === 'LIVE_BACKEND') {
       const profile = await apiRegistry.user.getMyProfile().catch(() => null);
       if (profile?.avatar_url) hydratedAvatar = profile.avatar_url;
-      if (matchedRole === 'DRIVER') {
+      if (resolvedBackendRole === 'DRIVER') {
         const drvProf = await apiRegistry.user.getMyDriverProfile().catch(() => null);
         if (drvProf?.license_image_url) hydratedLicenseUrl = drvProf.license_image_url;
+        if (drvProf?.vehicle_type) hydratedVehicleType = drvProf.vehicle_type;
+        if (drvProf?.license_plate) hydratedLicensePlate = drvProf.license_plate;
       }
     }
 
+    const vehicleCategory =
+      resolvedBackendRole === 'DRIVER'
+        ? normalizeDriverVehicleCat(hydratedVehicleType) || 'BIKE'
+        : null;
+    const vehicleDisplay =
+      resolvedBackendRole === 'DRIVER'
+        ? vehicleCategory === 'CAR'
+          ? `Ô tô 4 chỗ RideCar (${hydratedLicensePlate || '51F-888.99'})`
+          : `Xe máy RideBike (${hydratedLicensePlate || '59-A1 123.45'})`
+        : finalPreset.vehicle;
+
     const userObj = {
-      ...preset,
-      id: res?.user?.id || preset.id,
+      ...finalPreset,
+      role: resolvedBackendRole,
+      id: res?.user?.id || finalPreset.id,
       email: loginEmail.trim(),
       name: displayName,
       photoURL: hydratedAvatar,
       licenseImageUrl: hydratedLicenseUrl,
+      vehicleType: hydratedVehicleType || finalPreset.vehicleType,
+      vehicleCategory,
+      licensePlate: hydratedLicensePlate,
+      vehicle: vehicleDisplay,
       authProvider: res?._mode === 'LIVE_BACKEND' ? 'JWT (Docker)' : 'JWT'
     };
     setCurrentUser(userObj);
+    setMerchantOrders([]);
     setActiveTab(userObj.defaultTab);
   };
 
@@ -2014,30 +2144,26 @@ Quy tắc giao tiếp:
       setActiveFoodOrder((curr) => {
         if (!curr || curr.order_id !== evt.orderId) return curr;
         const resolved = evt.nextStatus || curr.state;
-        const nextBackendStatus =
-          evt.nextStatus === 'CANCELLED'
+        const nextBackend =
+          resolved === 'CANCELLED'
             ? 'cancelled'
-            : evt.nextStatus === 'DELIVERED'
+            : resolved === 'DELIVERED'
             ? 'completed'
-            : evt.nextStatus === 'DELIVERING'
+            : resolved === 'DELIVERING'
             ? 'delivering'
-            : evt.nextStatus === 'PREPARING'
+            : resolved === 'PREPARING' || resolved === 'READY'
             ? 'preparing'
-            : evt.nextStatus === 'CONFIRMED'
+            : resolved === 'CONFIRMED'
             ? 'confirmed'
             : curr.backendStatus;
         return {
           ...curr,
           state: resolved,
           status: resolved,
-          backendStatus: nextBackendStatus,
-          cancelReason: evt.cancelReason || curr.cancelReason,
+          backendStatus: nextBackend,
           shipper: evt.shipper || curr.shipper || null
         };
       });
-      if (evt.nextStatus === 'CANCELLED') {
-        setIncomingFoodOffer((curr) => (curr?.orderId === evt.orderId ? null : curr));
-      }
       setMerchantOrders((prev) =>
         prev.map((o) => {
           if (o.orderId !== evt.orderId) return o;
@@ -2064,10 +2190,12 @@ Quy tắc giao tiếp:
       });
     });
 
-    // 2b. Food Delivery Requested -> Driver tab receives GrabFood pickup offer
+    // 2b. Food Delivery Requested -> Driver tab receives GrabFood pickup offer (Bike drivers ONLY)
     const unsubFoodDeliveryReq = soaEventBus.subscribe('FOOD_DELIVERY_REQUESTED', (evt) => {
       if (!evt || !evt.orderId) return;
       if (!driverOnlineRef.current || activeFoodDeliveryRef.current) return;
+      const drvCat = currentUserRef.current?.vehicleCategory || normalizeDriverVehicleCat(currentUserRef.current?.vehicleType) || 'BIKE';
+      if (drvCat === 'CAR') return;
       if (declinedFoodIdsRef.current.has(evt.orderId)) return;
       setIncomingFoodOffer(evt);
       if (driverSoundEnabledRef.current) {
@@ -2075,10 +2203,13 @@ Quy tắc giao tiếp:
       }
     });
 
-    // 3. Ride Requested -> Driver tab receives live incoming ride modal
+    // 3. Ride Requested -> Driver tab receives live incoming ride modal (scoped by Bike vs Car)
     const unsubRideReq = soaEventBus.subscribe('RIDE_REQUESTED', (evt) => {
       if (!evt || !evt.rideId) return;
       if (!driverOnlineRef.current) return;
+      const drvCat = currentUserRef.current?.vehicleCategory || normalizeDriverVehicleCat(currentUserRef.current?.vehicleType) || 'BIKE';
+      const reqCat = normalizeDriverVehicleCat(evt.vehicleCode) || 'BIKE';
+      if (drvCat !== reqCat) return;
       if (declinedRideIdsRef.current.has(evt.rideId)) return;
       setIncomingRideOffer((prev) => {
         if (prev && prev.rideId === evt.rideId) return prev;
@@ -2456,17 +2587,20 @@ Quy tắc giao tiếp:
     if (!canPoll) return;
 
     let cancelled = false;
+    const drvCat = currentUser?.vehicleCategory || normalizeDriverVehicleCat(currentUser?.vehicleType) || 'BIKE';
     const pollAvailableRides = async () => {
       try {
         const res = await apiRegistry.ride.getAvailableRides();
         if (cancelled || res?._mode !== 'LIVE_BACKEND') return;
         const candidates = Array.isArray(res.items) ? res.items : [];
         const nextRide = candidates.find(
-          (r) =>
-            r &&
-            r.id &&
-            (r.status === 'searching' || r.status === 'requested') &&
-            !declinedRideIdsRef.current.has(r.id)
+          (r) => {
+            if (!r || !r.id) return false;
+            if (r.status !== 'searching' && r.status !== 'requested') return false;
+            if (declinedRideIdsRef.current.has(r.id)) return false;
+            const rideCat = normalizeDriverVehicleCat(r.vehicle_type) || 'BIKE';
+            return rideCat === drvCat;
+          }
         );
         if (nextRide) {
           const customerFare = Math.round(nextRide.final_price || nextRide.estimated_price || 35000);
@@ -2509,8 +2643,10 @@ Quy tắc giao tiếp:
   // LIVE MODE POLLING FOR 3-ROLE FOOD DELIVERY (MERCHANT <-> DRIVER <-> CUSTOMER)
   // ============================================================================
   useEffect(() => {
+    const drvCat = currentUser?.vehicleCategory || normalizeDriverVehicleCat(currentUser?.vehicleType) || 'BIKE';
     const canPollFoodDriver =
       (currentUser?.role === 'DRIVER' || activeTab === 'PARTNER') &&
+      drvCat === 'BIKE' &&
       driverOnline &&
       !isSimulationMode &&
       !activeFoodDelivery &&
@@ -2594,29 +2730,15 @@ Quy tắc giao tiếp:
       try {
         const res = await apiRegistry.food.getOrderById(activeFoodOrder.order_id);
         if (cancelled || res?._mode !== 'LIVE_BACKEND' || !res?.status) return;
-        const rawStatus = String(res.status || 'pending').toLowerCase();
-        const mapped = mapStatus(rawStatus);
+        const mapped = mapStatus(res.status);
+        const backendSt = String(res.status || 'pending').toLowerCase();
         setActiveFoodOrder((curr) => {
           if (!curr || curr.order_id !== activeFoodOrder.order_id) return curr;
           const shipper = res.driver_id
-            ? curr.shipper || { name: `Tài xế (${res.driver_id.slice(0, 8)})`, plate: '59-X3 888.99' }
+            ? curr.shipper || { name: `Tài xế (${res.driver_id.slice(0, 8)})`, plate: '59-A1 123.45' }
             : curr.shipper;
-          if (
-            curr.state === mapped &&
-            curr.backendStatus === rawStatus &&
-            Boolean(shipper) === Boolean(curr.shipper) &&
-            !res.cancel_reason
-          ) {
-            return curr;
-          }
-          return {
-            ...curr,
-            state: mapped,
-            status: mapped,
-            backendStatus: rawStatus,
-            shipper,
-            cancelReason: res.cancel_reason || curr.cancelReason
-          };
+          if (curr.state === mapped && curr.backendStatus === backendSt && Boolean(shipper) === Boolean(curr.shipper) && !res.cancel_reason) return curr;
+          return { ...curr, state: mapped, status: mapped, backendStatus: backendSt, shipper, cancelReason: res.cancel_reason || curr.cancelReason };
         });
       } catch (_) {}
     };
@@ -3040,13 +3162,40 @@ Quy tắc giao tiếp:
     apiRegistry.promo.getVouchers().then((res) => {
       if (res.vouchers) setVouchers(res.vouchers);
     });
-    apiRegistry.food.getRestaurants().then((res) => {
-      if (res.restaurants && res.restaurants.length > 0) {
-        setRestaurants(res.restaurants);
-        setSelectedRestaurant(res.restaurants[0]);
-      }
-    });
   }, []);
+
+  // Load & Search Restaurants (supports live backend ?search=... inside Food Ordering)
+  useEffect(() => {
+    let cancelled = false;
+    setFoodSearchLoading(true);
+    const timer = setTimeout(() => {
+      apiRegistry.food
+        .getRestaurants(foodSearchQuery)
+        .then((res) => {
+          if (cancelled) return;
+          const list = Array.isArray(res?.restaurants) ? res.restaurants : [];
+          setRestaurants(list);
+          if (list.length > 0) {
+            setSelectedRestaurant((curr) => {
+              if (curr && list.some((r) => r.id === curr.id)) {
+                return list.find((r) => r.id === curr.id);
+              }
+              return list[0];
+            });
+          } else {
+            setSelectedRestaurant(null);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setFoodSearchLoading(false);
+        });
+    }, foodSearchQuery ? 260 : 0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [foodSearchQuery]);
 
   useEffect(() => {
     const pickup = locationsList.find((l) => l.id === pickupId) || locationsList[0];
@@ -3984,14 +4133,17 @@ Quy tắc giao tiếp:
   };
 
   const addToCart = (dish) => {
+    const dishRestId = dish.restaurantId || selectedRestaurant?.id || null;
     setCart((prev) => {
-      const existing = prev.find((item) => item.id === dish.id);
+      const sameRestaurant = prev.length === 0 || !prev[0]?.restaurantId || !dishRestId || prev[0].restaurantId === dishRestId;
+      const base = sameRestaurant ? prev : [];
+      const existing = base.find((item) => item.id === dish.id);
       if (existing) {
-        return prev.map((item) =>
+        return base.map((item) =>
           item.id === dish.id ? { ...item, quantity: item.quantity + 1 } : item
         );
       }
-      return [...prev, { ...dish, quantity: 1 }];
+      return [...base, { ...dish, restaurantId: dishRestId, quantity: 1 }];
     });
   };
 
@@ -4028,9 +4180,11 @@ Quy tắc giao tiếp:
     isPlacingFoodOrderRef.current = true;
     try {
       const deliveryPoint = locationsList.find((l) => l.id === pickupId) || locationsList[0];
+      const orderRestId = cart[0]?.restaurantId || selectedRestaurant?.id || 'rest-pho-thin-01';
+      const orderRest = restaurants.find((r) => r.id === orderRestId) || selectedRestaurant;
       const orderRes = await apiRegistry.food.createOrder({
-        restaurantId: selectedRestaurant?.id || 'rest-pho-thin-01',
-        restaurantName: selectedRestaurant?.name || 'Nhà hàng',
+        restaurantId: orderRestId,
+        restaurantName: orderRest?.name || 'Nhà hàng',
         deliveryAddress: deliveryPoint?.address || deliveryPoint?.name || 'Chợ Bến Thành, Quận 1, TP.HCM',
         deliveryLat: deliveryPoint?.lat ?? 10.7726,
         deliveryLng: deliveryPoint?.lng ?? 106.698,
@@ -4059,7 +4213,7 @@ Quy tắc giao tiếp:
     setTransactions((prev) => [{ ...payRes, type: 'DEBIT' }, ...prev]);
     setActiveFoodOrder({
       ...orderRes,
-      backendStatus: 'pending',
+      backendStatus: orderRes.backendStatus || 'pending',
       paymentMethod,
       restaurantName: selectedRestaurant?.name,
       items: [...cart],
@@ -4124,45 +4278,47 @@ Quy tắc giao tiếp:
     }
   };
 
-  const handleCancelFoodOrder = async () => {
-    if (!activeFoodOrder?.order_id) return;
-    if ((activeFoodOrder.backendStatus || 'pending') !== 'pending' || activeFoodOrder.shipper) {
-      alert('Không thể hủy đơn vì Quán hoặc Tài xế đã nhận đơn.');
+  const handleCancelCustomerFoodOrder = async () => {
+    const order = activeFoodOrderRef.current;
+    if (!order || !order.order_id) return;
+    const isRestaurantAccepted = order.backendStatus && order.backendStatus !== 'pending';
+    if (isRestaurantAccepted || order.shipper) {
+      alert('⚠️ Không thể hủy đơn hàng vì Quán ăn hoặc Tài xế đã nhận đơn!');
       return;
     }
-    const reason = 'Khách hàng hủy đơn trước khi Quán & Tài xế nhận';
-    if (activeFoodOrder.fromBackend || !isSimulationMode) {
+
+    const reason = 'Khách hàng hủy trước khi quán & tài xế nhận đơn';
+    if (order.fromBackend && !String(order.order_id).startsWith('ORD-')) {
       try {
-        await apiRegistry.food.cancelFoodOrder(activeFoodOrder.order_id, reason);
+        await apiRegistry.food.cancelOrder(order.order_id, reason);
       } catch (err) {
-        alert(`⚠️ Không thể hủy đơn: ${err?.message || 'Quán hoặc Tài xế vừa nhận đơn này.'}`);
+        alert(`⚠️ Không thể hủy đơn: ${err?.message || 'Quán hoặc tài xế đã nhận đơn.'}`);
         return;
       }
     }
-    if ((activeFoodOrder.paymentMethod || paymentMethod) === 'WALLET' && activeFoodOrder.total > 0) {
-      setWalletBalance((prev) => prev + activeFoodOrder.total);
-      setTransactions((prev) => [
-        {
-          transaction_id: `TXN-REFUND-${Date.now().toString().slice(-6)}`,
-          invoice_number: `INV-REF-${Math.floor(1000 + Math.random() * 9000)}`,
-          amount: activeFoodOrder.total,
-          type: 'CREDIT',
-          method: 'WALLET',
-          description: `Hoàn tiền hủy đơn #${String(activeFoodOrder.order_id).slice(0, 8).toUpperCase()}`,
-          timestamp: new Date().toLocaleTimeString('vi-VN')
-        },
-        ...prev
-      ]);
+
+    if (String(order.paymentMethod || '').toUpperCase() === 'WALLET' && (order.total || 0) > 0) {
+      setWalletBalance((prev) => prev + order.total);
+      const refundTxn = {
+        transaction_id: `RFN-${Date.now().toString().slice(-6)}`,
+        invoice_number: `INV-RFN-${Math.floor(1000 + Math.random() * 9000)}`,
+        amount: order.total,
+        type: 'CREDIT',
+        method: 'WALLET',
+        description: `Hoàn tiền hủy đơn #${String(order.order_id).slice(0, 8).toUpperCase()}`,
+        timestamp: new Date().toLocaleTimeString('vi-VN')
+      };
+      setTransactions((txs) => [refundTxn, ...txs]);
     }
+
     setActiveFoodOrder((curr) =>
-      curr
+      curr && curr.order_id === order.order_id
         ? { ...curr, state: 'CANCELLED', status: 'CANCELLED', backendStatus: 'cancelled', cancelReason: reason }
         : curr
     );
     soaEventBus.publish('FOOD_ORDER_STATE_CHANGED', {
-      orderId: activeFoodOrder.order_id,
-      nextStatus: 'CANCELLED',
-      cancelReason: reason
+      orderId: order.order_id,
+      nextStatus: 'CANCELLED'
     });
   };
 
@@ -4229,6 +4385,8 @@ Quy tắc giao tiếp:
           selectedPresetRole={selectedPresetRole}
           handleSelectRolePreset={handleSelectRolePreset}
           DEMO_ACCOUNTS={DEMO_ACCOUNTS}
+          DEMO_DRIVER_ACCOUNTS={DEMO_DRIVER_ACCOUNTS}
+          DEMO_RESTAURANT_ACCOUNTS={DEMO_RESTAURANT_ACCOUNTS}
           loginEmail={loginEmail}
           setLoginEmail={setLoginEmail}
           loginPassword={loginPassword}
@@ -5452,32 +5610,30 @@ Quy tắc giao tiếp:
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
+                  gap: '8px',
+                  flexWrap: 'wrap',
                   cursor: 'pointer'
                 }}
               >
                 <span style={{ fontSize: '0.84rem', fontWeight: 700, color: themeMode === 'dark' ? '#6ee7b7' : '#166534' }}>
-                  Đơn #{String(activeFoodOrder.order_id).slice(0, 8).toUpperCase()} •{' '}
-                  {activeFoodOrder.backendStatus === 'confirmed'
-                    ? 'Quán đã xác nhận món'
-                    : FOOD_STATE_LABELS[activeFoodOrder.state] || activeFoodOrder.state}
+                  Đơn #{String(activeFoodOrder.order_id).slice(0, 8).toUpperCase()} • {FOOD_STATE_LABELS[activeFoodOrder.state] || activeFoodOrder.state}
                 </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-                  {(activeFoodOrder.backendStatus || 'pending') === 'pending' && !activeFoodOrder.shipper && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  {(!activeFoodOrder.backendStatus || activeFoodOrder.backendStatus === 'pending') && !activeFoodOrder.shipper && (
                     <button
                       type="button"
+                      className="btn-secondary"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleCancelFoodOrder();
+                        handleCancelCustomerFoodOrder();
                       }}
                       style={{
-                        border: '1px solid #fecaca',
-                        background: '#fef2f2',
-                        color: '#dc2626',
-                        borderRadius: '999px',
-                        padding: '3px 10px',
-                        fontSize: '0.75rem',
+                        padding: '4px 10px',
+                        fontSize: '0.76rem',
                         fontWeight: 700,
-                        cursor: 'pointer'
+                        color: '#dc2626',
+                        borderColor: '#fca5a5',
+                        background: themeMode === 'dark' ? 'rgba(127, 29, 29, 0.3)' : '#fef2f2'
                       }}
                     >
                       ✕ Hủy đơn
@@ -5487,6 +5643,44 @@ Quy tắc giao tiếp:
                 </div>
               </div>
             )}
+
+            {/* Tìm kiếm quán ăn hoặc món ăn bên trong Service Đặt đồ ăn */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px', position: 'relative' }}>
+              <div style={{ flex: 1, position: 'relative' }}>
+                <Search className="w-4 h-4" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                <input
+                  type="text"
+                  className="input-control"
+                  value={foodSearchQuery}
+                  onChange={(e) => setFoodSearchQuery(e.target.value)}
+                  placeholder="Tìm kiếm tên quán, khu vực hoặc món ăn (VD: Cơm Tấm, Katinat, Phở, Salad...)"
+                  style={{ width: '100%', paddingLeft: '36px', paddingRight: foodSearchQuery ? '34px' : '12px' }}
+                />
+                {foodSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setFoodSearchQuery('')}
+                    title="Xóa từ khóa tìm kiếm"
+                    style={{
+                      position: 'absolute',
+                      right: '8px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      color: '#64748b',
+                      padding: '4px'
+                    }}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              <span className="badge-soa" style={{ fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
+                {foodSearchLoading ? 'Đang tìm...' : `${restaurants.length} quán`}
+              </span>
+            </div>
 
             {/* Uiverse Category Filter Chips */}
             <div className="uiv-category-scroll">
@@ -5582,10 +5776,29 @@ Quy tắc giao tiếp:
             )}
 
             {/* Uiverse Dish Cards with Custom Semantic SVG Icons */}
+            {restaurants.length === 0 && !foodSearchLoading && (
+              <div className="info-box" style={{ textAlign: 'center', padding: '22px', marginBottom: '12px' }}>
+                <div style={{ fontWeight: 700, marginBottom: '6px' }}>Không tìm thấy quán ăn hoặc món phù hợp với "{foodSearchQuery}"</div>
+                <button type="button" className="btn-secondary" onClick={() => setFoodSearchQuery('')}>
+                  Hiển thị lại tất cả quán
+                </button>
+              </div>
+            )}
             {selectedRestaurant && (
               <div style={{ display: 'flex', flexDirection: 'column' }}>
                 {(selectedRestaurant.menu || [])
                   .filter((dish) => {
+                    const q = foodSearchQuery.trim().toLowerCase();
+                    if (q) {
+                      const matchesRest =
+                        (selectedRestaurant.name || '').toLowerCase().includes(q) ||
+                        (selectedRestaurant.category || '').toLowerCase().includes(q) ||
+                        (selectedRestaurant.address || '').toLowerCase().includes(q);
+                      const matchesDish =
+                        (dish.name || '').toLowerCase().includes(q) ||
+                        (dish.desc || '').toLowerCase().includes(q);
+                      if (!matchesRest && !matchesDish) return false;
+                    }
                     if (foodCategoryFilter === 'ALL') return true;
                     if (dish.categoryCode) return dish.categoryCode === foodCategoryFilter;
                     return selectedRestaurant.categoryCode === foodCategoryFilter;
@@ -5903,12 +6116,12 @@ Quy tắc giao tiếp:
                         <Radar className="w-3.5 h-3.5 animate-spin" /> Tìm tài xế
                       </span>
                     ) : activeFoodOrder.state === 'PREPARING' ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#1d4ed8' }}>
-                        <ChefHat className="w-3.5 h-3.5" /> Quán đã làm món xong
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#ea580c' }}>
+                        <ChefHat className="w-3.5 h-3.5" /> Đang nấu
                       </span>
                     ) : (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#f59e0b' }}>
-                        <Clock className="w-3.5 h-3.5" /> {activeFoodOrder.backendStatus === 'confirmed' ? 'Quán đã xác nhận món' : 'Chờ Quán & Tài xế nhận'}
+                        <Clock className="w-3.5 h-3.5" /> Đã gửi quán
                       </span>
                     )}
                   </span>
@@ -5924,26 +6137,35 @@ Quy tắc giao tiếp:
                     );
                   })}
                 </div>
-                {(activeFoodOrder.backendStatus || 'pending') === 'pending' &&
-                  !activeFoodOrder.shipper &&
-                  activeFoodOrder.state !== 'CANCELLED' &&
-                  activeFoodOrder.state !== 'DELIVERED' && (
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={handleCancelFoodOrder}
-                      style={{
-                        width: '100%',
-                        marginTop: '10px',
-                        color: '#dc2626',
-                        borderColor: '#fecaca',
-                        background: '#fef2f2',
-                        fontWeight: 700
-                      }}
-                    >
-                      ✕ Hủy đơn hàng (Quán & Tài xế chưa nhận)
-                    </button>
-                  )}
+                {activeFoodOrder.state !== 'CANCELLED' && activeFoodOrder.state !== 'DELIVERED' && (
+                  <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    {(!activeFoodOrder.backendStatus || activeFoodOrder.backendStatus === 'pending') && !activeFoodOrder.shipper ? (
+                      <>
+                        <span className="price-sub" style={{ fontSize: '0.78rem' }}>
+                          Quán & Tài xế chưa nhận đơn — bạn có thể hủy miễn phí lúc này.
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={handleCancelCustomerFoodOrder}
+                          style={{
+                            color: '#dc2626',
+                            borderColor: '#fca5a5',
+                            background: themeMode === 'dark' ? 'rgba(127, 29, 29, 0.25)' : '#fef2f2',
+                            fontWeight: 700,
+                            padding: '7px 14px'
+                          }}
+                        >
+                          ✕ Hủy đơn hàng
+                        </button>
+                      </>
+                    ) : (
+                      <span className="price-sub" style={{ fontSize: '0.78rem', color: '#d97706' }}>
+                        🔒 {activeFoodOrder.shipper ? 'Tài xế đã nhận đơn' : 'Quán ăn đã xác nhận đơn'} — không thể hủy đơn lúc này.
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -6000,16 +6222,28 @@ Quy tắc giao tiếp:
                   <Bike className={`w-7 h-7 ${driverOnline ? 'text-emerald-500 animate-pulse' : 'text-slate-400'}`} />
                 </div>
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <h2 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
                       {currentUser.name}
                     </h2>
                     <span className="badge-soa" style={{ background: '#eff6ff', color: '#1d4ed8', borderColor: '#bfdbfe' }}>
                       GrabDriver Pro ★
                     </span>
+                    <span
+                      className="badge-soa"
+                      style={
+                        (currentUser.vehicleCategory || normalizeDriverVehicleCat(currentUser.vehicleType)) === 'CAR'
+                          ? { background: '#eef2ff', color: '#4338ca', borderColor: '#c7d2fe' }
+                          : { background: '#ecfdf5', color: '#047857', borderColor: '#a7f3d0' }
+                      }
+                    >
+                      {(currentUser.vehicleCategory || normalizeDriverVehicleCat(currentUser.vehicleType)) === 'CAR'
+                        ? '🚗 Ô tô • Chỉ đón khách Ô tô (Không giao đồ ăn)'
+                        : '🛵 Xe máy • Chở khách Xe máy & Giao đồ ăn'}
+                    </span>
                   </div>
                   <div className="price-sub" style={{ marginTop: '2px' }}>
-                    {currentUser.vehicle || 'Honda SH 150i ABS (59-X3 888.99)'} • CCCD: {currentUser.cccd || '079201009876'}
+                    {currentUser.vehicle || 'Honda SH 150i ABS (59-A1 123.45)'} • CCCD: {currentUser.cccd || '079201009876'}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
                     <button
@@ -6445,8 +6679,8 @@ Quy tắc giao tiếp:
                     : activeFoodDelivery.pickedUp
                     ? '🛵 Đang giao tới khách'
                     : activeFoodDelivery.state === 'READY'
-                    ? '📦 Quán đã làm món xong • Đến lấy món'
-                    : '⏳ Đã nhận • Chờ Quán xác nhận & làm món xong'}
+                    ? '🍳 Bếp đang làm / Chờ lấy món'
+                    : '⏳ Đã nhận • Chờ quán xác nhận & nấu'}
                 </span>
               </div>
 
@@ -6509,7 +6743,7 @@ Quy tắc giao tiếp:
                     onClick={handlePickupFoodDelivery}
                   >
                     {activeFoodDelivery.state === 'WAITING_KITCHEN'
-                      ? '⏳ Chờ Quán xác nhận món & làm món xong...'
+                      ? '⏳ Chờ Quán nhận đơn & bắt đầu làm món...'
                       : `Đã lấy món (#${activeFoodDelivery.pickupPin || '5812'}) • Bắt đầu giao`}
                   </button>
                 ) : (
@@ -6845,8 +7079,8 @@ Quy tắc giao tiếp:
                 {[
                   { key: 'ALL', label: `Tất cả (${merchantOrders.filter((o) => o.status !== 'CANCELLED').length})` },
                   { key: 'PENDING', label: `Đơn mới (${merchantOrders.filter((o) => o.status === 'PENDING').length})` },
-                  { key: 'CONFIRMED', label: `Đã xác nhận (${merchantOrders.filter((o) => o.status === 'CONFIRMED').length})` },
-                  { key: 'PREPARING', label: `Đã làm xong (${merchantOrders.filter((o) => o.status === 'PREPARING' || o.status === 'READY' || o.status === 'READY_FOR_PICKUP').length})` },
+                  { key: 'CONFIRMED', label: `Chờ nấu (${merchantOrders.filter((o) => o.status === 'CONFIRMED').length})` },
+                  { key: 'PREPARING', label: `Đang làm món (${merchantOrders.filter((o) => o.status === 'PREPARING' || o.status === 'READY' || o.status === 'READY_FOR_PICKUP').length})` },
                   { key: 'DELIVERING', label: `Đang giao (${merchantOrders.filter((o) => o.status === 'DELIVERING').length})` },
                   { key: 'DELIVERED', label: `Đã giao (${merchantOrders.filter((o) => o.status === 'DELIVERED').length})` },
                   { key: 'CANCELLED', label: `Đã hủy (${merchantOrders.filter((o) => o.status === 'CANCELLED').length})` }
@@ -6917,13 +7151,13 @@ Quy tắc giao tiếp:
                               }}
                             >
                               {isCancelled
-                                ? '✕ Đã hủy'
+                                ? '✕ Đã tự động hủy'
                                 : isPending
-                                ? '🔔 Đơn mới cần xác nhận'
+                                ? '🔔 Đơn mới cần nhận'
                                 : isConfirmed
                                 ? (hasDriver ? '✅ Đủ Quán & Tài xế' : '⏳ Chờ Tài xế cùng nhận')
                                 : isPreparing
-                                ? '📦 Đã làm món xong'
+                                ? '🍳 Bếp đang làm món'
                                 : isDelivering
                                 ? '🛵 Tài xế đang giao'
                                 : '✓ Đã hoàn thành'}
@@ -6974,7 +7208,7 @@ Quy tắc giao tiếp:
                                 style={{ width: '100%', padding: '8px', background: '#f59e0b', borderColor: '#f59e0b' }}
                                 onClick={() => handleUpdateOrderStatus(ord.orderId, 'CONFIRMED')}
                               >
-                                ✓ Xác nhận món
+                                ✓ Nhận đơn
                               </button>
                             )}
                             {isConfirmed && (
@@ -6985,18 +7219,18 @@ Quy tắc giao tiếp:
                                 style={{
                                   width: '100%',
                                   padding: '8px',
-                                  background: hasDriver ? '#00b14f' : '#94a3b8',
-                                  borderColor: hasDriver ? '#00b14f' : '#94a3b8',
+                                  background: hasDriver ? '#3b82f6' : '#94a3b8',
+                                  borderColor: hasDriver ? '#3b82f6' : '#94a3b8',
                                   cursor: hasDriver ? 'pointer' : 'not-allowed'
                                 }}
                                 onClick={() => handleUpdateOrderStatus(ord.orderId, 'PREPARING')}
                               >
-                                {hasDriver ? '✓ Đã làm món xong' : '⏳ Chờ Tài xế cùng nhận đơn...'}
+                                {hasDriver ? '🍳 Bắt đầu làm món' : '⏳ Chờ Tài xế cùng nhận đơn trước khi nấu'}
                               </button>
                             )}
                             {isPreparing && (
                               <div style={{ textAlign: 'center', padding: '8px', background: '#eff6ff', borderRadius: '8px', fontSize: '0.82rem', color: '#1d4ed8', fontWeight: 700, border: '1px solid #bfdbfe' }}>
-                                📦 Đã làm món xong • Chờ Tài xế {ord.shipper?.name || ''} đến lấy món
+                                🍳 Bếp đang làm món • Tài xế {ord.shipper?.name || ''} đang tới lấy
                               </div>
                             )}
                             {isDelivering && (
@@ -7025,7 +7259,16 @@ Quy tắc giao tiếp:
 
             {/* CỘT PHẢI: QUẢN LÝ THỰC ĐƠN & BẬT/TẮT TÌNH TRẠNG CÒN MÓN */}
             {(() => {
-              const allMerchantDishes = restaurants.flatMap((r) =>
+              const ownedRestaurants =
+                currentUser?.role === 'RESTAURANT'
+                  ? restaurants.filter(
+                      (r) =>
+                        r.ownerId === currentUser.id ||
+                        (currentUser.restaurantId && r.id === currentUser.restaurantId)
+                    )
+                  : restaurants;
+              const scopedRestaurants = ownedRestaurants.length > 0 ? ownedRestaurants : restaurants;
+              const allMerchantDishes = scopedRestaurants.flatMap((r) =>
                 (r.menu || []).map((d) => ({
                   ...d,
                   restaurantId: r.id,
@@ -7033,12 +7276,12 @@ Quy tắc giao tiếp:
                 }))
               );
               const visibleDishes =
-                merchantMenuRestFilter === 'ALL'
+                merchantMenuRestFilter === 'ALL' || !scopedRestaurants.some((r) => r.id === merchantMenuRestFilter)
                   ? allMerchantDishes
-                  : (restaurants.find((r) => r.id === merchantMenuRestFilter)?.menu || []).map((d) => ({
+                  : (scopedRestaurants.find((r) => r.id === merchantMenuRestFilter)?.menu || []).map((d) => ({
                       ...d,
                       restaurantId: merchantMenuRestFilter,
-                      restaurantName: restaurants.find((r) => r.id === merchantMenuRestFilter)?.name || ''
+                      restaurantName: scopedRestaurants.find((r) => r.id === merchantMenuRestFilter)?.name || ''
                     }));
 
               return (
@@ -7068,8 +7311,8 @@ Quy tắc giao tiếp:
                     </button>
                   </div>
 
-                  {/* Filter theo chi nhánh nếu có nhiều hơn 1 quán */}
-                  {restaurants.length > 1 && (
+                  {/* Filter theo chi nhánh nếu tài khoản sở hữu nhiều hơn 1 quán */}
+                  {scopedRestaurants.length > 1 && (
                     <div className="uiv-category-scroll" style={{ marginBottom: '12px', marginTop: '0' }}>
                       <button
                         type="button"
@@ -7078,7 +7321,7 @@ Quy tắc giao tiếp:
                       >
                         <span>Tất cả ({allMerchantDishes.length} món)</span>
                       </button>
-                      {restaurants.map((rest) => (
+                      {scopedRestaurants.map((rest) => (
                         <button
                           key={rest.id}
                           type="button"
@@ -7095,7 +7338,7 @@ Quy tắc giao tiếp:
                   )}
 
                   <div className="price-sub" style={{ marginBottom: '12px' }}>
-                    Tài khoản Quán sở hữu toàn bộ thực đơn trên hệ thống. Gạt "Tạm hết hôm nay" để khóa đặt món ngay lập tức.
+                    Quản lý thực đơn thuộc cửa hàng của bạn. Gạt "Hết món / Mở bán" để cập nhật trạng thái tức thì.
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '560px', overflowY: 'auto', paddingRight: '4px' }}>
