@@ -17,7 +17,8 @@
     { "key": "menuItemId", "value": "", "type": "string" },
     { "key": "rideId", "value": "", "type": "string" },
     { "key": "orderId", "value": "", "type": "string" },
-    { "key": "testEmail", "value": "", "type": "string" }
+    { "key": "testEmail", "value": "", "type": "string" },
+    { "key": "testPhone", "value": "", "type": "string" }
   ],
   "item": [
     {
@@ -31,7 +32,8 @@
               "script": {
                 "exec": [
                   "const ts = Date.now();",
-                  "pm.collectionVariables.set('testEmail', 'newman_' + ts + '@rideeat.vn');"
+                  "pm.collectionVariables.set('testEmail', 'newman_' + ts + '@rideeat.vn');",
+                  "pm.collectionVariables.set('testPhone', '09' + String(ts).slice(-8));"
                 ],
                 "type": "text/javascript"
               }
@@ -57,7 +59,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"phone\": \"0909888777\",\n  \"password\": \"Password123!\",\n  \"full_name\": \"Newman Tester\",\n  \"role\": \"customer\"\n}"
+              "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"phone\": \"{{testPhone}}\",\n  \"password\": \"Password123!\",\n  \"full_name\": \"Newman Tester\",\n  \"role\": \"customer\"\n}"
             },
             "url": { "raw": "{{baseUrl}}/api/auth/register", "host": ["{{baseUrl}}"], "path": ["api", "auth", "register"] }
           }
