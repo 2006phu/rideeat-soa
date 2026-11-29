@@ -6066,24 +6066,20 @@ Quy tắc giao tiếp:
                   </div>
                 </div>
 
-                {(!activeFoodOrder || activeFoodOrder.state === 'DELIVERED' || activeFoodOrder.state === 'CANCELLED') && (
-                  <>
-                    {paymentMethod === 'WALLET' && walletBalance < foodFinalTotal && (
-                      <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: '10px', padding: '8px 12px', margin: '8px 0', color: '#b91c1c', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <AlertTriangle className="w-4 h-4 text-red-500 flex-shrink-0" />
-                        <span>Số dư ví không đủ ({Math.max(0, walletBalance).toLocaleString('vi-VN')} đ / {foodFinalTotal.toLocaleString('vi-VN')} đ).</span>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      className="btn-primary ride-submit-btn"
-                      onClick={handlePlaceFoodOrder}
-                    >
-                      Đặt món • {foodFinalTotal.toLocaleString('vi-VN')} đ
-                    </button>
-                  </>
+                {paymentMethod === 'WALLET' && walletBalance < foodFinalTotal && (
+                  <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: '10px', padding: '8px 12px', margin: '8px 0', color: '#b91c1c', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertTriangle className="w-4 h-4 text-red-500 flex-shrink-0" />
+                    <span>Số dư ví không đủ ({Math.max(0, walletBalance).toLocaleString('vi-VN')} đ / {foodFinalTotal.toLocaleString('vi-VN')} đ).</span>
+                  </div>
                 )}
+
+                <button
+                  type="button"
+                  className="btn-primary ride-submit-btn"
+                  onClick={handlePlaceFoodOrder}
+                >
+                  Đặt món • {foodFinalTotal.toLocaleString('vi-VN')} đ
+                </button>
               </>
             )}
 
@@ -6166,6 +6162,32 @@ Quy tắc giao tiếp:
                     )}
                   </div>
                 )}
+
+                <div style={{ marginTop: '12px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => {
+                      if (activeFoodOrder.state === 'DELIVERED' || activeFoodOrder.state === 'CANCELLED') {
+                        setActiveFoodOrder(null);
+                      }
+                      setActiveTab('FOOD');
+                    }}
+                    style={{ flex: 1, minWidth: '150px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                  >
+                    <Utensils className="w-4 h-4" />
+                    <span>{activeFoodOrder.state === 'DELIVERED' || activeFoodOrder.state === 'CANCELLED' ? 'Đặt đơn mới ngay' : 'Đặt thêm món khác'}</span>
+                  </button>
+                  {(activeFoodOrder.state === 'DELIVERED' || activeFoodOrder.state === 'CANCELLED') && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setActiveFoodOrder(null)}
+                    >
+                      Đóng
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
