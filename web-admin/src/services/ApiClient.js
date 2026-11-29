@@ -1708,6 +1708,33 @@ export class FoodApiService extends BaseApiClient {
       () => ({ id: orderId, status: 'completed' })
     );
   }
+
+  async addMenuItem(restaurantId, { name, description = '', price, category = 'Main', imageUrl = null }) {
+    return this.request(
+      `/restaurants/${encodeURIComponent(restaurantId)}/menu`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name,
+          description,
+          price,
+          category,
+          image_url: imageUrl || null,
+          is_available: true
+        })
+      },
+      () => ({
+        id: `dish-${Date.now().toString().slice(-6)}`,
+        restaurant_id: restaurantId,
+        name,
+        description,
+        price,
+        category,
+        image_url: imageUrl,
+        is_available: true
+      })
+    );
+  }
 }
 
 /**
@@ -2049,8 +2076,66 @@ export class SystemMonitorService extends BaseApiClient {
   }
 }
 
+export class UserApiService extends BaseApiClient {
+  constructor() {
+    super('user-service:8002', '/api/users');
+  }
+
+  async getMyProfile() {
+    return this.request('/me', { method: 'GET' }, () => null);
+  }
+
+  async updateMyProfile({ fullName, phone, avatarUrl }) {
+    const body = {};
+    if (fullName !== undefined) body.full_name = fullName;
+    if (phone !== undefined) body.phone = phone;
+    if (avatarUrl !== undefined) body.avatar_url = avatarUrl;
+    return this.request(
+      '/me',
+      {
+        method: 'PUT',
+        body: JSON.stringify(body)
+      },
+      () => body
+    );
+  }
+
+  async getMyDriverProfile() {
+    return this.request('/drivers/me', { method: 'GET' }, () => null);
+  }
+
+  async registerDriver({ userId = null, vehicleType = 'motorbike', licensePlate, licenseImageUrl = null }) {
+    const normalizedVehicle =
+      vehicleType === 'CAR' || vehicleType === 'CAR_4'
+        ? 'car4'
+        : vehicleType === 'CAR_7'
+          ? 'car7'
+          : 'motorbike';
+    return this.request(
+      '/drivers/register',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          user_id: userId,
+          vehicle_type: normalizedVehicle,
+          license_plate: licensePlate || '59-X3 888.99',
+          license_image_url: licenseImageUrl || null
+        })
+      },
+      () => ({
+        user_id: userId,
+        vehicle_type: normalizedVehicle,
+        license_plate: licensePlate,
+        license_image_url: licenseImageUrl,
+        status: 'pending'
+      })
+    );
+  }
+}
+
 export const apiRegistry = {
   auth: new AuthApiService(),
+  user: new UserApiService(),
   map: new MapApiService(),
   ride: new RideApiService(),
   food: new FoodApiService(),

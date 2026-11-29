@@ -10,10 +10,13 @@ import {
   AlertTriangle,
   Lock,
   Mail,
-  Info
+  Info,
+  Upload,
+  CheckCircle2
 } from 'lucide-react';
 import SketchyThemeSwitch from './SketchyThemeSwitch.jsx';
 import Loader from './Loader.jsx';
+import { uploadImageToCloud } from '../services/cloudStorage.js';
 import iconBike3D from '../assets/icons3d/bike.png';
 import iconStore3D from '../assets/icons3d/store3d.png';
 import iconShield3D from '../assets/icons3d/shield3d.png';
@@ -43,6 +46,8 @@ const LoginForm = ({
   setDriverLicensePlate,
   driverLicenseNumber,
   setDriverLicenseNumber,
+  driverLicenseImageUrl,
+  setDriverLicenseImageUrl,
   merchantStoreName,
   setMerchantStoreName,
   merchantPhone,
@@ -63,6 +68,23 @@ const LoginForm = ({
   firebaseError
 }) => {
   const [showForgotModal, setShowForgotModal] = useState(false);
+  const [uploadingGplx, setUploadingGplx] = useState(false);
+  const isDark = themeMode === 'dark';
+
+  const handleUploadDriverGplx = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingGplx(true);
+    try {
+      const uploaded = await uploadImageToCloud(file, 'licenses');
+      setDriverLicenseImageUrl?.(uploaded.url);
+    } catch (err) {
+      alert(`⚠️ ${err?.message || 'Không thể tải ảnh GPLX lên Cloud.'}`);
+    } finally {
+      setUploadingGplx(false);
+      e.target.value = '';
+    }
+  };
 
   return (
     <StyledWrapper>
@@ -188,6 +210,49 @@ const LoginForm = ({
                 onChange={(e) => setDriverLicenseNumber(e.target.value)}
                 required
               />
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  padding: '9px 12px',
+                  borderRadius: '10px',
+                  border: '1px dashed rgba(16, 185, 129, 0.55)',
+                  background: isDark ? 'rgba(16, 185, 129, 0.08)' : '#f0fdf4',
+                  cursor: uploadingGplx ? 'wait' : 'pointer',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  color: isDark ? '#a7f3d0' : '#047857'
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  {driverLicenseImageUrl ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                  ) : (
+                    <Upload className="w-4 h-4" />
+                  )}
+                  {uploadingGplx
+                    ? 'Đang tải ảnh GPLX lên Cloud...'
+                    : driverLicenseImageUrl
+                      ? 'Đã tải ảnh GPLX lên Cloudinary'
+                      : 'Tải ảnh bằng lái xe GPLX (Cloud)'}
+                </span>
+                {driverLicenseImageUrl && (
+                  <img
+                    src={driverLicenseImageUrl}
+                    alt="GPLX"
+                    style={{ width: 32, height: 22, borderRadius: 4, objectFit: 'cover' }}
+                  />
+                )}
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleUploadDriverGplx}
+                  disabled={uploadingGplx}
+                  style={{ display: 'none' }}
+                />
+              </label>
             </>
           )}
 

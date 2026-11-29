@@ -42,6 +42,7 @@ import { apiRegistry, soaEventBus, HCMC_GAZETTEER } from './services/ApiClient.j
 import AddressSearchInput from './components/AddressSearchInput.jsx';
 import DynamicThemeBackground from './components/DynamicThemeBackground.jsx';
 import { signInWithGooglePopup } from './services/firebaseClient.js';
+import { uploadImageToCloud } from './services/cloudStorage.js';
 import {
   ArrowLeft,
   Package,
@@ -127,7 +128,9 @@ import {
   CreditCard,
   Sun,
   Moon,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Upload,
+  Camera
 } from 'lucide-react';
 
 // Web Audio API Synthesizer for Lifelike App Chimes (Zero external file dependencies)
@@ -598,6 +601,13 @@ export default function App() {
   const [driverVehicleType, setDriverVehicleType] = useState('BIKE'); // 'BIKE' | 'CAR'
   const [driverLicensePlate, setDriverLicensePlate] = useState('59-X3 888.99');
   const [driverLicenseNumber, setDriverLicenseNumber] = useState('GPLX-790123456');
+  const [driverLicenseImageUrl, setDriverLicenseImageUrl] = useState('');
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [uploadingDishImage, setUploadingDishImage] = useState(false);
+  const [uploadingDriverLicense, setUploadingDriverLicense] = useState(false);
+  const avatarFileInputRef = useRef(null);
+  const dishFileInputRef = useRef(null);
+  const driverLicenseFileInputRef = useRef(null);
   // Merchant Specific Fields
   const [merchantStoreName, setMerchantStoreName] = useState('Cơm Tấm Ba Ghiền - Sài Gòn');
   const [merchantPhone, setMerchantPhone] = useState('0909123456');
@@ -1364,6 +1374,18 @@ export default function App() {
       image: dishImageUrl
     };
 
+    if (selectedRestaurant?.id && !isSimulationMode) {
+      apiRegistry.food
+        .addMenuItem(selectedRestaurant.id, {
+          name: createdDish.name,
+          description: createdDish.desc,
+          price: createdDish.price,
+          category: selectedRestaurant.category || 'Main',
+          imageUrl: dishImageUrl
+        })
+        .catch(() => {});
+    }
+
     // Update restaurants list & selected restaurant
     setRestaurants((prev) =>
       prev.map((r) => {
@@ -1399,6 +1421,68 @@ export default function App() {
     setShowAddDishModal(false);
 
     alert(`✅ Đã thêm món "${createdDish.name}" vào thực đơn thành công! Khách hàng có thể đặt món ngay bây giờ.`);
+  };
+
+  // Cloudinary Upload Handlers (Avatar, Dish Photo & Driver License GPLX)
+  const handleUploadAvatar = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingAvatar(true);
+    try {
+      const uploaded = await uploadImageToCloud(file, 'avatars');
+      setCurrentUser((prev) => (prev ? { ...prev, photoURL: uploaded.url } : prev));
+      if (!isSimulationMode) {
+        await apiRegistry.user
+          .updateMyProfile({ fullName: currentUser?.name, avatarUrl: uploaded.url })
+          .catch(() => {});
+      }
+    } catch (err) {
+      alert(`⚠️ ${err?.message || 'Không thể tải ảnh đại diện lên Cloudinary.'}`);
+    } finally {
+      setUploadingAvatar(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleUploadDishImage = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingDishImage(true);
+    try {
+      const uploaded = await uploadImageToCloud(file, 'dishes');
+      setNewDishImage(uploaded.url);
+    } catch (err) {
+      alert(`⚠️ ${err?.message || 'Không thể tải ảnh món ăn lên Cloudinary.'}`);
+    } finally {
+      setUploadingDishImage(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleUploadDriverLicense = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingDriverLicense(true);
+    try {
+      const uploaded = await uploadImageToCloud(file, 'licenses');
+      setDriverLicenseImageUrl(uploaded.url);
+      setCurrentUser((prev) => (prev ? { ...prev, licenseImageUrl: uploaded.url } : prev));
+      if (!isSimulationMode && currentUser) {
+        await apiRegistry.user
+          .registerDriver({
+            userId: currentUser.id,
+            vehicleType: currentUser.vehicleType || driverVehicleType || 'BIKE',
+            licensePlate: currentUser.licensePlate || driverLicensePlate || '59-X3 888.99',
+            licenseImageUrl: uploaded.url
+          })
+          .catch(() => {});
+      }
+    } catch (err) {
+      alert(`⚠️ ${err?.message || 'Không thể tải ảnh GPLX lên Cloudinary.'}`);
+    } finally {
+      setUploadingDriverLicense(false);
+      e.target.value = '';
+    }
   };
 
   // Admin Logs
@@ -1512,10 +1596,21 @@ export default function App() {
           licensePlate: driverLicensePlate.trim() || '59-X3 888.99',
           cccd: driverCccd.trim(),
           driverLicense: driverLicenseNumber.trim(),
+          licenseImageUrl: driverLicenseImageUrl || null,
           allowedTabs: ['PARTNER', 'WALLET'],
           defaultTab: 'PARTNER',
           authProvider: 'Driver Onboarding (GrabDriver)'
         };
+        if (driverLicenseImageUrl) {
+          apiRegistry.user
+            .registerDriver({
+              userId: userObj.id,
+              vehicleType: driverVehicleType,
+              licensePlate: userObj.licensePlate,
+              licenseImageUrl: driverLicenseImageUrl
+            })
+            .catch(() => {});
+        }
         setCurrentUser(userObj);
         setActiveTab('PARTNER');
         return;
@@ -1598,12 +1693,24 @@ export default function App() {
     // Standard LOGIN
     const res = await apiRegistry.auth.login(loginEmail.trim(), loginPassword, matchedRole);
     const displayName = res?.user?.full_name || preset.name;
+    let hydratedAvatar = res?.user?.avatar_url || preset.photoURL || null;
+    let hydratedLicenseUrl = null;
+    if (res?._mode === 'LIVE_BACKEND') {
+      const profile = await apiRegistry.user.getMyProfile().catch(() => null);
+      if (profile?.avatar_url) hydratedAvatar = profile.avatar_url;
+      if (matchedRole === 'DRIVER') {
+        const drvProf = await apiRegistry.user.getMyDriverProfile().catch(() => null);
+        if (drvProf?.license_image_url) hydratedLicenseUrl = drvProf.license_image_url;
+      }
+    }
 
     const userObj = {
       ...preset,
       id: res?.user?.id || preset.id,
       email: loginEmail.trim(),
       name: displayName,
+      photoURL: hydratedAvatar,
+      licenseImageUrl: hydratedLicenseUrl,
       authProvider: res?._mode === 'LIVE_BACKEND' ? 'JWT (Docker)' : 'JWT'
     };
     setCurrentUser(userObj);
@@ -3984,6 +4091,8 @@ Quy tắc giao tiếp:
           setDriverLicensePlate={setDriverLicensePlate}
           driverLicenseNumber={driverLicenseNumber}
           setDriverLicenseNumber={setDriverLicenseNumber}
+          driverLicenseImageUrl={driverLicenseImageUrl}
+          setDriverLicenseImageUrl={setDriverLicenseImageUrl}
           merchantStoreName={merchantStoreName}
           setMerchantStoreName={setMerchantStoreName}
           merchantPhone={merchantPhone}
@@ -4073,8 +4182,70 @@ Quy tắc giao tiếp:
               RideEat
               <span className="badge-soa">{currentUser.roleLabel}</span>
             </h1>
-            <p className="brand-subtitle">
+            <p className="brand-subtitle" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!uploadingAvatar) avatarFileInputRef.current?.click();
+                }}
+                title="Nhấn để tải ảnh đại diện (Avatar) lên Cloudinary"
+                style={{
+                  position: 'relative',
+                  width: 22,
+                  height: 22,
+                  borderRadius: '50%',
+                  overflow: 'hidden',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: '#e2e8f0',
+                  border: '1.5px solid #10b981',
+                  cursor: uploadingAvatar ? 'wait' : 'pointer',
+                  flexShrink: 0
+                }}
+              >
+                {currentUser.photoURL ? (
+                  <img
+                    src={currentUser.photoURL}
+                    alt={currentUser.name}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  <Camera className="w-3 h-3 text-slate-600" />
+                )}
+              </span>
               <strong>{currentUser.name}</strong>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!uploadingAvatar) avatarFileInputRef.current?.click();
+                }}
+                style={{
+                  border: '1px solid var(--border-color)',
+                  background: 'var(--bg-subtle)',
+                  color: 'var(--text-secondary)',
+                  borderRadius: '999px',
+                  padding: '1px 7px',
+                  fontSize: '0.68rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '3px'
+                }}
+                title="Đổi ảnh đại diện lên Cloud Storage"
+              >
+                <Camera className="w-3 h-3" />
+                <span>{uploadingAvatar ? 'Đang tải...' : 'Đổi avatar'}</span>
+              </button>
+              <input
+                ref={avatarFileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleUploadAvatar}
+                style={{ display: 'none' }}
+              />
             </p>
           </div>
         </div>
@@ -5620,6 +5791,45 @@ Quy tắc giao tiếp:
                   </div>
                   <div className="price-sub" style={{ marginTop: '2px' }}>
                     {currentUser.vehicle || 'Honda SH 150i ABS (59-X3 888.99)'} • CCCD: {currentUser.cccd || '079201009876'}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => !uploadingDriverLicense && driverLicenseFileInputRef.current?.click()}
+                      style={{ fontSize: '0.72rem', padding: '3px 9px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                    >
+                      <Upload className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>
+                        {uploadingDriverLicense
+                          ? 'Đang tải ảnh GPLX...'
+                          : (currentUser.licenseImageUrl || driverLicenseImageUrl)
+                            ? 'Đổi ảnh GPLX (Cloudinary)'
+                            : 'Tải ảnh GPLX lên Cloud'}
+                      </span>
+                    </button>
+                    {(currentUser.licenseImageUrl || driverLicenseImageUrl) && (
+                      <a
+                        href={currentUser.licenseImageUrl || driverLicenseImageUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.72rem', color: '#059669', fontWeight: 600, textDecoration: 'none' }}
+                      >
+                        <img
+                          src={currentUser.licenseImageUrl || driverLicenseImageUrl}
+                          alt="Ảnh GPLX"
+                          style={{ width: 32, height: 22, borderRadius: 4, objectFit: 'cover', border: '1px solid #10b981' }}
+                        />
+                        <span>Xem GPLX ✓</span>
+                      </a>
+                    )}
+                    <input
+                      ref={driverLicenseFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleUploadDriverLicense}
+                      style={{ display: 'none' }}
+                    />
                   </div>
                 </div>
               </div>
@@ -7629,16 +7839,32 @@ Quy tắc giao tiếp:
               <div className="form-group" style={{ marginBottom: '14px' }}>
                 <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Hình ảnh món ăn thực tế (URL hoặc chọn mẫu ảnh gợi ý)</span>
+                  <span>Hình ảnh món ăn thực tế (Upload Cloud hoặc dán URL / chọn mẫu)</span>
                 </label>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => !uploadingDishImage && dishFileInputRef.current?.click()}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px', fontSize: '0.8rem', flexShrink: 0 }}
+                  >
+                    <Upload className="w-4 h-4 text-emerald-600" />
+                    <span>{uploadingDishImage ? 'Đang tải...' : 'Chọn ảnh từ máy'}</span>
+                  </button>
+                  <input
+                    ref={dishFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleUploadDishImage}
+                    style={{ display: 'none' }}
+                  />
                   <input
                     type="url"
                     className="form-input"
-                    placeholder="https://images.unsplash.com/photo-..."
+                    placeholder="https://res.cloudinary.com/..."
                     value={newDishImage}
                     onChange={(e) => setNewDishImage(e.target.value)}
-                    style={{ flex: 1 }}
+                    style={{ flex: 1, minWidth: '180px' }}
                   />
                   {newDishImage && (
                     <img
