@@ -131,6 +131,13 @@ class ForgotPasswordResponse(BaseModel):
     delivered_to: Optional[str] = None
 
 
+class VerifyResetOtpRequest(BaseModel):
+    """Payload to verify a 6-digit password reset OTP before showing new password step."""
+
+    email: EmailStr
+    otp_code: str = Field(..., min_length=6, max_length=6)
+
+
 class ResetPasswordRequest(BaseModel):
     """Payload to reset account password using a valid 6-digit email OTP."""
 

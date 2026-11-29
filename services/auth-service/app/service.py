@@ -39,6 +39,7 @@ from app.schemas import (
     ResetPasswordRequest,
     TokenVerificationResponse,
     UserAccountResponse,
+    VerifyResetOtpRequest,
 )
 
 
@@ -494,13 +495,12 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
 
         masked = self._mask_email(target_recipient)
         return ForgotPasswordResponse(
-            message=f"Đã gửi mã OTP 6 số tới {masked}. Mã có hiệu lực 10 phút.",
+            message=f"Đã gửi OTP tới {masked}",
             delivered_to=masked,
         )
 
-    async def reset_password(self, payload: ResetPasswordRequest) -> Dict[str, Any]:
-        """Verify 6-digit OTP from Redis and update user's password hash cleanly."""
-        normalized_email = payload.email.strip().lower()
+    async def _validate_otp_record(self, normalized_email: str, otp_code: str) -> str:
+        """Validate 6-digit OTP against Redis/memory store with brute-force guard."""
         otp_key = f"pwd_reset:{normalized_email}"
         record = await self._otp_get(otp_key)
         if not record:
@@ -509,15 +509,27 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
         attempts = int(record.get("attempts", 0))
         if attempts >= 5:
             await self._otp_delete(otp_key)
-            raise BusinessRuleViolationException("Bạn đã nhập sai OTP quá 5 lần. Vui lòng gửi lại mã mới.")
+            raise BusinessRuleViolationException("Nhập sai OTP quá 5 lần. Vui lòng gửi lại mã.")
 
-        candidate_hash = hashlib.sha256(payload.otp_code.strip().encode("utf-8")).hexdigest()
+        candidate_hash = hashlib.sha256(otp_code.strip().encode("utf-8")).hexdigest()
         if not hmac.compare_digest(candidate_hash, str(record.get("otp_hash", ""))):
             record["attempts"] = attempts + 1
             await self._otp_set(otp_key, record, ttl_seconds=600)
             raise BusinessRuleViolationException(
-                f"Mã OTP chưa đúng (còn {max(0, 5 - record['attempts'])} lần thử)."
+                f"Mã OTP sai (còn {max(0, 5 - record['attempts'])} lần thử)."
             )
+        return otp_key
+
+    async def verify_reset_otp(self, payload: VerifyResetOtpRequest) -> Dict[str, Any]:
+        """Verify 6-digit OTP without consuming it so Step 3 can update the password."""
+        normalized_email = payload.email.strip().lower()
+        await self._validate_otp_record(normalized_email, payload.otp_code)
+        return {"valid": True, "message": "Mã OTP hợp lệ."}
+
+    async def reset_password(self, payload: ResetPasswordRequest) -> Dict[str, Any]:
+        """Verify 6-digit OTP from Redis and update user's password hash cleanly."""
+        normalized_email = payload.email.strip().lower()
+        otp_key = await self._validate_otp_record(normalized_email, payload.otp_code)
 
         user = await self.repository.get_by_email(normalized_email)
         if user is None or not user.is_active:

@@ -584,9 +584,24 @@ export class AuthApiService extends BaseApiClient {
         body: JSON.stringify({ email: (email || '').trim().toLowerCase() })
       },
       () => ({
-        message: 'Đã ghi nhận yêu cầu đặt lại mật khẩu (Demo Simulation).',
+        message: `Đã gửi OTP tới ${email}`,
         delivered_to: email
       })
+    );
+  }
+
+  async verifyResetOtp({ email, otpCode }) {
+    return this.request(
+      '/verify-reset-otp',
+      {
+        method: 'POST',
+        strict: true,
+        body: JSON.stringify({
+          email: (email || '').trim().toLowerCase(),
+          otp_code: String(otpCode || '').trim()
+        })
+      },
+      () => ({ valid: true, message: 'Mã OTP hợp lệ.' })
     );
   }
 

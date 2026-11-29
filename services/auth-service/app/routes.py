@@ -21,6 +21,7 @@ from app.schemas import (
     ToggleUserStatusRequest,
     TokenVerificationResponse,
     UserAccountResponse,
+    VerifyResetOtpRequest,
     VerifyTokenRequest,
 )
 from app.service import AuthApplicationService
@@ -100,6 +101,15 @@ async def forgot_password(
 ) -> ForgotPasswordResponse:
     """Send a 6-digit password reset OTP to the user's email (or shared recovery Gmail for @rideeat.vn demo accounts)."""
     return await service.forgot_password(payload)
+
+
+@router.post("/verify-reset-otp")
+async def verify_reset_otp(
+    payload: VerifyResetOtpRequest,
+    service: AuthApplicationService = Depends(get_auth_service),
+) -> dict:
+    """Verify the 6-digit reset OTP before allowing password entry."""
+    return await service.verify_reset_otp(payload)
 
 
 @router.post("/reset-password")
