@@ -542,6 +542,7 @@ export default function App() {
 
   // Merchant Add Dish Modal States
   const [showAddDishModal, setShowAddDishModal] = useState(false);
+  const [merchantMenuRestFilter, setMerchantMenuRestFilter] = useState('ALL');
   const [newDishName, setNewDishName] = useState('');
   const [newDishPrice, setNewDishPrice] = useState('65000');
   const [newDishCalories, setNewDishCalories] = useState('520');
@@ -1328,11 +1329,19 @@ export default function App() {
   };
 
   // Merchant Stock Toggle
-  const handleToggleDishStock = (dishId) => {
+  const handleToggleDishStock = (dishId, restaurantId = null) => {
+    const currentlyAvailable = menuStockStatus[dishId] !== false;
+    const nextAvailable = !currentlyAvailable;
     setMenuStockStatus((prev) => ({
       ...prev,
-      [dishId]: prev[dishId] === false ? true : false
+      [dishId]: nextAvailable
     }));
+    const targetRestId = restaurantId || selectedRestaurant?.id;
+    if (targetRestId && !isSimulationMode) {
+      apiRegistry.food
+        .updateMenuItem(targetRestId, dishId, { isAvailable: nextAvailable })
+        .catch(() => {});
+    }
   };
 
   // Merchant Add New Dish to Menu
@@ -6763,108 +6772,159 @@ Quy tắc giao tiếp:
             </div>
 
             {/* CỘT PHẢI: QUẢN LÝ THỰC ĐƠN & BẬT/TẮT TÌNH TRẠNG CÒN MÓN */}
-            <div className="card" style={{ padding: '20px' }}>
-              <div className="card-header" style={{ marginBottom: '14px' }}>
-                <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Utensils className="w-5 h-5 text-emerald-600" />
-                  <span>Quản lý thực đơn ({selectedRestaurant?.menu?.length || 0} món)</span>
-                </div>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  style={{
-                    fontSize: '0.82rem',
-                    padding: '6px 14px',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    width: 'auto',
-                    background: '#00b14f',
-                    borderColor: '#00b14f'
-                  }}
-                  onClick={() => setShowAddDishModal(true)}
-                >
-                  <PlusCircle className="w-4 h-4" />
-                  <span>Thêm món mới</span>
-                </button>
-              </div>
-              <div className="price-sub" style={{ marginBottom: '14px' }}>
-                Bật/Tắt trạng thái từng món ăn. Khi gạt sang "Tạm hết hôm nay", khách hàng sẽ không thể đặt món đó.
-              </div>
+            {(() => {
+              const allMerchantDishes = restaurants.flatMap((r) =>
+                (r.menu || []).map((d) => ({
+                  ...d,
+                  restaurantId: r.id,
+                  restaurantName: r.name
+                }))
+              );
+              const visibleDishes =
+                merchantMenuRestFilter === 'ALL'
+                  ? allMerchantDishes
+                  : (restaurants.find((r) => r.id === merchantMenuRestFilter)?.menu || []).map((d) => ({
+                      ...d,
+                      restaurantId: merchantMenuRestFilter,
+                      restaurantName: restaurants.find((r) => r.id === merchantMenuRestFilter)?.name || ''
+                    }));
 
-              {selectedRestaurant && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {selectedRestaurant.menu.map((dish) => {
-                    const isAvailable = menuStockStatus[dish.id] !== false;
+              return (
+                <div className="card" style={{ padding: '20px' }}>
+                  <div className="card-header" style={{ marginBottom: '12px' }}>
+                    <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <Utensils className="w-5 h-5 text-emerald-600" />
+                      <span>Quản lý thực đơn ({visibleDishes.length} món)</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{
+                        fontSize: '0.82rem',
+                        padding: '6px 14px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        width: 'auto',
+                        background: '#00b14f',
+                        borderColor: '#00b14f'
+                      }}
+                      onClick={() => setShowAddDishModal(true)}
+                    >
+                      <PlusCircle className="w-4 h-4" />
+                      <span>Thêm món mới</span>
+                    </button>
+                  </div>
 
-                    return (
-                      <div
-                        key={dish.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '12px 14px',
-                          borderRadius: '12px',
-                          border: '1px solid var(--border-color)',
-                          background: isAvailable ? 'var(--bg-card)' : 'var(--bg-subtle)',
-                          opacity: isAvailable ? 1 : 0.75
+                  {/* Filter theo chi nhánh / tất cả quán thuộc sở hữu của tài khoản Quán */}
+                  <div className="uiv-category-scroll" style={{ marginBottom: '12px', marginTop: '0' }}>
+                    <button
+                      type="button"
+                      className={`uiv-category-chip ${merchantMenuRestFilter === 'ALL' ? 'active' : ''}`}
+                      onClick={() => setMerchantMenuRestFilter('ALL')}
+                    >
+                      <span>Tất cả ({allMerchantDishes.length} món)</span>
+                    </button>
+                    {restaurants.map((rest) => (
+                      <button
+                        key={rest.id}
+                        type="button"
+                        className={`uiv-category-chip ${merchantMenuRestFilter === rest.id ? 'active' : ''}`}
+                        onClick={() => {
+                          setMerchantMenuRestFilter(rest.id);
+                          setSelectedRestaurant(rest);
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                          {dish.image ? (
-                            <img
-                              src={dish.image}
-                              alt={dish.name}
-                              style={{ width: '44px', height: '44px', borderRadius: '10px', objectFit: 'cover', flexShrink: 0 }}
-                              onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                            />
-                          ) : null}
-                          <div>
-                            <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--text-primary)' }}>
-                              {dish.name}
-                            </div>
-                            <div className="price-sub" style={{ marginTop: '2px' }}>
-                              Giá bán: <strong>{dish.price.toLocaleString('vi-VN')} đ</strong> • Chuẩn bị: {dish.prepTime || 12}p
+                        <span>{(rest.name || '').split(' - ')[0]} ({rest.menu?.length || 0})</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="price-sub" style={{ marginBottom: '12px' }}>
+                    Tài khoản Quán sở hữu toàn bộ thực đơn trên hệ thống. Gạt "Tạm hết hôm nay" để khóa đặt món ngay lập tức.
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '560px', overflowY: 'auto', paddingRight: '4px' }}>
+                    {visibleDishes.map((dish) => {
+                      const isAvailable = menuStockStatus[dish.id] !== false;
+
+                      return (
+                        <div
+                          key={`${dish.restaurantId}-${dish.id}`}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '10px',
+                            padding: '12px 14px',
+                            borderRadius: '12px',
+                            border: '1px solid var(--border-color)',
+                            background: isAvailable ? 'var(--bg-card)' : 'var(--bg-subtle)',
+                            opacity: isAvailable ? 1 : 0.75
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                            {dish.image ? (
+                              <img
+                                src={dish.image}
+                                alt={dish.name}
+                                style={{ width: '44px', height: '44px', borderRadius: '10px', objectFit: 'cover', flexShrink: 0 }}
+                                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                              />
+                            ) : null}
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--text-primary)' }}>
+                                {dish.name}
+                              </div>
+                              <div className="price-sub" style={{ marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <span>
+                                  Giá: <strong>{dish.price.toLocaleString('vi-VN')} đ</strong> • {dish.prepTime || 12}p
+                                </span>
+                                {merchantMenuRestFilter === 'ALL' && dish.restaurantName && (
+                                  <span className="badge-soa" style={{ fontSize: '0.68rem', padding: '1px 6px' }}>
+                                    {(dish.restaurantName || '').split(' - ')[0]}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                          <span
-                            className="badge-soa"
-                            style={{
-                              background: isAvailable ? '#ecfdf5' : '#fee2e2',
-                              color: isAvailable ? '#047857' : '#b91c1c',
-                              borderColor: isAvailable ? '#a7f3d0' : '#fca5a5',
-                              fontSize: '0.75rem'
-                            }}
-                          >
-                            {isAvailable ? '🟢 Còn món' : '🔴 Tạm hết hôm nay'}
-                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                            <span
+                              className="badge-soa"
+                              style={{
+                                background: isAvailable ? '#ecfdf5' : '#fee2e2',
+                                color: isAvailable ? '#047857' : '#b91c1c',
+                                borderColor: isAvailable ? '#a7f3d0' : '#fca5a5',
+                                fontSize: '0.73rem'
+                              }}
+                            >
+                              {isAvailable ? '🟢 Còn món' : '🔴 Hết món'}
+                            </span>
 
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() => handleToggleDishStock(dish.id)}
-                            style={{
-                              padding: '6px 12px',
-                              fontSize: '0.78rem',
-                              fontWeight: 700,
-                              background: isAvailable ? '#fee2e2' : '#ecfdf5',
-                              color: isAvailable ? '#b91c1c' : '#047857',
-                              borderColor: isAvailable ? '#fca5a5' : '#a7f3d0'
-                            }}
-                          >
-                            {isAvailable ? 'Đánh dấu Hết món' : 'Mở bán lại'}
-                          </button>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              onClick={() => handleToggleDishStock(dish.id, dish.restaurantId)}
+                              style={{
+                                padding: '6px 10px',
+                                fontSize: '0.76rem',
+                                fontWeight: 700,
+                                background: isAvailable ? '#fee2e2' : '#ecfdf5',
+                                color: isAvailable ? '#b91c1c' : '#047857',
+                                borderColor: isAvailable ? '#fca5a5' : '#a7f3d0'
+                              }}
+                            >
+                              {isAvailable ? 'Hết món' : 'Mở bán'}
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
-              )}
-            </div>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -7754,6 +7814,25 @@ Quy tắc giao tiếp:
             </div>
 
             <form onSubmit={handleAddNewDish}>
+              {restaurants.length > 1 && (
+                <div className="form-group">
+                  <label className="form-label">Quán áp dụng</label>
+                  <select
+                    className="form-select"
+                    value={selectedRestaurant?.id || restaurants[0]?.id || ''}
+                    onChange={(e) => {
+                      const picked = restaurants.find((r) => r.id === e.target.value);
+                      if (picked) setSelectedRestaurant(picked);
+                    }}
+                  >
+                    {restaurants.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="form-group">
                 <label className="form-label">Tên món ăn <span style={{ color: '#ef4444' }}>*</span></label>
                 <input

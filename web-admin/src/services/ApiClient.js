@@ -1736,6 +1736,20 @@ export class FoodApiService extends BaseApiClient {
       })
     );
   }
+
+  async updateMenuItem(restaurantId, itemId, { isAvailable = undefined, price = undefined }) {
+    const body = {};
+    if (isAvailable !== undefined) body.is_available = isAvailable;
+    if (price !== undefined) body.price = price;
+    return this.request(
+      `/restaurants/${encodeURIComponent(restaurantId)}/menu/${encodeURIComponent(itemId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body)
+      },
+      () => ({ id: itemId, restaurant_id: restaurantId, ...body })
+    );
+  }
 }
 
 /**

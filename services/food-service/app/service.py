@@ -526,7 +526,17 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
 
 
 async def seed_initial_vietnamese_restaurants(session) -> None:
-    """Seed 4 realistic Vietnamese restaurants and rich menus if database is empty."""
+    """Seed 6 realistic Vietnamese restaurants owned by demo-restaurant-001 (and migrate legacy merchant-* rows)."""
+    from sqlalchemy import update
+    from app.models import Restaurant
+
+    await session.execute(
+        update(Restaurant)
+        .where(Restaurant.owner_id.like("merchant-0%"))
+        .values(owner_id="demo-restaurant-001")
+    )
+    await session.commit()
+
     rest_repo = RestaurantRepository(session=session)
     if await rest_repo.count_all() > 0:
         return
@@ -535,7 +545,7 @@ async def seed_initial_vietnamese_restaurants(session) -> None:
     seeds = [
         {
             "id": "rest-pho-thin-01",
-            "owner_id": "merchant-01",
+            "owner_id": "demo-restaurant-001",
             "name": "Phở Thìn Bờ Hồ - Chi Nhánh Quận 1",
             "address": "120 Nguyễn Thị Minh Khai, Quận 1, TP.HCM",
             "latitude": 10.7798,
@@ -555,7 +565,7 @@ async def seed_initial_vietnamese_restaurants(session) -> None:
         },
         {
             "id": "rest-com-tam-02",
-            "owner_id": "merchant-02",
+            "owner_id": "demo-restaurant-001",
             "name": "Cơm Tấm Ba Ghiền - Sài Gòn 1985",
             "address": "84 Đặng Văn Ngữ, Phú Nhuận, TP.HCM",
             "latitude": 10.7932,
@@ -575,7 +585,7 @@ async def seed_initial_vietnamese_restaurants(session) -> None:
         },
         {
             "id": "rest-bun-bo-03",
-            "owner_id": "merchant-03",
+            "owner_id": "demo-restaurant-001",
             "name": "Bún Bò Huế Cố Đô Đông Ba",
             "address": "207 Nguyễn Văn Cừ, Quận 5, TP.HCM",
             "latitude": 10.7615,
@@ -595,7 +605,7 @@ async def seed_initial_vietnamese_restaurants(session) -> None:
         },
         {
             "id": "rest-highlands-04",
-            "owner_id": "merchant-04",
+            "owner_id": "demo-restaurant-001",
             "name": "Katinat & Cà Phê Thủ Công Sài Gòn",
             "address": "191 Hai Bà Trưng, Quận 3, TP.HCM",
             "latitude": 10.7856,
@@ -615,7 +625,7 @@ async def seed_initial_vietnamese_restaurants(session) -> None:
         },
         {
             "id": "rest-crispy-burger-05",
-            "owner_id": "merchant-05",
+            "owner_id": "demo-restaurant-001",
             "name": "Crispy Bro - Gà Rán Cay & Burger Mỹ",
             "address": "250 Nguyễn Tri Phương, Quận 10, TP.HCM",
             "latitude": 10.7672,
@@ -635,7 +645,7 @@ async def seed_initial_vietnamese_restaurants(session) -> None:
         },
         {
             "id": "rest-green-healthy-06",
-            "owner_id": "merchant-06",
+            "owner_id": "demo-restaurant-001",
             "name": "Green Bowl - Salad & Chay Dưỡng Sinh",
             "address": "45 Lê Thánh Tôn, Quận 1, TP.HCM",
             "latitude": 10.7781,
