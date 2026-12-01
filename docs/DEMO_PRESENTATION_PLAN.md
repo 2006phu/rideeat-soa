@@ -10,7 +10,34 @@
 
 ---
 
-## 1. Phân Công Vai Trò Cho 2 Thành Viên
+## 1. Checklist Chuẩn Bị Trước Giờ Bảo Vệ & Test Postman (Làm Trước 15–30 Phút)
+
+1. **Chạy kiểm thử tự động Postman + Newman trên AWS (chạy ngay để xác nhận 9 service đều xanh):**
+   ```powershell
+   cd "d:\University\SOA\Dự án cuối kỳ SOA\rideeat-soa"
+   npx --yes newman run postman/rideeat-collection.json -e postman/environment.domain.json
+   ```
+   *(Kết quả chuẩn: **37/37 requests PASS, 39/39 assertions PASS, 0 failed**).*
+2. **Kiểm tra AWS EC2 đang sống khỏe:**
+   ```powershell
+   curl.exe -sS https://rideeat.lephuu.id.vn/health
+   ssh -i "$env:USERPROFILE\Downloads\rideeat-key.pem" ubuntu@13.212.222.232 "cd ~/rideeat-soa && docker compose -f docker-compose.yml -f docker-compose.domain.yml ps --format '{{.Name}}: {{.Status}}'"
+   ```
+   Xác nhận đủ **17/17 container** đang `Up` (`postgres`, `redis`, `kafka` ở trạng thái `healthy`).
+3. **Dọn sạch trình duyệt & đăng nhập sẵn 3 vai trò trên 3 tab Chrome:**
+   - Mở `https://rideeat.lephuu.id.vn`, bấm `Ctrl + Shift + R` trên cả 3 tab.
+   - Tab 1: `customer@rideeat.vn` / `Password123!` (vào sẵn trang Chủ, giỏ hàng sạch).
+   - Tab 2: `restaurant@rideeat.vn` / `Password123!` (vào sẵn tab Quán, kiểm tra tab `Tất cả` đang gọn `0` đơn).
+   - Tab 3 (hoặc mở trên điện thoại 4G): `driver@rideeat.vn` / `Password123!` (bật công tắc **ĐANG TRỰC TUYẾN**).
+4. **Mở sẵn 3 tab phụ trợ:**
+   - Tab 4: `https://grafana.lephuu.id.vn` (đăng nhập sẵn `admin` / mật khẩu trong `.env`, mở sẵn dashboard RideEat).
+   - Tab 5: AWS EC2 Console (Region Singapore, trang chi tiết `rideeat-soa`).
+   - Tab 6: Sơ đồ `docs/diagrams/erd-soa.png` hoặc `docs/diagrams/rideeat-workflow.html`.
+5. **Mở sẵn IDE & tắt thông báo gây xao nhãng:** Bật **Do Not Disturb** trên Windows/điện thoại, tắt Zalo/Facebook trên trình duyệt chiếu.
+
+---
+
+## 2. Phân Công Vai Trò Cho 2 Thành Viên
 
 | Vai trò | Phụ trách chính khi nói | Thao tác máy khi người kia đang nói |
 |---|---|---|
@@ -21,7 +48,7 @@
 
 ---
 
-## 2. Kịch Bản Chi Tiết Theo Từng Phút (Tổng 20 Phút)
+## 3. Kịch Bản Chi Tiết Theo Từng Phút (Tổng 20 Phút)
 
 | Mốc giờ | Thời lượng | Người nói | Nội dung | Mức độ |
 |---|---|---|---|---|
@@ -162,7 +189,7 @@
 
 ---
 
-## 3. Bảng Giải Thích Đầy Đủ Toàn Bộ Công Nghệ Đã Áp Dụng
+## 4. Bảng Giải Thích Đầy Đủ Toàn Bộ Công Nghệ Đã Áp Dụng
 
 *(Bảng này giúp cả 2 thành viên trả lời nhanh câu hỏi "Công nghệ X là gì, dùng ở chỗ nào và tại sao lại chọn nó?")*
 
@@ -204,33 +231,6 @@
 | **Cloudflare Tunnel (`cloudflared`)** | Đường hầm outbound mã hóa kết nối trực tiếp Docker nội bộ ra domain HTTPS công khai. | Container `rideeat-cloudflared` trong `docker-compose.domain.yml`, domain `rideeat.lephuu.id.vn` & `grafana.lephuu.id.vn`. | Có ngay chứng chỉ SSL/HTTPS xanh (bắt buộc để chạy GPS trình duyệt và Google Login) mà **không cần mở port inbound** trên Security Group của AWS EC2. | **Nói sâu** |
 | **Prometheus + Grafana** | Thu thập chỉ số vận hành (`/metrics`) và vẽ dashboard trực quan theo thời gian thực. | `monitoring/prometheus.yml`, `monitoring/grafana-dashboard.json`, `services/common/observability/telemetry.py`. | Theo dõi trực tiếp lưu lượng request, tỷ lệ lỗi 5xx, độ trễ (histogram) và lượng sự kiện Kafka của cả 9 microservices tại `https://grafana.lephuu.id.vn`. | **Nói sâu** |
 | **Postman + Newman & GitHub Actions + Puppeteer** | Bộ kiểm thử API tự động (CLI), pipeline CI/CD và kiểm thử giao diện headless. | `postman/rideeat-collection.json`, `postman/environment.domain.json`, `.github/workflows/main.yml`, `web-admin/verify-build.js`. | Newman chạy 1 lệnh kiểm chứng 35/35 API trên AWS trong ~8 giây; `verify-build.js` mở headless Chromium kiểm tra web build không bị màn hình trắng trước khi deploy. | **Nói sâu** |
-
----
-
-## 4. Checklist Chuẩn Bị Trước Giờ Bảo Vệ (Làm Trước 15–30 Phút)
-
-1. **Kiểm tra AWS EC2 đang sống khỏe:**
-   ```powershell
-   curl.exe -sS https://rideeat.lephuu.id.vn/health
-   ssh -i "$env:USERPROFILE\Downloads\rideeat-key.pem" ubuntu@13.212.222.232 "cd ~/rideeat-soa && docker compose -f docker-compose.yml -f docker-compose.domain.yml ps --format '{{.Name}}: {{.Status}}'"
-   ```
-   Xác nhận đủ **17/17 container** đang `Up` (`postgres`, `redis`, `kafka` ở trạng thái `healthy`).
-2. **Dọn sạch trình duyệt & đăng nhập sẵn 3 vai trò trên 3 tab Chrome:**
-   - Mở `https://rideeat.lephuu.id.vn`, bấm `Ctrl + Shift + R` trên cả 3 tab.
-   - Tab 1: `customer@rideeat.vn` / `Password123!` (vào sẵn trang Chủ, giỏ hàng sạch).
-   - Tab 2: `restaurant@rideeat.vn` / `Password123!` (vào sẵn tab Quán, kiểm tra tab `Tất cả` đang gọn `0` đơn).
-   - Tab 3 (hoặc mở trên điện thoại 4G): `driver@rideeat.vn` / `Password123!` (bật công tắc **ĐANG TRỰC TUYẾN**).
-3. **Mở sẵn 3 tab phụ trợ:**
-   - Tab 4: `https://grafana.lephuu.id.vn` (đăng nhập sẵn `admin` / mật khẩu trong `.env`, mở sẵn dashboard RideEat).
-   - Tab 5: AWS EC2 Console (Region Singapore, trang chi tiết `rideeat-soa`).
-   - Tab 6: Sơ đồ `docs/diagrams/erd-soa.png` hoặc `docs/diagrams/rideeat-workflow.html`.
-4. **Mở sẵn VS Code & 1 cửa sổ PowerShell:**
-   - VS Code mở sẵn 4 file code điểm nhấn (Phần 4).
-   - PowerShell đứng sẵn tại `d:\University\SOA\Dự án cuối kỳ SOA\rideeat-soa` và gõ sẵn (chưa Enter) lệnh:
-     ```powershell
-     npx --yes newman run postman/rideeat-collection.json -e postman/environment.domain.json
-     ```
-5. **Tắt thông báo gây xao nhãng:** Bật **Do Not Disturb** trên Windows/điện thoại, tắt Zalo/Facebook trên trình duyệt chiếu.
 
 ---
 
@@ -281,3 +281,46 @@ Nếu đến lượt nhóm mà thầy cô báo chỉ còn **10 phút**, cắt b�
     - *Trả lời:* Hiện tại tất cả 17 container đang nằm trên 1 node EC2 duy nhất. Để scale ngang: (1) chuyển từ Docker Compose sang **Amazon ECS / Kubernetes** nhân bản các stateless service (`ride-service`, `food-service`, `auth-service`) sau Load Balancer; (2) tách PostgreSQL sang **Amazon RDS** có Read Replica và connection pool (PgBouncer); (3) tách Redis sang **ElastiCache** và Kafka sang **Amazon MSK** với nhiều partition hơn để nhiều consumer instance cùng xử lý song song.
 12. **Vì sao chưa cài đủ ELK Stack và OpenTelemetry dù có nhắc tới trong tài liệu?**
     - *Trả lời:* Nhóm đã chuẩn bị sẵn tầng nền trong `services/common/observability/telemetry.py` (`ELKJsonLogFormatter` xuất log JSON chuẩn và middleware gắn `X-Correlation-ID` + `X-Response-Time-Ms`), đồng thời đã vận hành hoàn chỉnh **Prometheus + Grafana**. Nhóm chủ động chưa triển khai thêm cụm Elasticsearch/Logstash/Kibana (ngốn thêm 2–4 GB RAM) lên con EC2 8 GB đang chạy 17 container để đảm bảo độ ổn định cao nhất khi chạy thật, và đưa ELK/Jaeger vào hướng phát triển khi tách hạ tầng monitoring riêng.
+
+
+---
+
+## 8. Phụ Lục Trả Lời Sâu: Mở Rộng Hệ Thống Lên 10.000 Người Dùng & Các Dịch Vụ AWS (ECS, RDS, MSK, ElastiCache)
+
+### 8.1. Khi tăng lên 10.000 người dùng cùng lúc, nút thắt cổ chai ở đâu và mở rộng thế nào?
+
+Hiện tại toàn bộ **17 container** (9 microservice, Nginx, Frontend, Postgres, Redis, Kafka, Prometheus, Grafana, cloudflared) đang nằm gọn trên **1 máy EC2 duy nhất (`8 GB RAM`)**. Khi tăng lên **10.000 người dùng đồng thời (concurrent users)**, hệ thống sẽ nghẽn ở **4 nút thắt cổ chai**:
+
+1. **Nút thắt 1 — Compute & Single Node (1 máy chủ, mỗi service chỉ có 1 container):**
+   - Lúc cao điểm (VD 12h trưa đặt cơm đồng loạt), hàng nghìn request vào `/api/food`, `/api/rides`, `/api/auth` cùng dồn vào 1 container sẽ làm **CPU/RAM 100%** và nghẽn toàn bộ hệ thống (*Single Point of Failure*).
+   - **Cách giải quyết:** Vì các service của RideEat thiết kế **Stateless** (trạng thái đơn/ví/giỏ hàng đều lưu ở DB/Redis chứ không giữ trong RAM của app Python), ta chỉ việc đặt **Application Load Balancer (ALB)** ở trước và dùng **Amazon ECS** nhân bản mỗi service nặng thành nhiều container song song (ví dụ 5 container `food-service`, 5 container `ride-service`).
+   - *(Chi tiết về WebSocket)*: Khi nhân bản `ride-service` lên nhiều container, gắn thêm **Redis Pub/Sub** làm cầu nối giữa các container để khách nối WebSocket vào container A vẫn nhận được tọa độ GPS do tài xế gửi vào container B.
+
+2. **Nút thắt 2 — Database (1 PostgreSQL dùng chung & cạn kết nối):**
+   - Hiện tại 8 schema (`auth_schema`, `food_schema`, `ride_schema`...) dùng chung 1 container `postgres`. Khi nhân bản thành 20–30 container backend, hàng nghìn kết nối mở đồng thời vào 1 Postgres sẽ làm **tràn giới hạn connection** (`too many clients`) và nghẽn I/O đọc/ghi đĩa.
+   - **Cách giải quyết:** Đưa DB lên **Amazon RDS (for PostgreSQL)** theo 3 lớp:
+     - **Tách DB vật lý thật:** Đổi `DATABASE_URL` để `ride-service`, `food-service`, `payment-service` chạy trên các RDS độc lập hoàn toàn.
+     - **Read Replica (Bản sao chỉ đọc):** Mọi thao tác đọc nhiều (xem menu quán, lịch sử chuyến, tìm quán) đọc từ Read Replica; chỉ thao tác ghi (đặt đơn, trừ ví) ghi vào node chính (Primary).
+     - **Connection Pooling (PgBouncer / RDS Proxy):** Đặt ở giữa để tái sử dụng kết nối, tránh hàng nghìn container làm quá tải Postgres.
+
+3. **Nút thắt 3 — Cache & GPS thời gian thực (1 container Redis):**
+   - RideEat dùng Redis cho cache menu, giỏ hàng, OTP quên mật khẩu và đặc biệt là `GEOADD` / `GEORADIUS` cập nhật GPS tài xế liên tục. Khi 10.000 người dùng + hàng nghìn tài xế gửi GPS mỗi 2–3 giây, 1 container Redis đơn lẻ sẽ bị nghẽn CPU đơn luồng hoặc đầy RAM.
+   - **Cách giải quyết:** Chuyển sang **Amazon ElastiCache (Redis Cluster)** để chia tải (sharding) key sang nhiều node Redis và có node dự phòng tự động.
+
+4. **Nút thắt 4 — Message Broker (1 container Kafka, 1 partition):**
+   - Hiện tại chỉ có 1 broker Kafka. Nếu topic như `order.created` hay `order.completed` chỉ có 1 partition và 1 consumer (`notification-service`), hàng nghìn sự kiện dồn vào sẽ phải **xếp hàng xử lý tuần tự**, dẫn đến gửi thông báo hoặc cộng tiền bị trễ.
+   - **Cách giải quyết:** Chuyển sang **Amazon MSK** (cụm nhiều Kafka Broker) và **chia nhiều Partition** cho mỗi topic (ví dụ `order.created` có 6 partition) → khi đó có thể bật **6 container `notification-service` trong cùng 1 Consumer Group** để xử lý song song 6 luồng cùng lúc.
+
+### 8.2. Giải thích rõ Amazon ECS, Amazon RDS, Amazon MSK & Amazon ElastiCache
+
+| Dịch vụ AWS | Tên đầy đủ & Định nghĩa dễ hiểu | Thay thế cho cái gì trong dự án hiện tại? | Tại sao lên Production phải dùng nó? |
+| --- | --- | --- | --- |
+| **Amazon ECS** | **Elastic Container Service** — Dịch vụ quản lý và chạy Docker container phân tán trên nhiều máy chủ (hoặc chạy serverless qua **AWS Fargate** không cần tự quản lý EC2). | Thay cho **Docker Compose** đang chạy 17 container trên 1 máy EC2. | • Tự chia container ra nhiều máy chủ thuộc nhiều Availability Zone.<br>• Container nào sập tự khởi động lại.<br>• Hỗ trợ **Auto Scaling**: đông khách tự nhân bản thêm container, vắng khách tự thu gọn để tiết kiệm chi phí. |
+| **Amazon RDS** | **Relational Database Service** — Dịch vụ **Database quan hệ được AWS vận hành sẵn** (hỗ trợ PostgreSQL, MySQL...). | Thay cho container **`rideeat-postgres`** tự cài trong Docker. | • AWS tự lo backup tự động hằng ngày, vá lỗi bảo mật, nâng cấp.<br>• Có **Multi-AZ**: node chính sập vì sự cố hạ tầng là tự chuyển sang node dự phòng trong ~1 phút, không mất dữ liệu.<br>• Tạo **Read Replica** dễ dàng để chia tải đọc. |
+| **Amazon MSK** | **Managed Streaming for Apache Kafka** — Dịch vụ **cụm Apache Kafka được AWS dựng và quản lý sẵn**. | Thay cho container **`rideeat-kafka`** đơn lẻ tự dựng bằng KRaft. | • Tự dựng cụm Kafka phân tán nhiều node + chia partition + giám sát disk ngoài thực tế rất dễ lỗi.<br>• MSK dựng sẵn cụm nhiều Broker ở nhiều vùng (Multi-AZ), tự nhân bản message chống mất sự kiện và dễ dàng mở rộng throughput khi lượng event tăng vọt. |
+| **Amazon ElastiCache** | Dịch vụ **Redis / Memcached được AWS quản lý sẵn**. | Thay cho container **`rideeat-redis`**. | • Hỗ trợ Redis Cluster (chia dữ liệu ra nhiều node) và Failover tự động khi node chính gặp sự cố. |
+
+### 8.3. Mẫu trả lời nhanh ~30 giây trước hội đồng
+
+> *"Thưa thầy, hiện tại nhóm em chạy cả 17 container trên 1 máy EC2 duy nhất để tối ưu chi phí demo, nên khi lên 10.000 người dùng đồng thời sẽ nghẽn ở 3 chỗ: CPU/RAM của các container backend đơn lẻ, giới hạn kết nối vào 1 instance Postgres, và throughput của 1 broker Kafka/Redis.*  
+> *Vì các microservice của nhóm đã tách **Stateless** và **Schema-per-Service** sẵn rồi nên khi mở rộng không cần sửa logic nghiệp vụ: (1) đưa các service lên **Amazon ECS** sau **Load Balancer** để auto-scale ngang nhiều bản sao; (2) tách database sang **Amazon RDS** có Read Replica và connection pool; (3) chuyển Redis sang **ElastiCache Cluster** và Kafka sang **Amazon MSK** tăng số partition để nhiều consumer đọc song song ạ."*

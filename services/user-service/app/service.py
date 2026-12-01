@@ -355,4 +355,41 @@ class UserApplicationService(BaseApplicationService[UserProfileRepository]):
             if changed:
                 await self._driver_repo.save(car_driver)
 
+        # Extra Demo Customers (customer2, customer3) & Extra Drivers (driver2=motorbike, driver3=car7)
+        for uid, pid, name, phone in [
+            ("demo-customer-002", "profile-customer-002", "Tran Thi Khach 2", "0901000009"),
+            ("demo-customer-003", "profile-customer-003", "Pham Minh Khach 3", "0901000010"),
+            ("demo-driver-003", "profile-driver-003", "Nguyen Hoang Nam (Xe May 2)", "0901000011"),
+            ("demo-driver-004", "profile-driver-004", "Vo Quoc Bao (O To 7 Cho)", "0901000012"),
+        ]:
+            if await self._profile_repo.get_by_user_id(uid) is None:
+                await self._profile_repo.save(
+                    UserProfile(
+                        id=pid,
+                        user_id=uid,
+                        full_name=name,
+                        phone=phone,
+                        avatar_url=f"https://api.dicebear.com/7.x/avataaars/svg?seed={uid}",
+                    )
+                )
+
+        for d_uid, d_pid, vtype, plate in [
+            ("demo-driver-003", "driver-profile-003", "motorbike", "59-C2 456.78"),
+            ("demo-driver-004", "driver-profile-004", "car7", "51G-999.88"),
+        ]:
+            drv = await self._driver_repo.get_by_user_id(d_uid)
+            if drv is None:
+                drv = DriverProfile(
+                    id=d_pid,
+                    user_id=d_uid,
+                    vehicle_type=vtype,
+                    license_plate=plate,
+                    license_image_url=f"https://storage.googleapis.com/rideeat-soa.appspot.com/licenses/{d_uid}.jpg",
+                    status="pending",
+                    is_online=False,
+                )
+                drv.approve()
+                drv.set_online(True)
+                await self._driver_repo.save(drv)
+
         return {"seeded": True}

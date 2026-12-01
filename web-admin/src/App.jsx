@@ -216,13 +216,49 @@ const FOOD_STATE_LABELS = {
   CANCELLED: 'Đã hủy'
 };
 
+const DEMO_CUSTOMER_ACCOUNTS = [
+  {
+    id: 'demo-customer-001',
+    role: 'CUSTOMER',
+    roleLabel: 'Khách hàng 1',
+    shortLabel: '👤 Khách 1',
+    icon: '👤',
+    name: 'Nguyễn Văn Khách',
+    email: 'customer@rideeat.vn',
+    defaultTab: 'HOME',
+    allowedTabs: ['HOME', 'RIDE', 'FOOD', 'CART', 'WALLET', 'PROMO', 'RATING']
+  },
+  {
+    id: 'demo-customer-002',
+    role: 'CUSTOMER',
+    roleLabel: 'Khách hàng 2',
+    shortLabel: '👤 Khách 2',
+    icon: '👤',
+    name: 'Trần Thị Khách 2',
+    email: 'customer2@rideeat.vn',
+    defaultTab: 'HOME',
+    allowedTabs: ['HOME', 'RIDE', 'FOOD', 'CART', 'WALLET', 'PROMO', 'RATING']
+  },
+  {
+    id: 'demo-customer-003',
+    role: 'CUSTOMER',
+    roleLabel: 'Khách hàng 3',
+    shortLabel: '👤 Khách 3',
+    icon: '👤',
+    name: 'Phạm Minh Khách 3',
+    email: 'customer3@rideeat.vn',
+    defaultTab: 'HOME',
+    allowedTabs: ['HOME', 'RIDE', 'FOOD', 'CART', 'WALLET', 'PROMO', 'RATING']
+  }
+];
+
 const DEMO_DRIVER_ACCOUNTS = [
   {
     id: 'demo-driver-001',
     role: 'DRIVER',
     roleLabel: 'Tài xế Xe máy (RideBike)',
-    shortLabel: 'Tài xế Xe máy',
-    capabilityHint: 'Cuốc Xe máy & Giao đồ ăn',
+    shortLabel: 'Xe máy 1',
+    capabilityHint: 'Xe máy & Giao đồ ăn',
     icon: '🛵',
     name: 'Trần Minh Tài (Xe Máy)',
     email: 'driver@rideeat.vn',
@@ -235,11 +271,28 @@ const DEMO_DRIVER_ACCOUNTS = [
     allowedTabs: ['PARTNER', 'WALLET']
   },
   {
+    id: 'demo-driver-003',
+    role: 'DRIVER',
+    roleLabel: 'Tài xế Xe máy 2 (RideBike)',
+    shortLabel: 'Xe máy 2 (driver2)',
+    capabilityHint: 'Xe máy & Giao đồ ăn',
+    icon: '🛵',
+    name: 'Nguyễn Hoàng Nam (Xe Máy 2)',
+    email: 'driver2@rideeat.vn',
+    vehicle: 'Yamaha NVX 155 (59-C2 456.78)',
+    licensePlate: '59-C2 456.78',
+    vehicleType: 'motorbike',
+    vehicleCategory: 'BIKE',
+    rating: 4.92,
+    defaultTab: 'PARTNER',
+    allowedTabs: ['PARTNER', 'WALLET']
+  },
+  {
     id: 'demo-driver-002',
     role: 'DRIVER',
     roleLabel: 'Tài xế Ô tô 4 chỗ (RideCar)',
-    shortLabel: 'Tài xế Xe hơi',
-    capabilityHint: 'Chỉ đón khách Ô tô • Không giao đồ ăn',
+    shortLabel: 'Xe hơi 4 chỗ',
+    capabilityHint: 'Chỉ đón Ô tô • Không giao đồ ăn',
     icon: '🚗',
     name: 'Lê Văn Hùng (Ô Tô 4 Chỗ)',
     email: 'drivercar@rideeat.vn',
@@ -248,6 +301,23 @@ const DEMO_DRIVER_ACCOUNTS = [
     vehicleType: 'car4',
     vehicleCategory: 'CAR',
     rating: 4.94,
+    defaultTab: 'PARTNER',
+    allowedTabs: ['PARTNER', 'WALLET']
+  },
+  {
+    id: 'demo-driver-004',
+    role: 'DRIVER',
+    roleLabel: 'Tài xế Ô tô 7 chỗ (RideCar)',
+    shortLabel: 'Xe hơi 7 chỗ (driver3)',
+    capabilityHint: 'Chỉ đón Ô tô • Không giao đồ ăn',
+    icon: '🚙',
+    name: 'Võ Quốc Bảo (Ô Tô 7 Chỗ)',
+    email: 'driver3@rideeat.vn',
+    vehicle: 'Mitsubishi Xpander (51G-999.88)',
+    licensePlate: '51G-999.88',
+    vehicleType: 'car7',
+    vehicleCategory: 'CAR',
+    rating: 4.95,
     defaultTab: 'PARTNER',
     allowedTabs: ['PARTNER', 'WALLET']
   }
@@ -659,6 +729,7 @@ export default function App() {
   const [restaurants, setRestaurants] = useState([]);
   const [selectedRestaurant, setSelectedRestaurant] = useState(null);
   const [foodSearchQuery, setFoodSearchQuery] = useState('');
+  const [foodMaxDistanceKm, setFoodMaxDistanceKm] = useState(null);
   const [foodSearchLoading, setFoodSearchLoading] = useState(false);
   const [cart, setCart] = useState([]);
   const [activeFoodOrder, setActiveFoodOrder] = useState(null);
@@ -1664,6 +1735,7 @@ export default function App() {
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     const emailLower = loginEmail.trim().toLowerCase();
+    const matchedCustomerAccount = DEMO_CUSTOMER_ACCOUNTS.find((c) => c.email.toLowerCase() === emailLower);
     const matchedDriverAccount = DEMO_DRIVER_ACCOUNTS.find((d) => d.email.toLowerCase() === emailLower);
     const matchedRestAccount = DEMO_RESTAURANT_ACCOUNTS.find((r) => r.email.toLowerCase() === emailLower);
 
@@ -1671,9 +1743,9 @@ export default function App() {
     if (matchedDriverAccount || emailLower.includes('driver')) matchedRole = 'DRIVER';
     else if (matchedRestAccount || emailLower.includes('restaurant')) matchedRole = 'RESTAURANT';
     else if (emailLower.includes('admin')) matchedRole = 'ADMIN';
-    else if (emailLower.includes('customer')) matchedRole = 'CUSTOMER';
+    else if (matchedCustomerAccount || emailLower.includes('customer')) matchedRole = 'CUSTOMER';
 
-    const preset = matchedDriverAccount || matchedRestAccount || DEMO_ACCOUNTS[matchedRole] || DEMO_ACCOUNTS.CUSTOMER;
+    const preset = matchedCustomerAccount || matchedDriverAccount || matchedRestAccount || DEMO_ACCOUNTS[matchedRole] || DEMO_ACCOUNTS.CUSTOMER;
 
     if (authMode === 'REGISTER') {
       const regRes = await apiRegistry.auth.register({
@@ -3188,13 +3260,18 @@ Quy tắc giao tiếp:
     });
   }, []);
 
-  // Load & Search Restaurants (supports live backend ?search=... inside Food Ordering)
+  // Load & Search Restaurants (supports live backend ?search=...&lat=...&lng=...&max_distance_km=...)
   useEffect(() => {
     let cancelled = false;
     setFoodSearchLoading(true);
+    const userPoint = locationsList.find((l) => l.id === pickupId) || locationsList[0];
     const timer = setTimeout(() => {
       apiRegistry.food
-        .getRestaurants(foodSearchQuery)
+        .getRestaurants(foodSearchQuery, {
+          lat: userPoint?.lat ?? 10.7726,
+          lng: userPoint?.lng ?? 106.698,
+          maxDistanceKm: foodMaxDistanceKm
+        })
         .then((res) => {
           if (cancelled) return;
           const list = Array.isArray(res?.restaurants) ? res.restaurants : [];
@@ -3219,7 +3296,7 @@ Quy tắc giao tiếp:
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [foodSearchQuery]);
+  }, [foodSearchQuery, foodMaxDistanceKm, pickupId]);
 
   useEffect(() => {
     const pickup = locationsList.find((l) => l.id === pickupId) || locationsList[0];
@@ -4502,6 +4579,7 @@ Quy tắc giao tiếp:
           selectedPresetRole={selectedPresetRole}
           handleSelectRolePreset={handleSelectRolePreset}
           DEMO_ACCOUNTS={DEMO_ACCOUNTS}
+          DEMO_CUSTOMER_ACCOUNTS={DEMO_CUSTOMER_ACCOUNTS}
           DEMO_DRIVER_ACCOUNTS={DEMO_DRIVER_ACCOUNTS}
           DEMO_RESTAURANT_ACCOUNTS={DEMO_RESTAURANT_ACCOUNTS}
           loginEmail={loginEmail}
@@ -5799,6 +5877,29 @@ Quy tắc giao tiếp:
               </span>
             </div>
 
+            {/* Bộ lọc bán kính khoảng cách (Haversine km từ vị trí của bạn) */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '12px', flexWrap: 'wrap' }}>
+              <span className="price-sub" style={{ fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <MapPin className="w-3.5 h-3.5 text-emerald-600" /> Bán kính:
+              </span>
+              {[
+                { val: null, label: 'Tất cả' },
+                { val: 2, label: '≤ 2 km' },
+                { val: 5, label: '≤ 5 km' },
+                { val: 10, label: '≤ 10 km' }
+              ].map((opt) => (
+                <button
+                  key={String(opt.val)}
+                  type="button"
+                  className={`chip-toggle ${foodMaxDistanceKm === opt.val ? 'active' : ''}`}
+                  onClick={() => setFoodMaxDistanceKm(opt.val)}
+                  style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
             {/* Uiverse Category Filter Chips */}
             <div className="uiv-category-scroll">
               {FOOD_CATEGORIES.map((cat) => (
@@ -5839,6 +5940,9 @@ Quy tắc giao tiếp:
                 >
                   <Store className="w-3.5 h-3.5" />
                   <span>{rest.name}</span>
+                  <span style={{ color: '#059669', fontSize: '0.74rem', fontWeight: 700 }}>
+                    • {rest.distanceKm ?? 1.5} km
+                  </span>
                   <span style={{ color: '#f59e0b', display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
                     <Star className="w-3 h-3 fill-amber-400 text-amber-400" /> {rest.rating}
                   </span>
@@ -5895,8 +5999,17 @@ Quy tắc giao tiếp:
             {/* Uiverse Dish Cards with Custom Semantic SVG Icons */}
             {restaurants.length === 0 && !foodSearchLoading && (
               <div className="info-box" style={{ textAlign: 'center', padding: '22px', marginBottom: '12px' }}>
-                <div style={{ fontWeight: 700, marginBottom: '6px' }}>Không tìm thấy quán ăn hoặc món phù hợp với "{foodSearchQuery}"</div>
-                <button type="button" className="btn-secondary" onClick={() => setFoodSearchQuery('')}>
+                <div style={{ fontWeight: 700, marginBottom: '6px' }}>
+                  Không tìm thấy quán ăn phù hợp{foodSearchQuery ? ` với "${foodSearchQuery}"` : ''}{foodMaxDistanceKm ? ` trong bán kính ≤ ${foodMaxDistanceKm} km` : ''}
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    setFoodSearchQuery('');
+                    setFoodMaxDistanceKm(null);
+                  }}
+                >
                   Hiển thị lại tất cả quán
                 </button>
               </div>

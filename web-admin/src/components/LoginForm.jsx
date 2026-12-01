@@ -31,6 +31,7 @@ const LoginForm = ({
   selectedPresetRole,
   handleSelectRolePreset,
   DEMO_ACCOUNTS,
+  DEMO_CUSTOMER_ACCOUNTS = [],
   DEMO_DRIVER_ACCOUNTS = [],
   DEMO_RESTAURANT_ACCOUNTS = [],
   loginEmail,
@@ -145,7 +146,42 @@ const LoginForm = ({
             })}
         </div>
 
-        {/* Sub-account quick selector when LOGIN with DRIVER (Bike vs Car) or RESTAURANT (4 stores) */}
+        {/* Sub-account quick selector when LOGIN with CUSTOMER (3), DRIVER (4), or RESTAURANT (4) */}
+        {authMode === 'LOGIN' && selectedPresetRole === 'CUSTOMER' && DEMO_CUSTOMER_ACCOUNTS.length > 1 && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', marginBottom: '12px' }}>
+            {DEMO_CUSTOMER_ACCOUNTS.map((cust) => {
+              const active = loginEmail.trim().toLowerCase() === cust.email.toLowerCase();
+              return (
+                <button
+                  key={cust.email}
+                  type="button"
+                  onClick={() => {
+                    setLoginEmail(cust.email);
+                    setLoginPassword('Password123!');
+                  }}
+                  style={{
+                    padding: '6px 6px',
+                    borderRadius: '10px',
+                    border: `1.5px solid ${active ? '#00b14f' : (isDark ? '#334155' : '#cbd5e1')}`,
+                    background: active ? (isDark ? 'rgba(0,177,79,0.2)' : '#ecfdf5') : 'transparent',
+                    color: active ? (isDark ? '#6ee7b7' : '#047857') : (isDark ? '#cbd5e1' : '#475569'),
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textAlign: 'center',
+                    lineHeight: 1.2
+                  }}
+                >
+                  <div>{cust.shortLabel}</div>
+                  <div style={{ fontSize: '0.62rem', fontWeight: 500, opacity: 0.85, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {cust.email.split('@')[0]}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {authMode === 'LOGIN' && selectedPresetRole === 'DRIVER' && DEMO_DRIVER_ACCOUNTS.length > 0 && (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', marginBottom: '12px' }}>
             {DEMO_DRIVER_ACCOUNTS.map((drv) => {

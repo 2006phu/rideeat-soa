@@ -77,7 +77,9 @@ class CurrentUser(BaseModel):
 
 DEMO_DRIVER_VEHICLE_TYPES: Dict[str, str] = {
     "demo-driver-001": "motorbike",
-    "demo-driver-002": "car_4",
+    "demo-driver-002": "car4",
+    "demo-driver-003": "motorbike",
+    "demo-driver-004": "car7",
 }
 
 

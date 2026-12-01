@@ -1636,23 +1636,51 @@ export class FoodApiService extends BaseApiClient {
     super('food-service:8004', '/api/food');
   }
 
-  async getRestaurants(search = '') {
+  async getRestaurants(search = '', { lat = null, lng = null, maxDistanceKm = null } = {}) {
     const cleanSearch = (search || '').trim();
-    const defaultCatalog = () => {
-      const q = cleanSearch.toLowerCase();
-      const filtered = q
-        ? SEED_RESTAURANT_CATALOG.filter(
-            (r) =>
-              r.name.toLowerCase().includes(q) ||
-              r.category.toLowerCase().includes(q) ||
-              r.address.toLowerCase().includes(q) ||
-              (r.menu || []).some((d) => d.name.toLowerCase().includes(q))
-          )
-        : SEED_RESTAURANT_CATALOG;
-      return { restaurants: filtered };
+    const haversineKm = (lat1, lng1, lat2, lng2) => {
+      const toRad = (v) => (v * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLng = toRad(lng2 - lng1);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+      return Math.round(6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 10) / 10;
     };
 
-    const query = cleanSearch ? `?search=${encodeURIComponent(cleanSearch)}` : '';
+    const defaultCatalog = () => {
+      const q = cleanSearch.toLowerCase();
+      let list = SEED_RESTAURANT_CATALOG.map((r) => ({
+        ...r,
+        distanceKm:
+          lat != null && lng != null && r.latitude != null && r.longitude != null
+            ? haversineKm(lat, lng, r.latitude, r.longitude)
+            : r.distanceKm
+      }));
+      if (q) {
+        list = list.filter(
+          (r) =>
+            r.name.toLowerCase().includes(q) ||
+            r.category.toLowerCase().includes(q) ||
+            r.address.toLowerCase().includes(q) ||
+            (r.menu || []).some((d) => d.name.toLowerCase().includes(q))
+        );
+      }
+      if (maxDistanceKm != null && lat != null && lng != null) {
+        list = list.filter((r) => (r.distanceKm ?? 999) <= maxDistanceKm);
+      }
+      if (lat != null && lng != null) {
+        list.sort((a, b) => (a.distanceKm ?? 999) - (b.distanceKm ?? 999));
+      }
+      return { restaurants: list };
+    };
+
+    const params = new URLSearchParams();
+    if (cleanSearch) params.set('search', cleanSearch);
+    if (lat != null && lng != null) {
+      params.set('lat', String(lat));
+      params.set('lng', String(lng));
+    }
+    if (maxDistanceKm != null) params.set('max_distance_km', String(maxDistanceKm));
+    const query = params.toString() ? `?${params.toString()}` : '';
     const res = await this.request(`/restaurants${query}`, { method: 'GET' }, defaultCatalog);
 
     if (res?._mode === 'LIVE_BACKEND' && Array.isArray(res.items)) {
@@ -1664,6 +1692,13 @@ export class FoodApiService extends BaseApiClient {
             const menuRes = await this.request(`/restaurants/${encodeURIComponent(r.id)}/menu`, { method: 'GET' }, () => ({ items: [] }));
             menuItems = Array.isArray(menuRes?.items) ? menuRes.items : [];
           } catch (_) {}
+
+          const computedDist =
+            typeof r.distance_km === 'number'
+              ? r.distance_km
+              : lat != null && lng != null && r.latitude != null && r.longitude != null
+                ? haversineKm(lat, lng, r.latitude, r.longitude)
+                : restSeed?.distanceKm || 1.5;
 
           return {
             id: r.id,
@@ -1677,7 +1712,7 @@ export class FoodApiService extends BaseApiClient {
             isOpen: r.is_open !== false,
             rating: r.rating || 4.8,
             prepTimeMinutes: restSeed?.prepTimeMinutes || 12,
-            distanceKm: restSeed?.distanceKm || 1.5,
+            distanceKm: computedDist,
             badge: restSeed?.badge || 'Đối tác RideEat ★',
             banner: r.banner_url || restSeed?.banner,
             menu:

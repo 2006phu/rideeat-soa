@@ -42,6 +42,7 @@ class RestaurantResponse(BaseModel):
     is_open: bool
     banner_url: Optional[str] = None
     rating: float
+    distance_km: Optional[float] = None
     created_at: datetime
     updated_at: datetime
 

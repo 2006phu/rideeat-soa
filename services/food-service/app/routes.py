@@ -65,15 +65,32 @@ async def list_restaurants(
     category: Optional[str] = Query(default=None),
     only_open: bool = Query(default=False),
     search: Optional[str] = Query(default=None),
+    lat: Optional[float] = Query(default=None, ge=-90.0, le=90.0),
+    lng: Optional[float] = Query(default=None, ge=-180.0, le=180.0),
+    max_distance_km: Optional[float] = Query(default=None, gt=0.0, le=100.0),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> List[RestaurantResponse]:
-    """List partner restaurants with optional category, search, and open status filters."""
+    """List partner restaurants with optional search, Haversine distance calculation, radius filter, and sorting."""
     restaurants = await service.list_restaurants(
         category=category,
         only_open=only_open,
         search=search,
     )
-    return [RestaurantResponse.model_validate(r) for r in restaurants]
+    from services.common.cache.redis_client import RedisManager
+
+    results: List[RestaurantResponse] = []
+    for r in restaurants:
+        dto = RestaurantResponse.model_validate(r)
+        if lat is not None and lng is not None:
+            dist = round(RedisManager.haversine_km(lat, lng, r.latitude, r.longitude), 1)
+            if max_distance_km is not None and dist > max_distance_km:
+                continue
+            dto.distance_km = dist
+        results.append(dto)
+
+    if lat is not None and lng is not None:
+        results.sort(key=lambda item: (item.distance_km if item.distance_km is not None else 9999.0, -item.rating))
+    return results
 
 
 @router.post(
