@@ -15,6 +15,27 @@ class RideEstimateRequest(BaseModel):
     vehicle_type: str = Field(default="motorbike")
     surge_multiplier: float = Field(default=1.0, ge=1.0, le=5.0)
     promo_code: Optional[str] = Field(default=None)
+    auto_weather: bool = Field(default=True)
+    is_raining: Optional[bool] = Field(default=None)
+
+
+class WeatherSnapshotResponse(BaseModel):
+    """Wide-area WeatherAPI snapshot cached in Redis (30-minute TTL)."""
+
+    is_raining: bool
+    weather_label: str
+    weather_multiplier: float
+    temp_c: Optional[float] = None
+    precip_mm: float = 0.0
+    humidity: Optional[int] = None
+    condition_text: str
+    condition_code: Optional[int] = None
+    location_name: str
+    zone_cell: str
+    cache_ttl_seconds: int = 1800
+    cached: bool = False
+    fetched_at: str
+    source: str
 
 
 class VehicleFareOption(BaseModel):
@@ -38,6 +59,7 @@ class RideEstimateResponse(BaseModel):
     surge_multiplier: float
     selected_vehicle: VehicleFareOption
     all_options: List[VehicleFareOption]
+    weather_info: Optional[WeatherSnapshotResponse] = None
 
 
 class CreateRideRequest(BaseModel):
@@ -54,6 +76,8 @@ class CreateRideRequest(BaseModel):
     promo_code: Optional[str] = Field(default=None)
     payment_method: str = Field(default="wallet")
     scheduled_at: Optional[datetime] = Field(default=None)
+    auto_weather: bool = Field(default=True)
+    is_raining: Optional[bool] = Field(default=None)
 
 
 class AcceptRideRequest(BaseModel):

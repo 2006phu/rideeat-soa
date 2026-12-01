@@ -154,6 +154,8 @@ services:
       - PROMO_SERVICE_URL=http://promo-service:8008
       - USER_SERVICE_URL=http://user-service:8002
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - WEATHER_API_KEY=${WEATHER_API_KEY:-}
+      - WEATHER_CACHE_TTL_SECONDS=${WEATHER_CACHE_TTL_SECONDS:-1800}
     depends_on:
       postgres:
         condition: service_healthy
@@ -185,6 +187,8 @@ services:
       - PROMO_SERVICE_URL=http://promo-service:8008
       - USER_SERVICE_URL=http://user-service:8002
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - WEATHER_API_KEY=${WEATHER_API_KEY:-}
+      - WEATHER_CACHE_TTL_SECONDS=${WEATHER_CACHE_TTL_SECONDS:-1800}
     depends_on:
       postgres:
         condition: service_healthy

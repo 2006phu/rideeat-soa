@@ -639,6 +639,8 @@ export default function App() {
   const [pickupId, setPickupId] = useState('ben-thanh');
   const [dropoffId, setDropoffId] = useState('landmark-81');
   const [weather, setWeather] = useState('CLEAR');
+  const [weatherMode, setWeatherMode] = useState('AUTO'); // 'AUTO' (WeatherAPI 30m cache) | 'RAIN' | 'CLEAR'
+  const [liveWeatherInfo, setLiveWeatherInfo] = useState(null);
   const [isPeakHour, setIsPeakHour] = useState(false);
   const [selectedVehicleCode, setSelectedVehicleCode] = useState('BIKE');
   const [routeInfo, setRouteInfo] = useState({ distance_km: 3.9, duration_minutes: 10, polyline: [] });
@@ -3537,6 +3539,27 @@ Quy tắc giao tiếp:
     };
   }, [foodSearchQuery, foodMaxDistanceKm, pickupId]);
 
+  const fetchAreaWeather = async (forceRefresh = false) => {
+    const pickup = locationsList.find((l) => l.id === pickupId) || locationsList[0];
+    try {
+      const info = await apiRegistry.ride.getAreaWeather(pickup?.lat ?? 10.7726, pickup?.lng ?? 106.698, forceRefresh);
+      if (info) {
+        setLiveWeatherInfo(info);
+        if (weatherMode === 'AUTO') {
+          setWeather(info.is_raining ? 'RAIN' : 'CLEAR');
+        }
+      }
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    fetchAreaWeather(false);
+    const timer = setInterval(() => {
+      fetchAreaWeather(false);
+    }, 30 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [pickupId, weatherMode, customLocations]);
+
   useEffect(() => {
     const pickup = locationsList.find((l) => l.id === pickupId) || locationsList[0];
     const dropoff = locationsList.find((l) => l.id === dropoffId) || locationsList[1];
@@ -3555,6 +3578,7 @@ Quy tắc giao tiếp:
           distanceKm: routeRes.distance_km,
           durationMinutes: routeRes.duration_minutes,
           weather,
+          autoWeather: weatherMode === 'AUTO',
           isPeakHour,
           includeInsurance: false,
           priorityDispatch: false,
@@ -3562,9 +3586,12 @@ Quy tắc giao tiếp:
         })
         .then((estRes) => {
           setFareEstimates(estRes.estimates || []);
+          if (estRes?.backendEstimate?.weather_info) {
+            setLiveWeatherInfo(estRes.backendEstimate.weather_info);
+          }
         });
     });
-  }, [pickupId, dropoffId, weather, isPeakHour, selectedVoucherCode, selectedVehicleCode, vouchers, customLocations]);
+  }, [pickupId, dropoffId, weather, weatherMode, isPeakHour, selectedVoucherCode, selectedVehicleCode, vouchers, customLocations]);
 
   const handleSwapLocations = () => {
     const temp = pickupId;
@@ -4176,6 +4203,9 @@ Quy tắc giao tiếp:
         dropoff,
         vehicleCode: currentVehicleEstimate.vehicleCode,
         fare: currentVehicleEstimate.finalFare,
+        weather,
+        autoWeather: weatherMode === 'AUTO',
+        surge_multiplier: isPeakHour ? 1.2 : 1.0,
         promo_code: selectedVoucherCode || null,
         paymentMethod,
         scheduled_at: scheduledAtIso
@@ -5598,15 +5628,36 @@ Quy tắc giao tiếp:
                   </div>
                 </div>
 
-                {/* TOGGLES: WEATHER & PEAK HOUR */}
-                <div className="toggle-row" style={{ marginTop: '0', marginBottom: '12px' }}>
+                {/* TOGGLES: WEATHER (REAL WEATHERAPI 30M CACHE + DEMO OVERRIDE) & PEAK HOUR */}
+                <div className="toggle-row" style={{ marginTop: '0', marginBottom: '8px' }}>
                   <button
                     type="button"
-                    className={`chip-toggle ${weather === 'RAIN' ? 'active' : ''}`}
-                    onClick={() => setWeather(weather === 'RAIN' ? 'CLEAR' : 'RAIN')}
+                    className={`chip-toggle ${weatherMode === 'AUTO' ? 'active' : ''}`}
+                    onClick={() => {
+                      setWeatherMode('AUTO');
+                      if (liveWeatherInfo) {
+                        setWeather(liveWeatherInfo.is_raining ? 'RAIN' : 'CLEAR');
+                      }
+                      fetchAreaWeather(false);
+                    }}
+                  >
+                    <span>🌦️ Thời tiết thực (30p)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip-toggle ${weatherMode === 'RAIN' ? 'active' : ''}`}
+                    onClick={() => {
+                      if (weatherMode === 'RAIN') {
+                        setWeatherMode('AUTO');
+                        setWeather(liveWeatherInfo?.is_raining ? 'RAIN' : 'CLEAR');
+                      } else {
+                        setWeatherMode('RAIN');
+                        setWeather('RAIN');
+                      }
+                    }}
                   >
                     <img src={iconRain3D} alt="Rain" style={{ width: 18, height: 18, objectFit: 'contain' }} />
-                    <span>Trời mưa (x1.25)</span>
+                    <span>Giả lập Mưa (x1.25)</span>
                   </button>
                   <button
                     type="button"
@@ -5617,6 +5668,54 @@ Quy tắc giao tiếp:
                     <span>Giờ cao điểm (x1.2)</span>
                   </button>
                 </div>
+
+                {liveWeatherInfo && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '6px 10px',
+                      borderRadius: '10px',
+                      marginBottom: '12px',
+                      fontSize: '0.76rem',
+                      fontWeight: 600,
+                      background: weather === 'RAIN'
+                        ? themeMode === 'dark' ? 'rgba(59, 130, 246, 0.16)' : '#eff6ff'
+                        : themeMode === 'dark' ? 'rgba(16, 185, 129, 0.12)' : '#f0fdf4',
+                      border: `1px solid ${weather === 'RAIN' ? '#93c5fd' : '#bbf7d0'}`,
+                      color: weather === 'RAIN'
+                        ? themeMode === 'dark' ? '#93c5fd' : '#1d4ed8'
+                        : themeMode === 'dark' ? '#6ee7b7' : '#166534'
+                    }}
+                  >
+                    <span>
+                      {weather === 'RAIN' ? '🌧️' : '🌤️'} WeatherAPI ({liveWeatherInfo.zone_cell || '~11 km'} • {liveWeatherInfo.cached ? 'Redis cache 30p' : 'Live 30p'}):{' '}
+                      <strong>
+                        {liveWeatherInfo.temp_c != null ? `${liveWeatherInfo.temp_c}°C • ` : ''}
+                        {liveWeatherInfo.condition_text}
+                      </strong>
+                      {weatherMode === 'RAIN' ? ' (Đang bật giả lập mưa x1.25)' : weather === 'RAIN' ? ' (Tự động x1.25)' : ' (Hệ số x1.0)'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => fetchAreaWeather(true)}
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontSize: '0.74rem',
+                        fontWeight: 700,
+                        color: 'inherit',
+                        whiteSpace: 'nowrap'
+                      }}
+                      title="Làm mới dữ liệu WeatherAPI ngay"
+                    >
+                      ↻ Làm mới
+                    </button>
+                  </div>
+                )}
 
                 {/* VOUCHER PICKER */}
                 <div className="form-group" style={{ marginBottom: '12px' }}>

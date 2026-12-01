@@ -45,6 +45,8 @@ class BaseServiceSettings(BaseSettings):
     NOMINATIM_BASE_URL: str = "https://nominatim.openstreetmap.org"
     OSRM_BASE_URL: str = "https://router.project-osrm.org"
     GEMINI_API_KEY: Optional[str] = None
+    WEATHER_API_KEY: Optional[str] = None
+    WEATHER_CACHE_TTL_SECONDS: int = 1800
 
     # OpenTelemetry
     OTEL_EXPORTER_OTLP_ENDPOINT: Optional[str] = None

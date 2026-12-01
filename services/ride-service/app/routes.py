@@ -20,6 +20,7 @@ from app.schemas import (
     StartRideRequest,
     UpdateCustomerLocationRequest,
     UpdateRideLocationRequest,
+    WeatherSnapshotResponse,
 )
 from app.service import RideApplicationService
 from services.common.exceptions import ForbiddenAccessException
@@ -56,7 +57,20 @@ def get_ride_service(
         promo_client=request.app.state.promo_client,
         ws_manager=request.app.state.ws_manager,
         ai_assistant=request.app.state.ai_assistant,
+        weather_service=getattr(request.app.state, "weather_service", None),
     )
+
+
+@router.get("/api/rides/weather", response_model=WeatherSnapshotResponse)
+async def get_area_weather(
+    lat: float = Query(default=10.7726, ge=-90.0, le=90.0),
+    lng: float = Query(default=106.6980, ge=-180.0, le=180.0),
+    force_refresh: bool = Query(default=False),
+    service: RideApplicationService = Depends(get_ride_service),
+) -> WeatherSnapshotResponse:
+    """Return wide-area WeatherAPI current weather cached for 30 minutes in Redis."""
+    snapshot = await service.get_area_weather(lat=lat, lng=lng, force_refresh=force_refresh)
+    return WeatherSnapshotResponse.model_validate(snapshot)
 
 
 @router.post("/api/rides/estimate", response_model=RideEstimateResponse)

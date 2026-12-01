@@ -11,7 +11,9 @@ from app.schemas import (
     RideEstimateRequest,
     RideEstimateResponse,
     VehicleFareOption,
+    WeatherSnapshotResponse,
 )
+from app.weather_service import WeatherAdvisoryService
 from app.websocket_manager import RideTrackingWebSocketManager
 from services.common.cache.redis_client import RedisManager
 from services.common.domain.base_service import BaseApplicationService
@@ -31,12 +33,52 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         promo_client: InterServiceHttpClient,
         ws_manager: RideTrackingWebSocketManager,
         ai_assistant: RideAIAssistant,
+        weather_service: Optional[WeatherAdvisoryService] = None,
     ) -> None:
         super().__init__(repository=repository, event_publisher=event_publisher)
         self._map_client = map_client
         self._promo_client = promo_client
         self._ws_manager = ws_manager
         self._ai_assistant = ai_assistant
+        self._weather_service = weather_service
+
+    async def get_area_weather(
+        self,
+        lat: float = 10.7726,
+        lng: float = 106.6980,
+        force_refresh: bool = False,
+    ) -> Dict[str, Any]:
+        """Retrieve wide-sector weather snapshot cached 30 minutes in Redis."""
+        if self._weather_service is None:
+            return WeatherAdvisoryService()._fallback_snapshot(round(lat, 1), round(lng, 1), reason="unavailable")
+        return await self._weather_service.get_area_weather(lat=lat, lng=lng, force_refresh=force_refresh)
+
+    async def _resolve_weather_and_surge(
+        self,
+        pickup_lat: float,
+        pickup_lng: float,
+        base_surge: float,
+        auto_weather: bool,
+        explicit_is_raining: Optional[bool],
+    ) -> Tuple[float, Optional[Dict[str, Any]]]:
+        """Resolve effective surge multiplier from base surge + real/manual weather condition."""
+        weather_info: Optional[Dict[str, Any]] = None
+        if self._weather_service is not None and (auto_weather or explicit_is_raining is not None):
+            weather_info = await self._weather_service.get_area_weather(pickup_lat, pickup_lng)
+
+        if explicit_is_raining is True:
+            is_rain = True
+        elif explicit_is_raining is False:
+            is_rain = False
+        elif auto_weather and weather_info is not None:
+            is_rain = bool(weather_info.get("is_raining"))
+        else:
+            is_rain = False
+
+        effective_surge = float(base_surge)
+        if is_rain:
+            effective_surge = min(5.0, round(effective_surge * WeatherAdvisoryService.RAIN_SURGE_MULTIPLIER, 2))
+        return effective_surge, weather_info
 
     async def _resolve_route_metrics(
         self,
@@ -110,24 +152,31 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         req: RideEstimateRequest,
         customer_id: Optional[str] = None,
     ) -> RideEstimateResponse:
-        """Compute route distance/duration and polymorphic vehicle fare options."""
+        """Compute route distance/duration, weather surge (30m Redis cache), and polymorphic vehicle fares."""
         distance_km, duration_minutes = await self._resolve_route_metrics(
             req.pickup_lat,
             req.pickup_lng,
             req.dropoff_lat,
             req.dropoff_lng,
         )
+        effective_surge, weather_info = await self._resolve_weather_and_surge(
+            pickup_lat=req.pickup_lat,
+            pickup_lng=req.pickup_lng,
+            base_surge=req.surge_multiplier,
+            auto_weather=req.auto_weather,
+            explicit_is_raining=req.is_raining,
+        )
         options: List[VehicleFareOption] = []
         selected_option: Optional[VehicleFareOption] = None
         requested_strategy = RidePricingFactory.create_strategy(
             req.vehicle_type,
-            surge_multiplier=req.surge_multiplier,
+            surge_multiplier=effective_surge,
         )
 
         for v_type in ("motorbike", "car_4", "car_7", "luxury"):
             strategy = RidePricingFactory.create_strategy(
                 v_type,
-                surge_multiplier=req.surge_multiplier,
+                surge_multiplier=effective_surge,
             )
             est_price = strategy.calculate_fare(distance_km, duration_minutes)
             discount = await self._resolve_promo_discount(req.promo_code, est_price, customer_id)
@@ -137,7 +186,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
                 base_fare=strategy.base_fare,
                 per_km_rate=strategy.per_km_rate,
                 per_minute_rate=strategy.per_minute_rate,
-                surge_multiplier=req.surge_multiplier,
+                surge_multiplier=effective_surge,
                 estimated_price=est_price,
                 discount_amount=discount,
                 final_price=final_price,
@@ -149,22 +198,30 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         return RideEstimateResponse(
             distance_km=distance_km,
             duration_minutes=duration_minutes,
-            surge_multiplier=req.surge_multiplier,
+            surge_multiplier=effective_surge,
             selected_vehicle=selected_option or options[0],
             all_options=options,
+            weather_info=WeatherSnapshotResponse.model_validate(weather_info) if weather_info else None,
         )
 
     async def create_ride(self, customer_id: str, req: CreateRideRequest) -> Ride:
-        """Book a new ride, calculate price via Strategy/Decorator, persist, and emit 'ride.created'."""
+        """Book a new ride, calculate price via Strategy/Decorator + weather, persist, and emit 'ride.created'."""
         distance_km, duration_minutes = await self._resolve_route_metrics(
             req.pickup_lat,
             req.pickup_lng,
             req.dropoff_lat,
             req.dropoff_lng,
         )
+        effective_surge, _ = await self._resolve_weather_and_surge(
+            pickup_lat=req.pickup_lat,
+            pickup_lng=req.pickup_lng,
+            base_surge=req.surge_multiplier,
+            auto_weather=req.auto_weather,
+            explicit_is_raining=req.is_raining,
+        )
         strategy = RidePricingFactory.create_strategy(
             req.vehicle_type,
-            surge_multiplier=req.surge_multiplier,
+            surge_multiplier=effective_surge,
         )
         estimated_price = strategy.calculate_fare(distance_km, duration_minutes)
         discount_amount = await self._resolve_promo_discount(

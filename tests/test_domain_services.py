@@ -393,6 +393,49 @@ class TestCoreDomainServices(unittest.IsolatedAsyncioTestCase):
         ride.start_ride(otp_code=ride.verification_otp)
         self.assertEqual(ride.status, ride_models.RideStatus.IN_PROGRESS.value)
 
+    async def test_11_weather_wide_cell_caching_and_rain_detection(self) -> None:
+        """Verifies wide (~11 km) weather grid cell rounding, 30-min Redis cache reuse, and rain detection."""
+        weather_mod = load_module("ride_weather", "services/ride-service/app/weather_service.py")
+        cache = RedisManager("redis://localhost:16379/0")  # uses resilient in-memory fallback
+
+        svc = weather_mod.WeatherAdvisoryService(
+            api_key="dummy-key",
+            cache_provider=cache,
+            cache_ttl_seconds=1800,
+            grid_precision=1,
+        )
+        # Verify nearby points map onto same ~11 km wide cell
+        self.assertEqual(svc._cell_coords(10.7726, 106.6980), (10.8, 106.7))
+        self.assertEqual(svc._cell_coords(10.7952, 106.7218), (10.8, 106.7))
+        self.assertTrue(svc._is_rain_condition(0.5, 1003, "Partly cloudy"))
+        self.assertTrue(svc._is_rain_condition(0.0, 1183, "Light rain"))
+        self.assertFalse(svc._is_rain_condition(0.0, 1006, "Có mây"))
+
+        # Seed cache for cell (10.8, 106.7) and confirm different coordinates in same wide zone reuse cache
+        cached_payload = {
+            "is_raining": True,
+            "weather_label": "RAIN",
+            "weather_multiplier": 1.25,
+            "temp_c": 27.0,
+            "precip_mm": 1.8,
+            "humidity": 88,
+            "condition_text": "Mưa vừa",
+            "condition_code": 1189,
+            "location_name": "TP. Hồ Chí Minh",
+            "zone_cell": "10.8,106.7 (~11 km)",
+            "cache_ttl_seconds": 1800,
+            "cached": False,
+            "fetched_at": "2026-12-01T03:00:00+00:00",
+            "source": "weatherapi-live",
+        }
+        await cache.set_json(svc._cache_key(10.8, 106.7), cached_payload, ttl_seconds=1800)
+
+        snap = await svc.get_area_weather(10.7952, 106.7218)
+        self.assertTrue(snap["cached"])
+        self.assertTrue(snap["is_raining"])
+        self.assertEqual(snap["weather_multiplier"], 1.25)
+        self.assertEqual(snap["cache_ttl_seconds"], 1800)
+
 
 if __name__ == "__main__":
     unittest.main()

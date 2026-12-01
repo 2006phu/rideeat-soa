@@ -18,7 +18,9 @@ from sqlalchemy import text
 from app.ai_assistant import RideAIAssistant
 from app.models import Ride, RideMessage  # noqa: F401 - register ORM metadata
 from app.routes import router as ride_router
+from app.weather_service import WeatherAdvisoryService
 from app.websocket_manager import RideTrackingWebSocketManager
+from services.common.cache.redis_client import RedisManager
 from services.common.config import BaseServiceSettings
 from services.common.db.base import DatabaseManager
 from services.common.exceptions import register_exception_handlers
@@ -73,6 +75,14 @@ async def lifespan(app: FastAPI):
     )
     ws_manager = RideTrackingWebSocketManager()
     ai_assistant = RideAIAssistant(gemini_api_key=settings.GEMINI_API_KEY)
+    redis_manager = RedisManager(settings.REDIS_URL)
+    await redis_manager.connect()
+    weather_service = WeatherAdvisoryService(
+        api_key=settings.WEATHER_API_KEY,
+        cache_provider=redis_manager,
+        cache_ttl_seconds=settings.WEATHER_CACHE_TTL_SECONDS,
+        grid_precision=1,
+    )
 
     app.state.settings = settings
     app.state.db_manager = db_manager
@@ -81,9 +91,12 @@ async def lifespan(app: FastAPI):
     app.state.promo_client = promo_client
     app.state.ws_manager = ws_manager
     app.state.ai_assistant = ai_assistant
+    app.state.redis_manager = redis_manager
+    app.state.weather_service = weather_service
 
     yield
 
+    await redis_manager.close()
     await event_bus.stop()
     await db_manager.dispose()
 

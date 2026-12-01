@@ -1230,12 +1230,39 @@ export class RideApiService extends BaseApiClient {
     super('ride-service:8003', '/api/rides');
   }
 
+  async getAreaWeather(lat = 10.7726, lng = 106.698, forceRefresh = false) {
+    const params = new URLSearchParams({
+      lat: String(lat ?? 10.7726),
+      lng: String(lng ?? 106.698),
+      force_refresh: forceRefresh ? 'true' : 'false'
+    });
+    return this.request(
+      `/weather?${params.toString()}`,
+      { method: 'GET' },
+      () => ({
+        is_raining: false,
+        weather_label: 'CLEAR',
+        weather_multiplier: 1.0,
+        temp_c: 30,
+        precip_mm: 0.0,
+        humidity: 70,
+        condition_text: 'Mặc định offline',
+        location_name: 'TP. Hồ Chí Minh',
+        zone_cell: '10.8,106.7 (~11 km)',
+        cache_ttl_seconds: 1800,
+        cached: false,
+        source: 'offline-fallback'
+      })
+    );
+  }
+
   async estimatePolymorphicFare({
     pickup,
     dropoff,
     distanceKm,
     durationMinutes,
     weather = 'CLEAR',
+    autoWeather = false,
     isPeakHour = false,
     includeInsurance = true,
     priorityDispatch = false,
@@ -1300,7 +1327,8 @@ export class RideApiService extends BaseApiClient {
           dropoff_lng: dropoff?.lng ?? 106.7218,
           vehicle_type: 'BIKE',
           weather: weather === 'RAIN' ? 'RAINY' : 'CLEAR',
-          is_raining: weather === 'RAIN',
+          auto_weather: Boolean(autoWeather),
+          is_raining: autoWeather ? null : weather === 'RAIN',
           surge_multiplier: isPeakHour ? 1.2 : 1.0,
           has_insurance: Boolean(includeInsurance),
           is_priority: Boolean(priorityDispatch),
@@ -1328,6 +1356,7 @@ export class RideApiService extends BaseApiClient {
       dropoff_lng: bookingPayload.dropoff_lng ?? bookingPayload.dropoff?.lng ?? 106.7218,
       vehicle_type: bookingPayload.vehicle_type || bookingPayload.vehicleCode || 'BIKE',
       weather: bookingPayload.weather === 'RAIN' ? 'RAINY' : bookingPayload.weather || 'CLEAR',
+      auto_weather: Boolean(bookingPayload.autoWeather),
       is_raining: bookingPayload.weather === 'RAIN',
       surge_multiplier: bookingPayload.surge_multiplier || 1.0,
       has_insurance: Boolean(bookingPayload.has_insurance ?? bookingPayload.includeInsurance),
