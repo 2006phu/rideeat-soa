@@ -281,6 +281,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         self,
         ride: Ride,
         excluded_driver_ids: Optional[Set[str]] = None,
+        previous_driver_id: Optional[str] = None,
     ) -> Ride:
         """Select optimal online driver via DriverAutoDispatcher and assign atomically."""
         if self._auto_dispatcher is None:
@@ -303,8 +304,10 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         if selection is None:
             return ride
 
-        previous_driver_id = ride.driver_id
-        was_handover = bool(ride.handover_requested and ride.status == RideStatus.ACCEPTED.value)
+        prev_drv = previous_driver_id or ride.driver_id
+        was_reassigned = bool(prev_drv) or bool(
+            ride.handover_requested and ride.status == RideStatus.ACCEPTED.value
+        )
 
         ride.accept(
             driver_id=selection.driver_id,
@@ -319,7 +322,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             "ride_id": saved.id,
             "customer_id": saved.customer_id,
             "driver_id": saved.driver_id,
-            "previous_driver_id": previous_driver_id if was_handover else None,
+            "previous_driver_id": prev_drv if was_reassigned else None,
             "status": saved.status,
             "scheduled_at": saved.scheduled_at.isoformat() if saved.scheduled_at else None,
             "handover_requested": saved.handover_requested,
@@ -336,7 +339,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             source_service="ride-service",
             payload=event_payload,
         )
-        if was_handover:
+        if was_reassigned:
             await self._ws_manager.broadcast_to_ride(
                 ride_id=saved.id,
                 payload={"event": "ride.driver_reassigned", "ride": event_payload},
@@ -347,9 +350,14 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         )
         return saved
 
-    async def get_ride(self, ride_id: str) -> Ride:
-        """Retrieve a ride by ID or raise EntityNotFoundException."""
-        return await self._repository.get_by_id_or_raise(ride_id)
+    async def get_ride(self, ride_id: str, retry_auto_dispatch: bool = False) -> Ride:
+        """Retrieve a ride by ID; optionally retry auto-dispatch if waiting after a driver rejection."""
+        ride = await self._repository.get_by_id_or_raise(ride_id)
+        if retry_auto_dispatch and ride.status == RideStatus.SEARCHING.value and self._auto_dispatcher is not None:
+            rejected = await self._auto_dispatcher.get_rejected_drivers(f"ride:{ride.id}")
+            if rejected:
+                ride = await self._auto_assign_ride_driver(ride, excluded_driver_ids=rejected)
+        return ride
 
     async def list_rides_for_user(
         self,
@@ -475,7 +483,12 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             payload={"event": "ride.handover_requested", "ride": event_payload},
         )
         if self._auto_dispatcher is not None and old_driver_id:
-            saved = await self._auto_assign_ride_driver(saved, excluded_driver_ids={old_driver_id})
+            excluded = await self._auto_dispatcher.record_rejection(f"ride:{saved.id}", old_driver_id)
+            saved = await self._auto_assign_ride_driver(
+                saved,
+                excluded_driver_ids=excluded,
+                previous_driver_id=old_driver_id,
+            )
         return saved
 
     async def cancel_driver_handover(self, ride_id: str) -> Ride:
@@ -585,6 +598,48 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             ride_id=saved.id,
             payload={"event": "ride.completed", "ride": event_payload},
         )
+        return saved
+
+    async def reject_and_reassign_driver(
+        self,
+        ride_id: str,
+        rejecting_driver_id: str,
+        reason: str = "Tài xế từ chối chuyến",
+    ) -> Ride:
+        """Release the rejecting driver without cancelling the customer booking and auto-assign next best driver."""
+        ride = await self._repository.get_by_id_or_raise(ride_id)
+        excluded: Set[str] = {rejecting_driver_id} if rejecting_driver_id else set()
+        if self._auto_dispatcher is not None and rejecting_driver_id:
+            excluded = await self._auto_dispatcher.record_rejection(f"ride:{ride.id}", rejecting_driver_id)
+
+        ride.release_driver_for_reassign()
+        saved = await self._repository.save(ride)
+
+        searching_payload = {
+            "ride_id": saved.id,
+            "customer_id": saved.customer_id,
+            "driver_id": None,
+            "previous_driver_id": rejecting_driver_id,
+            "reason": reason,
+            "status": saved.status,
+            "assignment_reason": saved.assignment_reason,
+        }
+        await self.publish_domain_event(
+            topic="ride.driver_rejected",
+            source_service="ride-service",
+            payload=searching_payload,
+        )
+        await self._ws_manager.broadcast_to_ride(
+            ride_id=saved.id,
+            payload={"event": "ride.searching", "ride": searching_payload},
+        )
+
+        if self._auto_dispatcher is not None:
+            saved = await self._auto_assign_ride_driver(
+                saved,
+                excluded_driver_ids=excluded,
+                previous_driver_id=rejecting_driver_id,
+            )
         return saved
 
     async def cancel_ride(self, ride_id: str, reason: str) -> Ride:

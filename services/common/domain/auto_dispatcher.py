@@ -89,6 +89,35 @@ class DriverAutoDispatcher:
         )
         return round(total, 4)
 
+    async def record_rejection(
+        self,
+        entity_key: str,
+        driver_id: str,
+        ttl_seconds: int = 900,
+    ) -> Set[str]:
+        """Record a driver who rejected/released an assignment so consecutive re-dispatch skips them."""
+        clean_id = (driver_id or "").strip()
+        rejected: Set[str] = {clean_id} if clean_id else set()
+        if self._cache is None or not entity_key:
+            return rejected
+        cache_key = f"rideeat:dispatch:rejected:{entity_key}"
+        existing = await self._cache.get_json(cache_key)
+        if isinstance(existing, list):
+            rejected.update(str(item) for item in existing if item)
+        await self._cache.set_json(cache_key, sorted(rejected), ttl_seconds=ttl_seconds)
+        if clean_id and hasattr(self._cache, "delete"):
+            await self._cache.delete(f"rideeat:dispatch:lock:{clean_id}")
+        return rejected
+
+    async def get_rejected_drivers(self, entity_key: str) -> Set[str]:
+        """Return driver IDs that previously rejected this ride or food order."""
+        if self._cache is None or not entity_key:
+            return set()
+        existing = await self._cache.get_json(f"rideeat:dispatch:rejected:{entity_key}")
+        if isinstance(existing, list):
+            return {str(item) for item in existing if item}
+        return set()
+
     async def _fetch_driver_rating(self, driver_id: str) -> float:
         cache_key = f"rideeat:dispatch:rating:{driver_id}"
         if self._cache is not None:

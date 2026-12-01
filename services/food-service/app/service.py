@@ -442,48 +442,70 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
 
         # Auto-assign best motorbike driver around restaurant location
         if getattr(req, "auto_dispatch", True) and self._auto_dispatcher is not None:
-            busy_ids: Set[str] = set()
-            trip_counts: Dict[str, int] = {}
-            if hasattr(self._repository, "list_busy_driver_ids"):
-                busy_ids = await self._repository.list_busy_driver_ids()
-            if hasattr(self._repository, "count_recent_deliveries_by_driver"):
-                trip_counts = await self._repository.count_recent_deliveries_by_driver()
+            saved = await self._auto_assign_food_driver(saved, restaurant=restaurant)
+        return saved
 
-            selection = await self._auto_dispatcher.select_best_driver(
-                origin_lat=restaurant.latitude,
-                origin_lng=restaurant.longitude,
-                required_vehicle_types=["motorbike"],
-                busy_driver_ids=busy_ids,
-                driver_trip_counts=trip_counts,
+    async def _auto_assign_food_driver(
+        self,
+        order: FoodOrder,
+        restaurant: Optional[Restaurant] = None,
+        excluded_driver_ids: Optional[Set[str]] = None,
+        previous_driver_id: Optional[str] = None,
+    ) -> FoodOrder:
+        """Select optimal motorbike driver near the restaurant and assign without cancelling order."""
+        if self._auto_dispatcher is None:
+            return order
+        if restaurant is None:
+            restaurant = await self._restaurant_repo.get_by_id(order.restaurant_id)
+        if restaurant is None:
+            return order
+
+        busy_ids: Set[str] = set()
+        trip_counts: Dict[str, int] = {}
+        if hasattr(self._repository, "list_busy_driver_ids"):
+            busy_ids = await self._repository.list_busy_driver_ids()
+        if hasattr(self._repository, "count_recent_deliveries_by_driver"):
+            trip_counts = await self._repository.count_recent_deliveries_by_driver()
+
+        selection = await self._auto_dispatcher.select_best_driver(
+            origin_lat=restaurant.latitude,
+            origin_lng=restaurant.longitude,
+            required_vehicle_types=["motorbike"],
+            busy_driver_ids=busy_ids,
+            excluded_driver_ids=excluded_driver_ids,
+            driver_trip_counts=trip_counts,
+        )
+        if selection is None:
+            return order
+
+        order.assign_auto_driver(driver_id=selection.driver_id)
+        order.assignment_score = selection.score
+        order.assignment_reason = selection.reason
+        saved = await self._repository.save(order)
+
+        payload = {
+            "order_id": saved.id,
+            "customer_id": saved.customer_id,
+            "driver_id": saved.driver_id,
+            "previous_driver_id": previous_driver_id,
+            "status": saved.status,
+            "assignment_score": saved.assignment_score,
+            "assignment_reason": saved.assignment_reason,
+        }
+        await self.publish_domain_event(
+            topic="order.driver_assigned",
+            source_service="food-service",
+            payload=payload,
+        )
+        if previous_driver_id:
+            await self._ws_manager.broadcast_to_order(
+                order_id=saved.id,
+                payload={"event": "order.driver_reassigned", **payload},
             )
-            if selection is not None:
-                saved.assign_driver(driver_id=selection.driver_id)
-                saved.assignment_score = selection.score
-                saved.assignment_reason = selection.reason
-                saved = await self._repository.save(saved)
-                await self.publish_domain_event(
-                    topic="order.driver_assigned",
-                    source_service="food-service",
-                    payload={
-                        "order_id": saved.id,
-                        "customer_id": saved.customer_id,
-                        "driver_id": saved.driver_id,
-                        "status": saved.status,
-                        "assignment_score": saved.assignment_score,
-                        "assignment_reason": saved.assignment_reason,
-                    },
-                )
-                await self._ws_manager.broadcast_to_order(
-                    order_id=saved.id,
-                    payload={
-                        "event": "order.driver_assigned",
-                        "order_id": saved.id,
-                        "driver_id": saved.driver_id,
-                        "status": saved.status,
-                        "assignment_score": saved.assignment_score,
-                        "assignment_reason": saved.assignment_reason,
-                    },
-                )
+        await self._ws_manager.broadcast_to_order(
+            order_id=saved.id,
+            payload={"event": "order.driver_assigned", **payload},
+        )
         return saved
 
     async def auto_cancel_expired_orders(self, max_age_minutes: int = ORDER_AUTO_CANCEL_MINUTES) -> List[FoodOrder]:
@@ -495,9 +517,24 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
             max_age_minutes=max_age_minutes,
         )
 
-    async def get_order(self, order_id: str) -> FoodOrder:
+    async def get_order(self, order_id: str, retry_auto_dispatch: bool = False) -> FoodOrder:
         await self.auto_cancel_expired_orders()
-        return await self._repository.get_by_id_or_raise(order_id)
+        order = await self._repository.get_by_id_or_raise(order_id)
+        if (
+            retry_auto_dispatch
+            and not order.driver_id
+            and order.status
+            in (
+                FoodOrderStatus.PENDING.value,
+                FoodOrderStatus.CONFIRMED.value,
+                FoodOrderStatus.PREPARING.value,
+            )
+            and self._auto_dispatcher is not None
+        ):
+            rejected = await self._auto_dispatcher.get_rejected_drivers(f"food:{order.id}")
+            if rejected:
+                order = await self._auto_assign_food_driver(order, excluded_driver_ids=rejected)
+        return order
 
     async def list_orders_for_user(
         self,
@@ -635,6 +672,49 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
             order_id=saved.id,
             payload={"event": "order.completed", "order": event_payload},
         )
+        return saved
+
+    async def reject_and_reassign_driver(
+        self,
+        order_id: str,
+        rejecting_driver_id: str,
+        reason: str = "Tài xế từ chối giao đơn",
+    ) -> FoodOrder:
+        """Release the rejecting shipper without cancelling the customer order and auto-assign next best motorbike."""
+        order = await self._repository.get_by_id_or_raise(order_id)
+        excluded: Set[str] = {rejecting_driver_id} if rejecting_driver_id else set()
+        if self._auto_dispatcher is not None and rejecting_driver_id:
+            excluded = await self._auto_dispatcher.record_rejection(f"food:{order.id}", rejecting_driver_id)
+
+        order.release_driver_for_reassign()
+        saved = await self._repository.save(order)
+
+        payload = {
+            "order_id": saved.id,
+            "customer_id": saved.customer_id,
+            "restaurant_id": saved.restaurant_id,
+            "previous_driver_id": rejecting_driver_id,
+            "driver_id": None,
+            "reason": reason,
+            "status": saved.status,
+            "assignment_reason": saved.assignment_reason,
+        }
+        await self.publish_domain_event(
+            topic="order.driver_rejected",
+            source_service="food-service",
+            payload=payload,
+        )
+        await self._ws_manager.broadcast_to_order(
+            order_id=saved.id,
+            payload={"event": "order.driver_searching", **payload},
+        )
+
+        if self._auto_dispatcher is not None:
+            saved = await self._auto_assign_food_driver(
+                saved,
+                excluded_driver_ids=excluded,
+                previous_driver_id=rejecting_driver_id,
+            )
         return saved
 
     async def cancel_order(self, order_id: str, reason: str, by_customer: bool = False) -> FoodOrder:

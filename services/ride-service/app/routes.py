@@ -201,7 +201,7 @@ async def get_ride_by_id(
     service: RideApplicationService = Depends(get_ride_service),
 ) -> RideResponse:
     """Retrieve details of a specific ride by ID."""
-    ride = await service.get_ride(ride_id)
+    ride = await service.get_ride(ride_id, retry_auto_dispatch=True)
     return RideResponse.model_validate(ride)
 
 
@@ -343,7 +343,7 @@ async def cancel_ride(
     current_user: CurrentUser = Depends(get_current_user),
     service: RideApplicationService = Depends(get_ride_service),
 ) -> RideResponse:
-    """Cancel a ride, or for accepted scheduled rides by a driver, request handover to wait for another driver."""
+    """Cancel a ride (customer/admin) or trigger handover/auto-reassign when cancelled by assigned driver."""
     existing = await service.get_ride(ride_id)
     if (
         current_user.role != UserRole.ADMIN
@@ -355,11 +355,17 @@ async def cancel_ride(
 
     if (
         current_user.role == UserRole.DRIVER
-        and existing.scheduled_at is not None
         and existing.status == RideStatus.ACCEPTED.value
         and existing.driver_id == current_user.uid
     ):
-        ride = await service.request_driver_handover(ride_id=ride_id, reason=reason)
+        if existing.scheduled_at is not None:
+            ride = await service.request_driver_handover(ride_id=ride_id, reason=reason)
+        else:
+            ride = await service.reject_and_reassign_driver(
+                ride_id=ride_id,
+                rejecting_driver_id=current_user.uid,
+                reason=reason,
+            )
         return RideResponse.model_validate(ride)
 
     ride = await service.cancel_ride(ride_id=ride_id, reason=reason)

@@ -194,6 +194,24 @@ class Ride(BaseORMModel, TimestampMixin):
         self.handover_requested = False
         self.handover_reason = None
 
+    def release_driver_for_reassign(self) -> None:
+        """Release an assigned driver before pickup so the dispatcher can assign the next driver."""
+        if self.status != RideStatus.ACCEPTED.value:
+            raise InvalidStateTransitionException(
+                entity_name="Ride",
+                current_state=self.status,
+                target_state=RideStatus.SEARCHING.value,
+            )
+        self.driver_id = None
+        self.status = RideStatus.SEARCHING.value
+        self.arrived_at = None
+        self.handover_requested = False
+        self.handover_reason = None
+        self.current_lat = None
+        self.current_lng = None
+        self.assignment_score = None
+        self.assignment_reason = "Tài xế từ chối • Đang chuyển tài xế tối ưu kế tiếp..."
+
     def update_live_location(self, latitude: float, longitude: float) -> None:
         """Update live GPS coordinates when ride is accepted or in progress."""
         if self.status not in (RideStatus.ACCEPTED.value, RideStatus.IN_PROGRESS.value):

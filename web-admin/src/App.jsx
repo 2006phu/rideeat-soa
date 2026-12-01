@@ -1327,7 +1327,7 @@ export default function App() {
     }
   };
 
-  // Driver Requests Cancel / Handover on Accepted Ride
+  // Driver Requests Cancel / Reject / Handover on Accepted Ride
   const handleDriverCancelActiveRide = async () => {
     if (!activeRide) return;
     const isScheduled = Boolean(activeRide.scheduledAt);
@@ -1335,9 +1335,16 @@ export default function App() {
       try {
         const res = await apiRegistry.ride.cancelRide(
           activeRide.ride_id,
-          isScheduled ? 'Tài xế bận, xin nhượng chuyến đặt lịch' : 'Cancelled by driver'
+          isScheduled ? 'Tài xế bận, xin nhượng chuyến đặt lịch' : 'Tài xế từ chối chuyến'
         );
         if (res?.handover_requested || isScheduled) {
+          if (res?.driver_id && res.driver_id !== currentUser?.id && !res?.handover_requested) {
+            setActiveRide(null);
+            setRideStage('IDLE');
+            setOtpVerifyMessage('');
+            alert(`🔄 Đã tự động chuyển chuyến đặt lịch sang tài xế tối ưu khác (${res.driver_id}).`);
+            return;
+          }
           setActiveRide((prev) =>
             prev
               ? {
@@ -1350,8 +1357,17 @@ export default function App() {
           setOtpVerifyMessage('⏳ Đã gửi yêu cầu hủy lịch: cần chờ tài xế khác nhận thay chuyến này thì bạn mới được hủy!');
           return;
         }
+        setActiveRide(null);
+        setRideStage('IDLE');
+        setOtpVerifyMessage('');
+        if (res?.driver_id && res.driver_id !== currentUser?.id) {
+          alert(`🔄 Đã chuyển cuốc xe tự động sang tài xế tối ưu kế tiếp (${res.driver_id}).`);
+        } else if (String(res?.status || '').toLowerCase() === 'searching') {
+          alert('🔄 Đã trả chuyến về hàng đợi tự động tìm tài xế kế tiếp cho khách (không hủy đơn của khách).');
+        }
+        return;
       } catch (err) {
-        alert(`⚠️ Không thể hủy chuyến: ${err?.message || 'Vui lòng thử lại.'}`);
+        alert(`⚠️ Không thể từ chối/chuyển chuyến: ${err?.message || 'Vui lòng thử lại.'}`);
         return;
       }
     } else if (isScheduled) {
@@ -1557,6 +1573,28 @@ export default function App() {
       nextStatus: 'DELIVERING',
       shipper: order.driver
     });
+  };
+
+  const handleDriverRejectFoodDelivery = async () => {
+    if (!activeFoodDelivery) return;
+    const order = activeFoodDelivery;
+    if (order.fromBackend || !isSimulationMode) {
+      try {
+        const res = await apiRegistry.food.cancelOrder(order.orderId, 'Tài xế từ chối đơn giao đồ ăn');
+        if (res?.driver_id && res.driver_id !== currentUser?.id) {
+          alert(`🔄 Đã chuyển đơn giao đồ ăn tự động sang tài xế kế tiếp (${res.driver_id}).`);
+        } else {
+          alert('🔄 Đã trả đơn về hàng đợi tìm tài xế kế tiếp (quán vẫn giữ đơn cho khách).');
+        }
+      } catch (err) {
+        alert(`⚠️ Không thể từ chối đơn giao đồ ăn: ${err?.message || 'Vui lòng thử lại.'}`);
+        return;
+      }
+    }
+    if (order.orderId) {
+      declinedFoodIdsRef.current.add(order.orderId);
+    }
+    setActiveFoodDelivery(null);
   };
 
   const handleCompleteFoodDelivery = async () => {
@@ -3077,13 +3115,14 @@ Quy tắc giao tiếp:
           const shipper = res.driver_id
             ? matchedDrv
               ? { id: matchedDrv.id, name: matchedDrv.name, plate: matchedDrv.licensePlate }
-              : curr.shipper || { name: `Tài xế (${res.driver_id.slice(0, 8)})`, plate: '59-X3 888.99' }
-            : curr.shipper;
+              : { id: res.driver_id, name: `Tài xế (${res.driver_id.slice(0, 8)})`, plate: '59-X3 888.99' }
+            : null;
+          const nextReason = res.assignment_reason ?? null;
           if (
             curr.state === mapped &&
             curr.backendStatus === backendSt &&
-            Boolean(shipper) === Boolean(curr.shipper) &&
-            curr.assignmentReason === (res.assignment_reason || curr.assignmentReason) &&
+            (shipper?.id || null) === (curr.shipper?.id || null) &&
+            (curr.assignmentReason || null) === nextReason &&
             !res.cancel_reason
           ) {
             return curr;
@@ -3094,8 +3133,8 @@ Quy tắc giao tiếp:
             status: mapped,
             backendStatus: backendSt,
             shipper,
-            assignmentScore: res.assignment_score ?? curr.assignmentScore,
-            assignmentReason: res.assignment_reason || curr.assignmentReason,
+            assignmentScore: res.assignment_score ?? null,
+            assignmentReason: nextReason,
             cancelReason: res.cancel_reason || curr.cancelReason
           };
         });
@@ -3137,6 +3176,10 @@ Quy tắc giao tiếp:
             : s === 'preparing'
             ? 'READY'
             : 'WAITING_KITCHEN';
+        if (res.driver_id !== currentUser?.id) {
+          setActiveFoodDelivery(null);
+          return;
+        }
         setActiveFoodDelivery((curr) => {
           if (!curr || curr.orderId !== activeFoodDelivery.orderId) return curr;
           if (curr.state === mappedDriverState && curr.backendStatus === s) return curr;
@@ -3282,10 +3325,14 @@ Quy tắc giao tiếp:
       let becameInProgress = false;
       let becameCompleted = false;
 
-      if (st === 'accepted' && (currentTarget.stage === 'SEARCHING' || (rideData.driver_id && currentTarget.driver?.id !== rideData.driver_id))) {
+      if (st === 'searching') {
+        nextStage = 'SEARCHING';
+        nextDriver = null;
+        nextSpeed = 0;
+      } else if (st === 'accepted' && (currentTarget.stage === 'SEARCHING' || (rideData.driver_id && currentTarget.driver?.id !== rideData.driver_id))) {
         nextStage = rideData.arrived_at ? 'ARRIVED' : 'ARRIVING';
         nextSpeed = rideData.arrived_at ? 0 : 28;
-        becameAccepted = currentTarget.stage === 'SEARCHING';
+        becameAccepted = currentTarget.stage === 'SEARCHING' || (rideData.driver_id && currentTarget.driver?.id !== rideData.driver_id);
         const matchedAccount = DEMO_DRIVER_ACCOUNTS.find((d) => d.id === rideData.driver_id);
         nextDriver = {
           id: rideData.driver_id || 'demo-driver-001',
@@ -3314,7 +3361,15 @@ Quy tắc giao tiếp:
             ...r,
             stage: nextStage,
             state: nextStage === 'SEARCHING' ? 'REQUESTED' : nextStage,
-            driver: nextDriver || r.driver,
+            driver: st === 'searching' ? null : (nextDriver || r.driver),
+            assignmentScore:
+              rideData.assignment_score !== undefined
+                ? rideData.assignment_score
+                : r.assignmentScore,
+            assignmentReason:
+              rideData.assignment_reason !== undefined
+                ? rideData.assignment_reason
+                : r.assignmentReason,
             handoverRequested:
               rideData.handover_requested !== undefined
                 ? Boolean(rideData.handover_requested)
@@ -3324,7 +3379,7 @@ Quy tắc giao tiếp:
                 ? rideData.handover_reason
                 : r.handoverReason,
             otp_code: rideData.verification_otp || r.otp_code,
-            liveDriverCoord: nextCoord || r.liveDriverCoord,
+            liveDriverCoord: st === 'searching' ? null : (nextCoord || r.liveDriverCoord),
             currentSpeedKmh: nextSpeed
           };
         })
@@ -3364,6 +3419,8 @@ Quy tắc giao tiếp:
         if (!msg || !msg.event) return;
         if ((msg.event === 'ride.accepted' || msg.event === 'ride.driver_reassigned') && msg.ride) {
           applyBackendCustomerRideState(rideId, { ...msg.ride, status: 'accepted', handover_requested: false });
+        } else if (msg.event === 'ride.searching' && msg.ride) {
+          applyBackendCustomerRideState(rideId, { ...msg.ride, status: 'searching', driver_id: null, handover_requested: false });
         } else if (msg.event === 'ride.arrived') {
           applyBackendCustomerRideState(rideId, { status: 'accepted', arrived_at: msg.arrived_at || new Date().toISOString() });
         } else if (msg.event === 'ride.handover_requested' && msg.ride) {
@@ -7523,23 +7580,34 @@ Quy tắc giao tiếp:
                 </div>
               ) : activeFoodDelivery.state !== 'DELIVERED' ? (
                 !activeFoodDelivery.pickedUp ? (
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={activeFoodDelivery.state === 'WAITING_KITCHEN'}
-                    style={{
-                      width: '100%',
-                      padding: '12px',
-                      background: activeFoodDelivery.state === 'WAITING_KITCHEN' ? '#94a3b8' : '#f59e0b',
-                      borderColor: activeFoodDelivery.state === 'WAITING_KITCHEN' ? '#94a3b8' : '#f59e0b',
-                      cursor: activeFoodDelivery.state === 'WAITING_KITCHEN' ? 'not-allowed' : 'pointer'
-                    }}
-                    onClick={handlePickupFoodDelivery}
-                  >
-                    {activeFoodDelivery.state === 'WAITING_KITCHEN'
-                      ? '⏳ Quán đã tự nhận đơn • Chờ quán bấm làm món...'
-                      : `Đã lấy món (#${activeFoodDelivery.pickupPin || '5812'}) • Bắt đầu giao`}
-                  </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={activeFoodDelivery.state === 'WAITING_KITCHEN'}
+                      style={{
+                        width: '100%',
+                        padding: '12px',
+                        background: activeFoodDelivery.state === 'WAITING_KITCHEN' ? '#94a3b8' : '#f59e0b',
+                        borderColor: activeFoodDelivery.state === 'WAITING_KITCHEN' ? '#94a3b8' : '#f59e0b',
+                        cursor: activeFoodDelivery.state === 'WAITING_KITCHEN' ? 'not-allowed' : 'pointer'
+                      }}
+                      onClick={handlePickupFoodDelivery}
+                    >
+                      {activeFoodDelivery.state === 'WAITING_KITCHEN'
+                        ? '⏳ Quán đã tự nhận đơn • Chờ quán bấm làm món...'
+                        : `Đã lấy món (#${activeFoodDelivery.pickupPin || '5812'}) • Bắt đầu giao`}
+                    </button>
+                    <button
+                      type="button"
+                      className="uiv-btn-danger"
+                      style={{ width: '100%' }}
+                      onClick={handleDriverRejectFoodDelivery}
+                    >
+                      <X className="w-4 h-4" />
+                      <span>Từ chối giao (Chuyển tài xế khác)</span>
+                    </button>
+                  </div>
                 ) : (
                   <button
                     type="button"
@@ -7824,7 +7892,7 @@ Quy tắc giao tiếp:
                         <span>
                           {activeRide.scheduledAt
                             ? 'Xin hủy chuyến (Chờ tài xế khác nhận thay)'
-                            : 'Hủy chuyến'}
+                            : 'Từ chối / Chuyển tài xế khác'}
                         </span>
                       </button>
                     )}

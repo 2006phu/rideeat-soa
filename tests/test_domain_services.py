@@ -501,6 +501,76 @@ class TestCoreDomainServices(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(win2)
         self.assertEqual(win2.driver_id, "demo-driver-003")
 
+    async def test_13_driver_rejection_reassignment_without_cancelling_customer_order(self) -> None:
+        """Verifies driver rejection records exclusion, frees Redis lock, and re-assigns next optimal driver."""
+        from services.common.domain.auto_dispatcher import DriverAutoDispatcher
+
+        class StubHttpClient:
+            def __init__(self, responses):
+                self._responses = responses
+
+            async def request(self, method, path, **kwargs):
+                return self._responses.get(path)
+
+        cache = RedisManager("redis://localhost:16379/0")
+        dispatcher = DriverAutoDispatcher(
+            map_client=StubHttpClient(
+                {
+                    "/api/map/drivers/nearby": {
+                        "drivers": [
+                            {"driver_id": "demo-driver-001", "vehicle_type": "motorbike", "distance_km": 0.3, "eta_minutes": 1.2, "latitude": 10.7731, "longitude": 106.6983},
+                            {"driver_id": "demo-driver-003", "vehicle_type": "motorbike", "distance_km": 1.6, "eta_minutes": 3.8, "latitude": 10.7795, "longitude": 106.7065},
+                        ]
+                    }
+                }
+            ),
+            user_client=StubHttpClient(
+                {
+                    "/api/users/drivers": [
+                        {"user_id": "demo-driver-001", "vehicle_type": "motorbike", "license_plate": "59-X3 888.99", "status": "approved", "is_online": True},
+                        {"user_id": "demo-driver-003", "vehicle_type": "motorbike", "license_plate": "59-C2 456.78", "status": "approved", "is_online": True},
+                    ]
+                }
+            ),
+            rating_client=StubHttpClient(
+                {
+                    "/api/ratings/summary/driver/demo-driver-001": {"average_stars": 5.0, "total_reviews": 50},
+                    "/api/ratings/summary/driver/demo-driver-003": {"average_stars": 4.8, "total_reviews": 25},
+                }
+            ),
+            cache_provider=cache,
+        )
+
+        # Ride release -> auto-reassign to demo-driver-003 without cancelling customer booking
+        first = await dispatcher.select_best_driver(origin_lat=10.7726, origin_lng=106.6980, required_vehicle_types=["motorbike"])
+        self.assertEqual(first.driver_id, "demo-driver-001")
+
+        excluded = await dispatcher.record_rejection("ride:ride-101", "demo-driver-001")
+        self.assertIn("demo-driver-001", excluded)
+        # Redis lock on demo-driver-001 was released so another trip can use demo-driver-001 if needed
+        self.assertTrue(await cache.acquire_lock("rideeat:dispatch:lock:demo-driver-001", value="other", ttl_seconds=2))
+        await cache.delete("rideeat:dispatch:lock:demo-driver-001")
+
+        second = await dispatcher.select_best_driver(
+            origin_lat=10.7726,
+            origin_lng=106.6980,
+            required_vehicle_types=["motorbike"],
+            excluded_driver_ids=excluded,
+        )
+        self.assertIsNotNone(second)
+        self.assertEqual(second.driver_id, "demo-driver-003")
+
+        # If demo-driver-003 also rejects, get_rejected_drivers accumulates both and returns None cleanly
+        excluded = await dispatcher.record_rejection("ride:ride-101", "demo-driver-003")
+        self.assertEqual(await dispatcher.get_rejected_drivers("ride:ride-101"), {"demo-driver-001", "demo-driver-003"})
+        none_left = await dispatcher.select_best_driver(
+            origin_lat=10.7726,
+            origin_lng=106.6980,
+            required_vehicle_types=["motorbike"],
+            excluded_driver_ids=excluded,
+        )
+        self.assertIsNone(none_left)
+
 
 if __name__ == "__main__":
     unittest.main()

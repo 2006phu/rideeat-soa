@@ -289,7 +289,7 @@ async def get_food_order(
     service: FoodApplicationService = Depends(get_food_service),
 ) -> FoodOrderResponse:
     """Retrieve a specific food order by ID."""
-    order = await service.get_order(order_id)
+    order = await service.get_order(order_id, retry_auto_dispatch=True)
     return FoodOrderResponse.model_validate(order)
 
 
@@ -375,7 +375,7 @@ async def cancel_food_order(
     current_user: CurrentUser = Depends(get_current_user),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> FoodOrderResponse:
-    """Cancel a food order. Customers can only cancel when neither restaurant nor driver has accepted."""
+    """Cancel a food order (customer/restaurant/admin) or reject & auto-reassign when called by assigned driver."""
     existing = await service.get_order(order_id)
     if (
         current_user.role not in (UserRole.ADMIN, UserRole.RESTAURANT)
@@ -384,6 +384,13 @@ async def cancel_food_order(
     ):
         raise ForbiddenAccessException("Only the customer, restaurant, or assigned driver can cancel this order.")
     reason = payload.reason if payload else "Cancelled by customer"
+    if current_user.role == UserRole.DRIVER and existing.driver_id == current_user.uid:
+        order = await service.reject_and_reassign_driver(
+            order_id=order_id,
+            rejecting_driver_id=current_user.uid,
+            reason=reason,
+        )
+        return FoodOrderResponse.model_validate(order)
     by_customer = current_user.role == UserRole.CUSTOMER
     order = await service.cancel_order(order_id=order_id, reason=reason, by_customer=by_customer)
     return FoodOrderResponse.model_validate(order)

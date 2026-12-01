@@ -168,6 +168,43 @@ class FoodOrder(BaseORMModel, TimestampMixin):
         if self.status == FoodOrderStatus.PREPARING.value:
             self.status = FoodOrderStatus.DELIVERING.value
 
+    def assign_auto_driver(self, driver_id: str) -> None:
+        """Assign an auto-dispatched driver without mutating kitchen status (confirmed/preparing)."""
+        if self.status not in (
+            FoodOrderStatus.PENDING.value,
+            FoodOrderStatus.CONFIRMED.value,
+            FoodOrderStatus.PREPARING.value,
+        ):
+            raise InvalidStateTransitionException(
+                entity_name="FoodOrder",
+                current_state=self.status,
+                target_state="driver_assigned",
+            )
+        if not driver_id or not driver_id.strip():
+            raise BusinessRuleViolationException("Valid driver_id is required to assign delivery.")
+        clean_driver_id = driver_id.strip()
+        if self.driver_id and self.driver_id != clean_driver_id:
+            raise BusinessRuleViolationException("Đơn hàng đã có tài xế khác nhận.")
+        self.driver_id = clean_driver_id
+
+    def release_driver_for_reassign(self) -> None:
+        """Release assigned driver before pickup while preserving kitchen order status."""
+        if self.status not in (
+            FoodOrderStatus.PENDING.value,
+            FoodOrderStatus.CONFIRMED.value,
+            FoodOrderStatus.PREPARING.value,
+        ):
+            raise InvalidStateTransitionException(
+                entity_name="FoodOrder",
+                current_state=self.status,
+                target_state="driver_reassigned",
+            )
+        if not self.driver_id:
+            raise BusinessRuleViolationException("Đơn hàng hiện chưa có tài xế nào được gán.")
+        self.driver_id = None
+        self.assignment_score = None
+        self.assignment_reason = "Tài xế từ chối • Đang chuyển tài xế tối ưu kế tiếp..."
+
     def start_delivery(self, driver_id: Optional[str] = None) -> None:
         """Driver picks up prepared food from restaurant -> transition to 'delivering'."""
         if self.status not in (
