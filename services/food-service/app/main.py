@@ -16,6 +16,7 @@ for _p in (str(_PROJECT_ROOT), str(_SERVICE_DIR)):
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from app.ai_recommender import FoodAIRecommender
 from app.cart_manager import RedisCartManager
@@ -30,6 +31,7 @@ from app.service import (
 from services.common.cache.redis_client import RedisManager
 from services.common.config import BaseServiceSettings
 from services.common.db.base import DatabaseManager
+from services.common.domain.auto_dispatcher import DriverAutoDispatcher
 from services.common.exceptions import register_exception_handlers
 from services.common.http_client import InterServiceHttpClient
 from services.common.messaging.kafka_bus import KafkaEventBus
@@ -52,6 +54,15 @@ async def lifespan(app: FastAPI):
     """Initialize DB, seed 4 Vietnamese restaurants, connect Redis & Kafka, and tear down cleanly."""
     db_manager = DatabaseManager(database_url=settings.DATABASE_URL, echo=False)
     await db_manager.create_tables()
+    async with db_manager.engine.begin() as conn:
+        for col_sql in (
+            "ALTER TABLE food_orders ADD COLUMN IF NOT EXISTS assignment_score DOUBLE PRECISION",
+            "ALTER TABLE food_orders ADD COLUMN IF NOT EXISTS assignment_reason VARCHAR(255)",
+        ):
+            try:
+                await conn.execute(text(col_sql))
+            except Exception:
+                pass
 
     # Seed realistic Vietnamese restaurants and dishes on startup
     async for session in db_manager.get_session():
@@ -74,6 +85,24 @@ async def lifespan(app: FastAPI):
         service_name="promo-service",
         base_url=settings.PROMO_SERVICE_URL,
     )
+    map_client = InterServiceHttpClient(
+        service_name="map-service",
+        base_url=settings.MAP_SERVICE_URL,
+    )
+    user_client = InterServiceHttpClient(
+        service_name="user-service",
+        base_url=settings.USER_SERVICE_URL,
+    )
+    rating_client = InterServiceHttpClient(
+        service_name="rating-service",
+        base_url=settings.RATING_SERVICE_URL,
+    )
+    auto_dispatcher = DriverAutoDispatcher(
+        map_client=map_client,
+        user_client=user_client,
+        rating_client=rating_client,
+        cache_provider=redis_manager,
+    )
     ws_manager = OrderTrackingWebSocketManager()
     ai_recommender = FoodAIRecommender(gemini_api_key=settings.GEMINI_API_KEY)
 
@@ -85,6 +114,7 @@ async def lifespan(app: FastAPI):
     app.state.promo_client = promo_client
     app.state.ws_manager = ws_manager
     app.state.ai_recommender = ai_recommender
+    app.state.auto_dispatcher = auto_dispatcher
 
     async def _run_expiry_sweep() -> None:
         async for session in db_manager.get_session():

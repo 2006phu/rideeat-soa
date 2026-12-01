@@ -1363,7 +1363,8 @@ export class RideApiService extends BaseApiClient {
       is_priority: Boolean(bookingPayload.is_priority ?? bookingPayload.priorityDispatch),
       promo_code: bookingPayload.promo_code || bookingPayload.voucherCode || null,
       payment_method: bookingPayload.payment_method || bookingPayload.paymentMethod || 'WALLET',
-      scheduled_at: bookingPayload.scheduled_at || bookingPayload.scheduledAt || null
+      scheduled_at: bookingPayload.scheduled_at || bookingPayload.scheduledAt || null,
+      auto_dispatch: bookingPayload.autoDispatch ?? true
     };
 
     const res = await this.request(
@@ -1414,7 +1415,9 @@ export class RideApiService extends BaseApiClient {
         state: res.status || 'searching',
         otp_code: otpCode,
         qr_payload: res.qr_code_token || res.share_token || `RIDEEAT|${res.id}|OTP:${otpCode}|FARE:${res.final_price || bookingPayload.fare}`,
-        driver: res.driver || null
+        assignment_score: res.assignment_score ?? null,
+        assignment_reason: res.assignment_reason ?? null,
+        driver: res.driver || (res.driver_id ? { id: res.driver_id } : null)
       };
     }
     return res;
@@ -1841,7 +1844,9 @@ export class FoodApiService extends BaseApiClient {
       delivery_lat: orderPayload.deliveryLat ?? orderPayload.delivery_lat ?? 10.7726,
       delivery_lng: orderPayload.deliveryLng ?? orderPayload.delivery_lng ?? 106.698,
       payment_method: String(orderPayload.paymentMethod || orderPayload.payment_method || 'wallet').toLowerCase(),
-      promo_code: orderPayload.voucherCode || orderPayload.promo_code || null
+      promo_code: orderPayload.voucherCode || orderPayload.promo_code || null,
+      auto_confirm: orderPayload.autoConfirm ?? true,
+      auto_dispatch: orderPayload.autoDispatch ?? true
     };
 
     const res = await this.request(
@@ -1878,7 +1883,9 @@ export class FoodApiService extends BaseApiClient {
         order_id: res.id,
         backendStatus: String(res.status || 'pending').toLowerCase(),
         state: mapBackendStatus(res.status),
-        shipper: null,
+        assignment_score: res.assignment_score ?? null,
+        assignment_reason: res.assignment_reason ?? null,
+        shipper: res.driver_id ? { id: res.driver_id, name: `Tài xế (${res.driver_id})` } : null,
         fromBackend: true
       };
     }

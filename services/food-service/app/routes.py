@@ -54,6 +54,7 @@ def get_food_service(
         promo_client=request.app.state.promo_client,
         ws_manager=request.app.state.ws_manager,
         ai_recommender=request.app.state.ai_recommender,
+        auto_dispatcher=getattr(request.app.state, "auto_dispatcher", None),
     )
 
 

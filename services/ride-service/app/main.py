@@ -23,6 +23,7 @@ from app.websocket_manager import RideTrackingWebSocketManager
 from services.common.cache.redis_client import RedisManager
 from services.common.config import BaseServiceSettings
 from services.common.db.base import DatabaseManager
+from services.common.domain.auto_dispatcher import DriverAutoDispatcher
 from services.common.exceptions import register_exception_handlers
 from services.common.http_client import InterServiceHttpClient
 from services.common.messaging.kafka_bus import KafkaEventBus
@@ -52,6 +53,8 @@ async def lifespan(app: FastAPI):
             "ALTER TABLE rides ADD COLUMN IF NOT EXISTS arrived_at TIMESTAMPTZ",
             "ALTER TABLE rides ADD COLUMN IF NOT EXISTS handover_requested BOOLEAN NOT NULL DEFAULT FALSE",
             "ALTER TABLE rides ADD COLUMN IF NOT EXISTS handover_reason VARCHAR(255)",
+            "ALTER TABLE rides ADD COLUMN IF NOT EXISTS assignment_score DOUBLE PRECISION",
+            "ALTER TABLE rides ADD COLUMN IF NOT EXISTS assignment_reason VARCHAR(255)",
         ):
             try:
                 await conn.execute(text(col_sql))
@@ -73,6 +76,14 @@ async def lifespan(app: FastAPI):
         service_name="promo-service",
         base_url=settings.PROMO_SERVICE_URL,
     )
+    user_client = InterServiceHttpClient(
+        service_name="user-service",
+        base_url=settings.USER_SERVICE_URL,
+    )
+    rating_client = InterServiceHttpClient(
+        service_name="rating-service",
+        base_url=settings.RATING_SERVICE_URL,
+    )
     ws_manager = RideTrackingWebSocketManager()
     ai_assistant = RideAIAssistant(gemini_api_key=settings.GEMINI_API_KEY)
     redis_manager = RedisManager(settings.REDIS_URL)
@@ -82,6 +93,12 @@ async def lifespan(app: FastAPI):
         cache_provider=redis_manager,
         cache_ttl_seconds=settings.WEATHER_CACHE_TTL_SECONDS,
         grid_precision=1,
+    )
+    auto_dispatcher = DriverAutoDispatcher(
+        map_client=map_client,
+        user_client=user_client,
+        rating_client=rating_client,
+        cache_provider=redis_manager,
     )
 
     app.state.settings = settings
@@ -93,6 +110,7 @@ async def lifespan(app: FastAPI):
     app.state.ai_assistant = ai_assistant
     app.state.redis_manager = redis_manager
     app.state.weather_service = weather_service
+    app.state.auto_dispatcher = auto_dispatcher
 
     yield
 

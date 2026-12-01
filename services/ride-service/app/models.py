@@ -73,6 +73,8 @@ class Ride(BaseORMModel, TimestampMixin):
     arrived_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     handover_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     handover_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    assignment_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    assignment_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     share_token: Mapped[str] = mapped_column(
         String(64),
         nullable=False,

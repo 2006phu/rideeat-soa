@@ -1,8 +1,8 @@
 """Food Service Repositories inheriting from Generic SqlAlchemyRepository."""
 
 from datetime import datetime
-from typing import List, Optional
-from sqlalchemy import exists, or_, select
+from typing import Dict, List, Optional, Set
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FoodOrder, MenuItem, Restaurant
@@ -152,3 +152,25 @@ class FoodOrderRepository(SqlAlchemyRepository[FoodOrder]):
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
+
+    async def list_busy_driver_ids(self) -> Set[str]:
+        """Return driver IDs currently assigned to an active uncompleted food order."""
+        stmt = select(FoodOrder.driver_id).where(
+            FoodOrder.driver_id.is_not(None),
+            FoodOrder.status.in_(["pending", "confirmed", "preparing", "delivering"]),
+        )
+        result = await self._session.execute(stmt)
+        return {str(d) for d in result.scalars().all() if d}
+
+    async def count_recent_deliveries_by_driver(self) -> Dict[str, int]:
+        """Count non-cancelled food deliveries per driver for fairness scoring."""
+        stmt = (
+            select(FoodOrder.driver_id, func.count(FoodOrder.id))
+            .where(
+                FoodOrder.driver_id.is_not(None),
+                FoodOrder.status != "cancelled",
+            )
+            .group_by(FoodOrder.driver_id)
+        )
+        result = await self._session.execute(stmt)
+        return {str(drv): int(cnt) for drv, cnt in result.all() if drv}

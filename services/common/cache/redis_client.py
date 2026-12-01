@@ -123,6 +123,24 @@ class RedisManager(ICacheProvider, IGeoSpatialProvider):
                 pass
         self._memory_cache.pop(key, None)
 
+    async def acquire_lock(self, key: str, value: str = "locked", ttl_seconds: int = 5) -> bool:
+        """Atomically acquire a short-lived distributed lock using Redis SET NX EX (or memory fallback)."""
+        if self._client is not None:
+            try:
+                acquired = await self._client.set(key, value, nx=True, ex=max(1, int(ttl_seconds)))
+                return bool(acquired)
+            except Exception as exc:
+                logger.warning(f"Redis acquire_lock error on '{key}': {exc}")
+
+        now = time.time()
+        entry = self._memory_cache.get(key)
+        if entry:
+            _, expires_at = entry
+            if not expires_at or now <= expires_at:
+                return False
+        self._memory_cache[key] = (value, now + max(1, int(ttl_seconds)))
+        return True
+
     async def geo_add(self, key: str, member_id: str, latitude: float, longitude: float) -> None:
         if self._client is not None:
             try:

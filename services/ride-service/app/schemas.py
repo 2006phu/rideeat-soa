@@ -78,6 +78,7 @@ class CreateRideRequest(BaseModel):
     scheduled_at: Optional[datetime] = Field(default=None)
     auto_weather: bool = Field(default=True)
     is_raining: Optional[bool] = Field(default=None)
+    auto_dispatch: bool = Field(default=True)
 
 
 class AcceptRideRequest(BaseModel):
@@ -151,6 +152,8 @@ class RideResponse(BaseModel):
     arrived_at: Optional[datetime] = None
     handover_requested: bool = False
     handover_reason: Optional[str] = None
+    assignment_score: Optional[float] = None
+    assignment_reason: Optional[str] = None
     share_token: str
     cancel_reason: Optional[str] = None
     current_lat: Optional[float] = None

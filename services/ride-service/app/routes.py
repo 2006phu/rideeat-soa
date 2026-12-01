@@ -58,6 +58,7 @@ def get_ride_service(
         ws_manager=request.app.state.ws_manager,
         ai_assistant=request.app.state.ai_assistant,
         weather_service=getattr(request.app.state, "weather_service", None),
+        auto_dispatcher=getattr(request.app.state, "auto_dispatcher", None),
     )
 
 

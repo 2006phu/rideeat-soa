@@ -149,7 +149,7 @@ class MapApplicationService:
         )
 
     async def seed_demo_drivers(self) -> List[DriverLocationResponse]:
-        """Seed 3 nearby demo drivers in District 1, Ho Chi Minh City into Redis Geo on startup."""
+        """Seed 4 demo drivers aligned with auth-service & user-service into Redis Geo on startup."""
         demo_drivers = [
             {
                 "driver_id": "demo-driver-001",
@@ -165,6 +165,12 @@ class MapApplicationService:
             },
             {
                 "driver_id": "demo-driver-003",
+                "lat": 10.7795,
+                "lng": 106.7065,
+                "vehicle_type": "motorbike",
+            },
+            {
+                "driver_id": "demo-driver-004",
                 "lat": 10.7770,
                 "lng": 106.6953,
                 "vehicle_type": "car7",

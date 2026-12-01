@@ -109,6 +109,8 @@ class CreateFoodOrderRequest(BaseModel):
     delivery_lng: float = Field(..., ge=-180.0, le=180.0)
     payment_method: str = Field(default="wallet")
     promo_code: Optional[str] = Field(default=None)
+    auto_confirm: bool = Field(default=True)
+    auto_dispatch: bool = Field(default=True)
 
 
 class AssignDriverRequest(BaseModel):
@@ -152,5 +154,7 @@ class FoodOrderResponse(BaseModel):
     payment_method: str
     cancel_reason: Optional[str] = None
     promo_code: Optional[str] = None
+    assignment_score: Optional[float] = None
+    assignment_reason: Optional[str] = None
     created_at: datetime
     updated_at: datetime

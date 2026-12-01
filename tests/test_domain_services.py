@@ -436,6 +436,71 @@ class TestCoreDomainServices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snap["weather_multiplier"], 1.25)
         self.assertEqual(snap["cache_ttl_seconds"], 1800)
 
+    async def test_12_auto_dispatcher_multi_criteria_scoring_and_locks(self) -> None:
+        """Verifies DriverAutoDispatcher multi-criteria scoring, vehicle/busy filtering, and atomic Redis locks."""
+        from services.common.domain.auto_dispatcher import DriverAutoDispatcher
+
+        class StubHttpClient:
+            def __init__(self, responses):
+                self._responses = responses
+
+            async def request(self, method, path, **kwargs):
+                return self._responses.get(path)
+
+        cache = RedisManager("redis://localhost:16379/0")
+        map_cli = StubHttpClient(
+            {
+                "/api/map/drivers/nearby": {
+                    "drivers": [
+                        {"driver_id": "demo-driver-002", "vehicle_type": "car4", "distance_km": 0.1, "eta_minutes": 1.0, "latitude": 10.7727, "longitude": 106.6981},
+                        {"driver_id": "demo-driver-001", "vehicle_type": "motorbike", "distance_km": 0.4, "eta_minutes": 1.5, "latitude": 10.7731, "longitude": 106.6983},
+                        {"driver_id": "demo-driver-003", "vehicle_type": "motorbike", "distance_km": 1.8, "eta_minutes": 4.3, "latitude": 10.7795, "longitude": 106.7065},
+                    ]
+                }
+            }
+        )
+        user_cli = StubHttpClient(
+            {
+                "/api/users/drivers": [
+                    {"user_id": "demo-driver-002", "vehicle_type": "car4", "license_plate": "51A-888.99", "status": "approved", "is_online": True},
+                    {"user_id": "demo-driver-001", "vehicle_type": "motorbike", "license_plate": "59-X3 888.99", "status": "approved", "is_online": True},
+                    {"user_id": "demo-driver-003", "vehicle_type": "motorbike", "license_plate": "59-C2 456.78", "status": "approved", "is_online": True},
+                ]
+            }
+        )
+        rating_cli = StubHttpClient(
+            {
+                "/api/ratings/summary/driver/demo-driver-001": {"average_stars": 4.9, "total_reviews": 120},
+                "/api/ratings/summary/driver/demo-driver-003": {"average_stars": 4.5, "total_reviews": 20},
+            }
+        )
+
+        dispatcher = DriverAutoDispatcher(
+            map_client=map_cli,
+            user_client=user_cli,
+            rating_client=rating_cli,
+            cache_provider=cache,
+        )
+
+        # 1. Must ignore closer car4 driver (demo-driver-002) and select best motorbike (demo-driver-001)
+        win1 = await dispatcher.select_best_driver(
+            origin_lat=10.7726,
+            origin_lng=106.6980,
+            required_vehicle_types=["motorbike"],
+        )
+        self.assertIsNotNone(win1)
+        self.assertEqual(win1.driver_id, "demo-driver-001")
+        self.assertGreater(win1.score, 0.8)
+
+        # 2. Concurrent call within lock TTL (5s) cannot double-assign demo-driver-001 -> falls back cleanly to demo-driver-003
+        win2 = await dispatcher.select_best_driver(
+            origin_lat=10.7726,
+            origin_lng=106.6980,
+            required_vehicle_types=["motorbike"],
+        )
+        self.assertIsNotNone(win2)
+        self.assertEqual(win2.driver_id, "demo-driver-003")
+
 
 if __name__ == "__main__":
     unittest.main()

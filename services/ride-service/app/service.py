@@ -1,6 +1,6 @@
 """Ride Application Service orchestrating Pricing Strategies, Inter-Service Calls, WebSockets & Kafka Events."""
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.ai_assistant import RideAIAssistant
 from app.models import Ride, RideMessage, RideStatus
@@ -16,6 +16,7 @@ from app.schemas import (
 from app.weather_service import WeatherAdvisoryService
 from app.websocket_manager import RideTrackingWebSocketManager
 from services.common.cache.redis_client import RedisManager
+from services.common.domain.auto_dispatcher import DriverAutoDispatcher
 from services.common.domain.base_service import BaseApplicationService
 from services.common.exceptions import EntityNotFoundException
 from services.common.http_client import InterServiceHttpClient
@@ -34,6 +35,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         ws_manager: RideTrackingWebSocketManager,
         ai_assistant: RideAIAssistant,
         weather_service: Optional[WeatherAdvisoryService] = None,
+        auto_dispatcher: Optional[DriverAutoDispatcher] = None,
     ) -> None:
         super().__init__(repository=repository, event_publisher=event_publisher)
         self._map_client = map_client
@@ -41,6 +43,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         self._ws_manager = ws_manager
         self._ai_assistant = ai_assistant
         self._weather_service = weather_service
+        self._auto_dispatcher = auto_dispatcher
 
     async def get_area_weather(
         self,
@@ -270,6 +273,78 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
                 "status": saved.status,
             },
         )
+        if getattr(req, "auto_dispatch", True) and self._auto_dispatcher is not None:
+            saved = await self._auto_assign_ride_driver(saved)
+        return saved
+
+    async def _auto_assign_ride_driver(
+        self,
+        ride: Ride,
+        excluded_driver_ids: Optional[Set[str]] = None,
+    ) -> Ride:
+        """Select optimal online driver via DriverAutoDispatcher and assign atomically."""
+        if self._auto_dispatcher is None:
+            return ride
+        busy_ids: Set[str] = set()
+        trip_counts: Dict[str, int] = {}
+        if hasattr(self._repository, "list_busy_driver_ids"):
+            busy_ids = await self._repository.list_busy_driver_ids()
+        if hasattr(self._repository, "count_recent_trips_by_driver"):
+            trip_counts = await self._repository.count_recent_trips_by_driver()
+
+        selection = await self._auto_dispatcher.select_best_driver(
+            origin_lat=ride.pickup_lat,
+            origin_lng=ride.pickup_lng,
+            required_vehicle_types=[ride.vehicle_type],
+            busy_driver_ids=busy_ids,
+            excluded_driver_ids=excluded_driver_ids,
+            driver_trip_counts=trip_counts,
+        )
+        if selection is None:
+            return ride
+
+        previous_driver_id = ride.driver_id
+        was_handover = bool(ride.handover_requested and ride.status == RideStatus.ACCEPTED.value)
+
+        ride.accept(
+            driver_id=selection.driver_id,
+            driver_lat=selection.driver_lat,
+            driver_lng=selection.driver_lng,
+        )
+        ride.assignment_score = selection.score
+        ride.assignment_reason = selection.reason
+        saved = await self._repository.save(ride)
+
+        event_payload = {
+            "ride_id": saved.id,
+            "customer_id": saved.customer_id,
+            "driver_id": saved.driver_id,
+            "previous_driver_id": previous_driver_id if was_handover else None,
+            "status": saved.status,
+            "scheduled_at": saved.scheduled_at.isoformat() if saved.scheduled_at else None,
+            "handover_requested": saved.handover_requested,
+            "assignment_score": saved.assignment_score,
+            "assignment_reason": saved.assignment_reason,
+            "verification_otp": saved.verification_otp,
+            "current_lat": saved.current_lat,
+            "current_lng": saved.current_lng,
+            "customer_lat": saved.customer_lat,
+            "customer_lng": saved.customer_lng,
+        }
+        await self.publish_domain_event(
+            topic="ride.accepted",
+            source_service="ride-service",
+            payload=event_payload,
+        )
+        if was_handover:
+            await self._ws_manager.broadcast_to_ride(
+                ride_id=saved.id,
+                payload={"event": "ride.driver_reassigned", "ride": event_payload},
+            )
+        await self._ws_manager.broadcast_to_ride(
+            ride_id=saved.id,
+            payload={"event": "ride.accepted", "ride": event_payload},
+        )
         return saved
 
     async def get_ride(self, ride_id: str) -> Ride:
@@ -376,8 +451,9 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         return saved
 
     async def request_driver_handover(self, ride_id: str, reason: str) -> Ride:
-        """Mark an accepted scheduled ride as awaiting a replacement driver instead of cancelling."""
+        """Mark an accepted scheduled ride as awaiting a replacement driver, auto-reassigning immediately if available."""
         ride = await self._repository.get_by_id_or_raise(ride_id)
+        old_driver_id = ride.driver_id
         ride.request_driver_handover(reason=reason)
         saved = await self._repository.save(ride)
         event_payload = {
@@ -398,6 +474,8 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             ride_id=saved.id,
             payload={"event": "ride.handover_requested", "ride": event_payload},
         )
+        if self._auto_dispatcher is not None and old_driver_id:
+            saved = await self._auto_assign_ride_driver(saved, excluded_driver_ids={old_driver_id})
         return saved
 
     async def cancel_driver_handover(self, ride_id: str) -> Ride:

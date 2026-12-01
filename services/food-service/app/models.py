@@ -107,6 +107,8 @@ class FoodOrder(BaseORMModel, TimestampMixin):
     payment_method: Mapped[str] = mapped_column(String(32), nullable=False, default="wallet")
     cancel_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     promo_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    assignment_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    assignment_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
     @property
     def items(self) -> List[Dict[str, Any]]:
@@ -120,7 +122,9 @@ class FoodOrder(BaseORMModel, TimestampMixin):
     # --- Encapsulated Domain State Machine Transitions ---
 
     def confirm_by_restaurant(self) -> None:
-        """Transition order from 'pending' -> 'confirmed'."""
+        """Transition order from 'pending' -> 'confirmed' (idempotent if already confirmed)."""
+        if self.status == FoodOrderStatus.CONFIRMED.value:
+            return
         if self.status != FoodOrderStatus.PENDING.value:
             raise InvalidStateTransitionException(
                 entity_name="FoodOrder",

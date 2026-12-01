@@ -3,7 +3,7 @@
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 from fastapi import WebSocket
 
 from app.ai_recommender import FoodAIRecommender
@@ -18,6 +18,7 @@ from app.schemas import (
     UpdateMenuItemRequest,
 )
 from services.common.cache.redis_client import ICacheProvider, RedisManager
+from services.common.domain.auto_dispatcher import DriverAutoDispatcher
 from services.common.domain.base_service import BaseApplicationService
 from services.common.exceptions import BusinessRuleViolationException, EntityNotFoundException
 from services.common.http_client import InterServiceHttpClient
@@ -128,6 +129,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         promo_client: InterServiceHttpClient,
         ws_manager: OrderTrackingWebSocketManager,
         ai_recommender: FoodAIRecommender,
+        auto_dispatcher: Optional[DriverAutoDispatcher] = None,
     ) -> None:
         super().__init__(repository=order_repository, event_publisher=event_publisher)
         self._restaurant_repo = restaurant_repository
@@ -137,6 +139,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         self._promo_client = promo_client
         self._ws_manager = ws_manager
         self._ai_recommender = ai_recommender
+        self._auto_dispatcher = auto_dispatcher
 
     @staticmethod
     def _menu_cache_key(restaurant_id: str) -> str:
@@ -343,7 +346,14 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
                     raise BusinessRuleViolationException(f"Menu item '{item_in.menu_item_id}' not found.")
         else:
             cart = await self._cart_manager.get_cart(customer_id)
-            order_items = list(cart.get("items", []))
+            raw_cart_items = list(cart.get("items", []))
+            for ci in raw_cart_items:
+                mid = ci.get("menu_item_id")
+                if mid:
+                    db_item = await self._menu_repo.get_by_id(mid)
+                    if db_item is not None and not db_item.is_available:
+                        raise BusinessRuleViolationException(f"Dish '{db_item.name}' is currently unavailable.")
+                order_items.append(ci)
             if not restaurant_id:
                 restaurant_id = cart.get("restaurant_id")
 
@@ -407,6 +417,73 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
                 "status": saved.status,
             },
         )
+
+        # Auto-confirm when restaurant is open and all dishes are enabled
+        if getattr(req, "auto_confirm", True) and restaurant.is_open:
+            saved.confirm_by_restaurant()
+            saved = await self._repository.save(saved)
+            confirm_payload = {
+                "order_id": saved.id,
+                "customer_id": saved.customer_id,
+                "restaurant_id": saved.restaurant_id,
+                "status": saved.status,
+                "total_amount": saved.total_amount,
+                "auto_confirmed": True,
+            }
+            await self.publish_domain_event(
+                topic="order.confirmed",
+                source_service="food-service",
+                payload=confirm_payload,
+            )
+            await self._ws_manager.broadcast_to_order(
+                order_id=saved.id,
+                payload={"event": "order.confirmed", "order": confirm_payload},
+            )
+
+        # Auto-assign best motorbike driver around restaurant location
+        if getattr(req, "auto_dispatch", True) and self._auto_dispatcher is not None:
+            busy_ids: Set[str] = set()
+            trip_counts: Dict[str, int] = {}
+            if hasattr(self._repository, "list_busy_driver_ids"):
+                busy_ids = await self._repository.list_busy_driver_ids()
+            if hasattr(self._repository, "count_recent_deliveries_by_driver"):
+                trip_counts = await self._repository.count_recent_deliveries_by_driver()
+
+            selection = await self._auto_dispatcher.select_best_driver(
+                origin_lat=restaurant.latitude,
+                origin_lng=restaurant.longitude,
+                required_vehicle_types=["motorbike"],
+                busy_driver_ids=busy_ids,
+                driver_trip_counts=trip_counts,
+            )
+            if selection is not None:
+                saved.assign_driver(driver_id=selection.driver_id)
+                saved.assignment_score = selection.score
+                saved.assignment_reason = selection.reason
+                saved = await self._repository.save(saved)
+                await self.publish_domain_event(
+                    topic="order.driver_assigned",
+                    source_service="food-service",
+                    payload={
+                        "order_id": saved.id,
+                        "customer_id": saved.customer_id,
+                        "driver_id": saved.driver_id,
+                        "status": saved.status,
+                        "assignment_score": saved.assignment_score,
+                        "assignment_reason": saved.assignment_reason,
+                    },
+                )
+                await self._ws_manager.broadcast_to_order(
+                    order_id=saved.id,
+                    payload={
+                        "event": "order.driver_assigned",
+                        "order_id": saved.id,
+                        "driver_id": saved.driver_id,
+                        "status": saved.status,
+                        "assignment_score": saved.assignment_score,
+                        "assignment_reason": saved.assignment_reason,
+                    },
+                )
         return saved
 
     async def auto_cancel_expired_orders(self, max_age_minutes: int = ORDER_AUTO_CANCEL_MINUTES) -> List[FoodOrder]:

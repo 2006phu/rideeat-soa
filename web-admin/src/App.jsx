@@ -2397,23 +2397,47 @@ Quy tắc giao tiếp:
       });
     });
 
-    // 2b. Food Delivery Requested -> Driver tab receives GrabFood pickup offer (Bike drivers ONLY)
+    // 2b. Food Delivery Requested -> Auto-dispatch pushes straight to assigned Bike driver (no manual accept)
     const unsubFoodDeliveryReq = soaEventBus.subscribe('FOOD_DELIVERY_REQUESTED', (evt) => {
       if (!evt || !evt.orderId) return;
       if (!driverOnlineRef.current || activeFoodDeliveryRef.current) return;
       const drvCat = currentUserRef.current?.vehicleCategory || normalizeDriverVehicleCat(currentUserRef.current?.vehicleType) || 'BIKE';
       if (drvCat === 'CAR') return;
-      if (declinedFoodIdsRef.current.has(evt.orderId)) return;
-      setIncomingFoodOffer(evt);
+      const assignedId = evt.driverId || null;
+      if (assignedId && currentUserRef.current?.id && assignedId !== currentUserRef.current.id) return;
+      if (!assignedId && evt.fromBackend) return;
+      const mappedDriverState =
+        String(evt.backendStatus || '').toLowerCase() === 'preparing'
+          ? 'READY'
+          : 'WAITING_KITCHEN';
+      setActiveFoodDelivery({
+        orderId: evt.orderId,
+        backendStatus: evt.backendStatus || 'confirmed',
+        restaurantName: evt.restaurantName,
+        restaurantAddress: evt.restaurantAddress,
+        customerName: evt.customerName,
+        customerPhone: evt.customerPhone,
+        deliveryAddress: evt.deliveryAddress,
+        items: evt.items || [],
+        total: evt.total,
+        deliveryFee: evt.deliveryFee || 15000,
+        pickupPin: evt.pickupPin,
+        assignmentScore: evt.assignmentScore ?? null,
+        assignmentReason: evt.assignmentReason || '⚡ Tự động điều phối tài xế gần quán nhất',
+        state: mappedDriverState,
+        pickedUp: false,
+        fromBackend: Boolean(evt.fromBackend)
+      });
       if (driverSoundEnabledRef.current) {
         playSoundChime('DRIVER');
       }
     });
 
-    // 3. Ride Requested -> Driver tab receives live incoming ride modal (scoped by Bike vs Car)
+    // 3. Ride Requested -> Handover offers only; ordinary rides use Auto-Dispatch
     const unsubRideReq = soaEventBus.subscribe('RIDE_REQUESTED', (evt) => {
       if (!evt || !evt.rideId) return;
       if (!driverOnlineRef.current) return;
+      if (!evt.handoverRequested) return;
       const drvCat = currentUserRef.current?.vehicleCategory || normalizeDriverVehicleCat(currentUserRef.current?.vehicleType) || 'BIKE';
       const reqCat = normalizeDriverVehicleCat(evt.vehicleCode) || 'BIKE';
       if (drvCat !== reqCat) return;
@@ -2797,7 +2821,7 @@ Quy tắc giao tiếp:
     return () => clearInterval(timer);
   }, [activeRide?.scheduledAt, incomingRideOffer?.scheduledAt, customerRides]);
 
-  // Restore Driver's accepted / in_progress ride from backend (important for scheduled rides)
+  // Hydrate & Auto-Receive Driver's Assigned Ride (Auto-Dispatch Polling every 2.5s)
   useEffect(() => {
     const canRestore =
       currentUser &&
@@ -2806,7 +2830,7 @@ Quy tắc giao tiếp:
       !activeRide;
     if (!canRestore) return;
     let cancelled = false;
-    (async () => {
+    const syncAssignedRide = async () => {
       try {
         const res = await apiRegistry.ride.getMyRides();
         if (cancelled || res?._mode !== 'LIVE_BACKEND') return;
@@ -2847,6 +2871,8 @@ Quy tắc giao tiếp:
           scheduledLabel: mine.scheduled_at ? new Date(mine.scheduled_at).toLocaleString('vi-VN') : null,
           handoverRequested: Boolean(mine.handover_requested),
           handoverReason: mine.handover_reason || null,
+          assignmentScore: mine.assignment_score ?? null,
+          assignmentReason: mine.assignment_reason || null,
           driver: {
             id: currentUser.id,
             name: currentUser.name || 'Tài xế RideEat',
@@ -2856,15 +2882,21 @@ Quy tắc giao tiếp:
           }
         });
         setRideStage(restoredState);
+        if (driverSoundEnabledRef.current) {
+          playSoundChime('DRIVER');
+        }
       } catch (_) {}
-    })();
+    };
+    syncAssignedRide();
+    const timer = setInterval(syncAssignedRide, 2500);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, [currentUser?.id, currentUser?.role, activeTab, isSimulationMode, activeRide]);
 
   // ============================================================================
-  // DRIVER BACKEND POLLING (POLL GET /api/rides/available IN DOCKER LIVE MODE)
+  // DRIVER BACKEND POLLING (ONLY FOR UNCLAIMED HANDOVER SCHEDULED RIDES)
   // ============================================================================
   useEffect(() => {
     const canPoll =
@@ -2888,10 +2920,9 @@ Quy tắc giao tiếp:
           (r) => {
             if (!r || !r.id) return false;
             if (r.driver_id && r.driver_id === currentUser?.id) return false;
-            const isSearching = r.status === 'searching' || r.status === 'requested';
             const isHandover =
               r.status === 'accepted' && Boolean(r.scheduled_at) && Boolean(r.handover_requested);
-            if (!isSearching && !isHandover) return false;
+            if (!isHandover) return false;
             if (declinedRideIdsRef.current.has(r.id)) return false;
             const rideCat = normalizeDriverVehicleCat(r.vehicle_type) || 'BIKE';
             return rideCat === drvCat;
@@ -2939,7 +2970,7 @@ Quy tắc giao tiếp:
   }, [currentUser?.id, currentUser?.role, activeTab, driverOnline, isSimulationMode, activeRide, incomingRideOffer]);
 
   // ============================================================================
-  // LIVE MODE POLLING FOR 3-ROLE FOOD DELIVERY (MERCHANT <-> DRIVER <-> CUSTOMER)
+  // LIVE MODE AUTO-DISPATCH RECEIVER FOR FOOD DELIVERY (DRIVER POLLS ASSIGNED ORDERS)
   // ============================================================================
   useEffect(() => {
     const drvCat = currentUser?.vehicleCategory || normalizeDriverVehicleCat(currentUser?.vehicleType) || 'BIKE';
@@ -2948,43 +2979,52 @@ Quy tắc giao tiếp:
       drvCat === 'BIKE' &&
       driverOnline &&
       !isSimulationMode &&
-      !activeFoodDelivery &&
-      !incomingFoodOffer;
+      !activeFoodDelivery;
 
     if (!canPollFoodDriver) return;
 
     let cancelled = false;
-    const pollAvailableFoodOrders = async () => {
+    const pollAssignedFoodOrders = async () => {
       try {
-        const res = await apiRegistry.food.getAvailableOrders();
+        const res = await apiRegistry.food.listOrders();
         if (cancelled || res?._mode !== 'LIVE_BACKEND') return;
         const orders = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : [];
-        const readyOrder = orders.find(
+        const assignedOrder = orders.find(
           (o) =>
             o &&
             o.id &&
-            ['pending', 'confirmed', 'preparing'].includes(String(o.status).toLowerCase()) &&
-            !o.driver_id &&
-            !declinedFoodIdsRef.current.has(o.id)
+            o.driver_id === currentUser?.id &&
+            ['pending', 'confirmed', 'preparing', 'delivering'].includes(String(o.status).toLowerCase())
         );
-        if (readyOrder) {
-          const matchedRest = restaurants.find((r) => r.id === readyOrder.restaurant_id);
-          setIncomingFoodOffer({
-            orderId: readyOrder.id,
-            backendStatus: String(readyOrder.status || 'pending').toLowerCase(),
+        if (assignedOrder) {
+          const matchedRest = restaurants.find((r) => r.id === assignedOrder.restaurant_id);
+          const s = String(assignedOrder.status || 'confirmed').toLowerCase();
+          const mappedDriverState =
+            s === 'delivering'
+              ? 'PICKED_UP'
+              : s === 'preparing'
+              ? 'READY'
+              : 'WAITING_KITCHEN';
+          setActiveFoodDelivery({
+            orderId: assignedOrder.id,
+            backendStatus: s,
             restaurantName: matchedRest?.name || 'Bếp Trung Tâm RideEat Kitchen',
             restaurantAddress: matchedRest?.address || 'Quận 1, TP.HCM',
-            customerName: readyOrder.customer_id || 'Khách hàng RideEat',
+            customerName: assignedOrder.customer_id || 'Khách hàng RideEat',
             customerPhone: '0908***123',
-            deliveryAddress: readyOrder.delivery_address || 'Điểm giao TP.HCM',
-            items: (readyOrder.items || []).map((it) => ({
+            deliveryAddress: assignedOrder.delivery_address || 'Điểm giao TP.HCM',
+            items: (assignedOrder.items || []).map((it) => ({
               name: it.name,
               qty: it.quantity || it.qty || 1,
               price: it.price || 0
             })),
-            total: Math.round(readyOrder.total_amount || 0),
-            deliveryFee: Math.round(readyOrder.delivery_fee || 15000),
-            pickupPin: readyOrder.id.slice(-4).toUpperCase(),
+            total: Math.round(assignedOrder.total_amount || 0),
+            deliveryFee: Math.round(assignedOrder.delivery_fee || 15000),
+            pickupPin: assignedOrder.id.slice(-4).toUpperCase(),
+            assignmentScore: assignedOrder.assignment_score ?? null,
+            assignmentReason: assignedOrder.assignment_reason || null,
+            state: mappedDriverState,
+            pickedUp: mappedDriverState === 'PICKED_UP',
             fromBackend: true
           });
           if (driverSoundEnabledRef.current) {
@@ -2994,13 +3034,13 @@ Quy tắc giao tiếp:
       } catch (_) {}
     };
 
-    pollAvailableFoodOrders();
-    const timer = setInterval(pollAvailableFoodOrders, 3000);
+    pollAssignedFoodOrders();
+    const timer = setInterval(pollAssignedFoodOrders, 2500);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [currentUser?.role, activeTab, driverOnline, isSimulationMode, activeFoodDelivery, incomingFoodOffer, restaurants]);
+  }, [currentUser?.id, currentUser?.role, activeTab, driverOnline, isSimulationMode, activeFoodDelivery, restaurants]);
 
   useEffect(() => {
     const isLiveCustomerFood =
@@ -3033,11 +3073,31 @@ Quy tắc giao tiếp:
         const backendSt = String(res.status || 'pending').toLowerCase();
         setActiveFoodOrder((curr) => {
           if (!curr || curr.order_id !== activeFoodOrder.order_id) return curr;
+          const matchedDrv = res.driver_id ? DEMO_DRIVER_ACCOUNTS.find((d) => d.id === res.driver_id) : null;
           const shipper = res.driver_id
-            ? curr.shipper || { name: `Tài xế (${res.driver_id.slice(0, 8)})`, plate: '59-A1 123.45' }
+            ? matchedDrv
+              ? { id: matchedDrv.id, name: matchedDrv.name, plate: matchedDrv.licensePlate }
+              : curr.shipper || { name: `Tài xế (${res.driver_id.slice(0, 8)})`, plate: '59-X3 888.99' }
             : curr.shipper;
-          if (curr.state === mapped && curr.backendStatus === backendSt && Boolean(shipper) === Boolean(curr.shipper) && !res.cancel_reason) return curr;
-          return { ...curr, state: mapped, status: mapped, backendStatus: backendSt, shipper, cancelReason: res.cancel_reason || curr.cancelReason };
+          if (
+            curr.state === mapped &&
+            curr.backendStatus === backendSt &&
+            Boolean(shipper) === Boolean(curr.shipper) &&
+            curr.assignmentReason === (res.assignment_reason || curr.assignmentReason) &&
+            !res.cancel_reason
+          ) {
+            return curr;
+          }
+          return {
+            ...curr,
+            state: mapped,
+            status: mapped,
+            backendStatus: backendSt,
+            shipper,
+            assignmentScore: res.assignment_score ?? curr.assignmentScore,
+            assignmentReason: res.assignment_reason || curr.assignmentReason,
+            cancelReason: res.cancel_reason || curr.cancelReason
+          };
         });
       } catch (_) {}
     };
@@ -4232,35 +4292,52 @@ Quy tắc giao tiếp:
 
       const ghosts = apiRegistry.map.generateNearbyDrivers(pickup);
 
+      const assignedDriverId = res.driver_id || res.driver?.id || null;
+      const matchedAutoDrv = assignedDriverId
+        ? DEMO_DRIVER_ACCOUNTS.find((d) => d.id === assignedDriverId)
+        : null;
+      const initialDriver = assignedDriverId
+        ? {
+            id: assignedDriverId,
+            name: matchedAutoDrv?.name || res.driver?.name || `Tài xế ${assignedDriverId}`,
+            plate: matchedAutoDrv?.licensePlate || res.driver?.license_plate || '59-X3 888.99',
+            vehicle: matchedAutoDrv?.vehicle || res.driver?.vehicle_model || 'Xe đối tác RideEat',
+            rating: matchedAutoDrv?.rating || 4.98
+          }
+        : null;
+      const isAutoAccepted = Boolean(initialDriver && (res.status === 'accepted' || res.state === 'DRIVER_ASSIGNED'));
+
       // Broadcast real-time ride request across event bus (to online driver tabs)
-      soaEventBus.publish('RIDE_REQUESTED', {
-        rideId: res.ride_id,
-        fromBackend: isFromBackend,
-        pickupName: pickup.name,
-        pickupLat: pickup.lat,
-        pickupLng: pickup.lng,
-        customerLat: customerLiveGps?.lat ?? pickup.lat,
-        customerLng: customerLiveGps?.lng ?? pickup.lng,
-        dropoffName: dropoff.name,
-        dropoffLat: dropoff.lat,
-        dropoffLng: dropoff.lng,
-        fare: Math.round(currentVehicleEstimate.finalFare * 0.8),
-        customerFare: currentVehicleEstimate.finalFare,
-        distanceKm: routeInfo.distance_km || 3.9,
-        customerName: currentUser?.name || 'Khách hàng',
-        customerPhone: '0901***888',
-        vehicleCode: currentVehicleEstimate.vehicleCode,
-        otpCode: res.otp_code,
-        paymentMethod,
-        scheduledAt: scheduledAtIso,
-        scheduledLabel,
-        scheduleNotes: scheduledRide ? scheduleNotes : null
-      });
+      if (!isAutoAccepted) {
+        soaEventBus.publish('RIDE_REQUESTED', {
+          rideId: res.ride_id,
+          fromBackend: isFromBackend,
+          pickupName: pickup.name,
+          pickupLat: pickup.lat,
+          pickupLng: pickup.lng,
+          customerLat: customerLiveGps?.lat ?? pickup.lat,
+          customerLng: customerLiveGps?.lng ?? pickup.lng,
+          dropoffName: dropoff.name,
+          dropoffLat: dropoff.lat,
+          dropoffLng: dropoff.lng,
+          fare: Math.round(currentVehicleEstimate.finalFare * 0.8),
+          customerFare: currentVehicleEstimate.finalFare,
+          distanceKm: routeInfo.distance_km || 3.9,
+          customerName: currentUser?.name || 'Khách hàng',
+          customerPhone: '0901***888',
+          vehicleCode: currentVehicleEstimate.vehicleCode,
+          otpCode: res.otp_code,
+          paymentMethod,
+          scheduledAt: scheduledAtIso,
+          scheduledLabel,
+          scheduleNotes: scheduledRide ? scheduleNotes : null
+        });
+      }
 
       const newCustomerRide = {
         ...res,
-        stage: 'SEARCHING',
-        state: 'REQUESTED',
+        stage: isAutoAccepted ? 'ARRIVING' : 'SEARCHING',
+        state: isAutoAccepted ? 'ARRIVING' : 'REQUESTED',
         fromBackend: isFromBackend,
         pickupName: pickup.name,
         pickupLat: pickup.lat,
@@ -4281,10 +4358,12 @@ Quy tắc giao tiếp:
         scheduledAt: scheduledAtIso,
         scheduledLabel,
         scheduleNotes: scheduledRide ? scheduleNotes : null,
-        driver: null,
-        liveDriverCoord: null,
+        assignmentScore: res.assignment_score ?? null,
+        assignmentReason: res.assignment_reason || null,
+        driver: initialDriver,
+        liveDriverCoord: res.current_lat != null && res.current_lng != null ? [res.current_lat, res.current_lng] : null,
         driverBearing: 0,
-        currentSpeedKmh: 0,
+        currentSpeedKmh: isAutoAccepted ? 28 : 0,
         approachPolyline: [],
         nearbyRadarDrivers: ghosts,
         createdAt: Date.now()
@@ -4293,6 +4372,22 @@ Quy tắc giao tiếp:
       setCustomerRides((prev) => [newCustomerRide, ...prev.filter((r) => r.ride_id !== newCustomerRide.ride_id)]);
       setFocusedCustomerRideId(newCustomerRide.ride_id);
       setRideBookingStep('TRACKING');
+      if (isAutoAccepted) {
+        const drvCoord =
+          res.current_lat != null && res.current_lng != null
+            ? { lat: res.current_lat, lng: res.current_lng }
+            : { lat: pickup.lat + 0.0028, lng: pickup.lng + 0.002 };
+        apiRegistry.map
+          .calculateApproachRoute(drvCoord, pickup, currentVehicleEstimate.vehicleCode)
+          .then((r) => {
+            if (r?.polyline?.length) {
+              setCustomerRides((prev) =>
+                prev.map((item) => (item.ride_id === newCustomerRide.ride_id ? { ...item, approachPolyline: r.polyline } : item))
+              );
+            }
+          })
+          .catch(() => {});
+      }
     } finally {
       setTimeout(() => {
         isBookingRideRef.current = false;
@@ -4570,7 +4665,9 @@ Quy tắc giao tiếp:
         paymentMethod,
         items: cart,
         finalTotal: foodFinalTotal,
-        voucherCode: selectedVoucherCode
+        voucherCode: selectedVoucherCode,
+        autoConfirm: true,
+        autoDispatch: true
       });
 
       const payRes = await apiRegistry.payment.processTransaction({
@@ -4589,19 +4686,31 @@ Quy tắc giao tiếp:
         });
       }
 
+    const matchedFoodDrv = orderRes.driver_id
+      ? DEMO_DRIVER_ACCOUNTS.find((d) => d.id === orderRes.driver_id)
+      : null;
+    const assignedFoodShipper = orderRes.driver_id
+      ? matchedFoodDrv
+        ? { id: matchedFoodDrv.id, name: matchedFoodDrv.name, plate: matchedFoodDrv.licensePlate }
+        : orderRes.shipper || { id: orderRes.driver_id, name: `Tài xế (${orderRes.driver_id})`, plate: '59-X3 888.99' }
+      : null;
+    const backendFoodSt = String(orderRes.backendStatus || orderRes.status || 'confirmed').toLowerCase();
+
     setTransactions((prev) => [{ ...payRes, type: 'DEBIT' }, ...prev]);
     setActiveFoodOrder({
       ...orderRes,
-      backendStatus: orderRes.backendStatus || 'pending',
+      backendStatus: backendFoodSt,
       paymentMethod,
       restaurantName: selectedRestaurant?.name,
       items: [...cart],
       total: foodFinalTotal,
-      shipper: null,
+      shipper: assignedFoodShipper,
+      assignmentScore: orderRes.assignment_score ?? null,
+      assignmentReason: orderRes.assignment_reason || null,
       fromBackend: Boolean(orderRes.fromBackend)
     });
 
-    // Push into GrabMerchant real-time orders & revenue
+    // Push into GrabMerchant real-time orders & revenue (auto-confirmed when merchantOpen)
     const newMerchantOrder = {
       orderId: orderRes.order_id,
       restaurantName: selectedRestaurant?.name || 'Nhà hàng RideEat',
@@ -4610,11 +4719,11 @@ Quy tắc giao tiếp:
       customerName: currentUser?.name || 'Khách hàng',
       customerPhone: '0908***123',
       orderTime: 'Vừa xong',
-      status: 'PENDING',
+      status: backendFoodSt === 'confirmed' ? 'CONFIRMED' : 'PENDING',
       prepMinutes: 15,
       deliveryFee,
       pickupPin: Math.floor(1000 + Math.random() * 9000).toString(),
-      shipper: null,
+      shipper: assignedFoodShipper,
       items: cart.map((c) => ({ name: c.name, qty: c.quantity, price: c.price })),
       total: foodFinalTotal,
       fromBackend: Boolean(orderRes.fromBackend)
@@ -4637,7 +4746,10 @@ Quy tắc giao tiếp:
     });
     soaEventBus.publish('FOOD_DELIVERY_REQUESTED', {
       orderId: orderRes.order_id,
-      backendStatus: 'pending',
+      driverId: orderRes.driver_id || null,
+      assignmentScore: orderRes.assignment_score ?? null,
+      assignmentReason: orderRes.assignment_reason || null,
+      backendStatus: backendFoodSt,
       restaurantName: newMerchantOrder.restaurantName,
       restaurantAddress: newMerchantOrder.restaurantAddress,
       customerName: newMerchantOrder.customerName,
@@ -5965,6 +6077,11 @@ Quy tắc giao tiếp:
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    {trackedRide.assignmentReason && (
+                      <span className="metric-pill" style={{ background: '#eff6ff', color: '#1d4ed8', border: '1px solid #93c5fd', fontWeight: 700 }}>
+                        ⚡ {trackedRide.assignmentReason}
+                      </span>
+                    )}
                     {(trackedRide.scheduledLabel || trackedRide.scheduledAt) && (
                       <span className="metric-pill" style={{ background: '#ecfdf5', color: '#166534', border: '1px solid #86efac', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
                         <Calendar className="w-3.5 h-3.5 text-emerald-600" />
@@ -6700,11 +6817,16 @@ Quy tắc giao tiếp:
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <div>
                     <strong>Đơn #{String(activeFoodOrder.order_id).slice(0, 8).toUpperCase()}</strong>
-                    <div className="price-sub">
+                      <div className="price-sub">
                       {activeFoodOrder.shipper?.name
                         ? `Tài xế: ${activeFoodOrder.shipper.name}${activeFoodOrder.shipper.plate ? ` (${activeFoodOrder.shipper.plate})` : ''}`
-                        : 'Đang chờ quán & tài xế...'}
+                        : 'Đang chờ quán & điều phối tài xế...'}
                     </div>
+                    {activeFoodOrder.assignmentReason && (
+                      <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#059669', marginTop: '3px' }}>
+                        ⚡ {activeFoodOrder.assignmentReason}
+                      </div>
+                    )}
                   </div>
                   <span className="oop-tag">
                     {activeFoodOrder.state === 'CANCELLED' ? (
@@ -7317,6 +7439,11 @@ Quy tắc giao tiếp:
                   <div className="price-sub" style={{ marginTop: '2px' }}>
                     Khách nhận: <strong>{activeFoodDelivery.customerName}</strong> ({activeFoodDelivery.customerPhone})
                   </div>
+                  {activeFoodDelivery.assignmentReason && (
+                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#059669', marginTop: '3px' }}>
+                      ⚡ {activeFoodDelivery.assignmentReason}
+                    </div>
+                  )}
                 </div>
                 <span
                   className="badge-soa"
@@ -7410,7 +7537,7 @@ Quy tắc giao tiếp:
                     onClick={handlePickupFoodDelivery}
                   >
                     {activeFoodDelivery.state === 'WAITING_KITCHEN'
-                      ? '⏳ Chờ Quán nhận đơn & bắt đầu làm món...'
+                      ? '⏳ Quán đã tự nhận đơn • Chờ quán bấm làm món...'
                       : `Đã lấy món (#${activeFoodDelivery.pickupPin || '5812'}) • Bắt đầu giao`}
                   </button>
                 ) : (
@@ -7443,6 +7570,11 @@ Quy tắc giao tiếp:
                   <div className="price-sub" style={{ marginTop: '2px' }}>
                     Khách hàng: <strong>{activeRide.customerName || 'Nguyễn Văn A'}</strong> ({activeRide.customerPhone || '0901***888'})
                   </div>
+                  {activeRide.assignmentReason && (
+                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#059669', marginTop: '3px' }}>
+                      ⚡ {activeRide.assignmentReason}
+                    </div>
+                  )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <button
@@ -7709,7 +7841,9 @@ Quy tắc giao tiếp:
             <div className="card" style={{ padding: '20px', textAlign: 'center' }}>
               <Compass className="w-8 h-8 text-slate-400" style={{ margin: '0 auto 8px' }} />
               <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                {driverOnline ? 'Đang chờ cuốc mới...' : 'Đang tạm nghỉ'}
+                {driverOnline
+                  ? '⚡ Chế độ Tự động Điều phối — Hệ thống sẽ tự chọn tài xế tối ưu nhất (không cần bấm nhận)'
+                  : 'Đang tạm nghỉ'}
               </div>
             </div>
           )}
@@ -7850,7 +7984,9 @@ Quy tắc giao tiếp:
                   <ShoppingBag className="w-5 h-5 text-amber-600" />
                   <span>Đơn đặt món GrabFood ({merchantOrders.filter((o) => o.status !== 'CANCELLED').length})</span>
                 </div>
-                <span className="badge-soa">Thời gian thực</span>
+                <span className="badge-soa" style={{ background: merchantOnline ? '#ecfdf5' : undefined, color: merchantOnline ? '#059669' : undefined }}>
+                  {merchantOnline ? '⚡ Quán mở: Tự nhận đơn' : 'Thời gian thực'}
+                </span>
               </div>
 
               {/* Mobile / Responsive Filter Chips */}

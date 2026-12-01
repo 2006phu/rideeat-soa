@@ -555,7 +555,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"restaurant_id\": \"{{restaurantId}}\",\n  \"items\": [\n    {\n      \"menu_item_id\": \"{{menuItemId}}\",\n      \"name\": \"Pho Bo Tai Lan Dac Biet\",\n      \"price\": 65000,\n      \"quantity\": 1\n    }\n  ],\n  \"delivery_address\": \"Cho Ben Thanh, Quan 1, TP.HCM\",\n  \"delivery_lat\": 10.7726,\n  \"delivery_lng\": 106.6980,\n  \"payment_method\": \"wallet\"\n}"
+              "raw": "{\n  \"restaurant_id\": \"{{restaurantId}}\",\n  \"items\": [\n    {\n      \"menu_item_id\": \"{{menuItemId}}\",\n      \"name\": \"Pho Bo Tai Lan Dac Biet\",\n      \"price\": 65000,\n      \"quantity\": 1\n    }\n  ],\n  \"delivery_address\": \"Cho Ben Thanh, Quan 1, TP.HCM\",\n  \"delivery_lat\": 10.7726,\n  \"delivery_lng\": 106.6980,\n  \"payment_method\": \"wallet\",\n  \"auto_confirm\": false,\n  \"auto_dispatch\": false\n}"
             },
             "url": { "raw": "{{baseUrl}}/api/food/orders", "host": ["{{baseUrl}}"], "path": ["api", "food", "orders"] }
           }
@@ -615,7 +615,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"restaurant_id\": \"{{restaurantId}}\",\n  \"items\": [\n    {\n      \"menu_item_id\": \"{{menuItemId}}\",\n      \"name\": \"Pho Bo Tai Lan Dac Biet\",\n      \"price\": 65000,\n      \"quantity\": 1\n    }\n  ],\n  \"delivery_address\": \"Cho Ben Thanh, Quan 1, TP.HCM\",\n  \"delivery_lat\": 10.7726,\n  \"delivery_lng\": 106.6980,\n  \"payment_method\": \"wallet\"\n}"
+              "raw": "{\n  \"restaurant_id\": \"{{restaurantId}}\",\n  \"items\": [\n    {\n      \"menu_item_id\": \"{{menuItemId}}\",\n      \"name\": \"Pho Bo Tai Lan Dac Biet\",\n      \"price\": 65000,\n      \"quantity\": 1\n    }\n  ],\n  \"delivery_address\": \"Cho Ben Thanh, Quan 1, TP.HCM\",\n  \"delivery_lat\": 10.7726,\n  \"delivery_lng\": 106.6980,\n  \"payment_method\": \"wallet\",\n  \"auto_confirm\": false,\n  \"auto_dispatch\": false\n}"
             },
             "url": { "raw": "{{baseUrl}}/api/food/orders", "host": ["{{baseUrl}}"], "path": ["api", "food", "orders"] }
           }

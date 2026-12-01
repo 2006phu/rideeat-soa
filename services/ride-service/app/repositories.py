@@ -1,7 +1,7 @@
 """Ride Repository Implementation inheriting from Generic SqlAlchemyRepository."""
 
-from typing import List, Optional
-from sqlalchemy import and_, or_, select, update
+from typing import Dict, List, Optional, Set
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Ride, RideMessage, RideStatus
@@ -129,6 +129,28 @@ class RideRepository(SqlAlchemyRepository[Ride]):
         await self._session.commit()
         await self._session.refresh(ride)
         return ride
+
+    async def list_busy_driver_ids(self) -> Set[str]:
+        """Return driver IDs currently executing an active ('accepted' or 'in_progress') ride."""
+        stmt = select(Ride.driver_id).where(
+            Ride.driver_id.is_not(None),
+            Ride.status.in_([RideStatus.ACCEPTED.value, RideStatus.IN_PROGRESS.value]),
+        )
+        result = await self._session.execute(stmt)
+        return {str(d) for d in result.scalars().all() if d}
+
+    async def count_recent_trips_by_driver(self) -> Dict[str, int]:
+        """Count non-cancelled rides per driver to support fairness dispatch scoring."""
+        stmt = (
+            select(Ride.driver_id, func.count(Ride.id))
+            .where(
+                Ride.driver_id.is_not(None),
+                Ride.status != RideStatus.CANCELLED.value,
+            )
+            .group_by(Ride.driver_id)
+        )
+        result = await self._session.execute(stmt)
+        return {str(drv): int(cnt) for drv, cnt in result.all() if drv}
 
     async def list_messages(self, ride_id: str, limit: int = 100) -> List[RideMessage]:
         """List chat messages for a ride in chronological order."""
