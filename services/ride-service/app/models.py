@@ -2,11 +2,11 @@
 
 import random
 import secrets
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional
 
-from sqlalchemy import DateTime, Float, String
+from sqlalchemy import Boolean, DateTime, Float, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from services.common.db.base import BaseORMModel, TimestampMixin
@@ -70,6 +70,9 @@ class Ride(BaseORMModel, TimestampMixin):
         default=_generate_otp,
     )
     scheduled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    arrived_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    handover_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    handover_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     share_token: Mapped[str] = mapped_column(
         String(64),
         nullable=False,
@@ -87,35 +90,81 @@ class Ride(BaseORMModel, TimestampMixin):
 
     # --- Encapsulated Domain State Machine Transitions ---
 
+    def _ensure_scheduled_time_reached(self, action_label: str) -> None:
+        """Enforce that scheduled rides cannot arrive or pick up before scheduled_at."""
+        if not self.scheduled_at:
+            return
+        sched = self.scheduled_at if self.scheduled_at.tzinfo else self.scheduled_at.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        if now < sched:
+            remaining_sec = int((sched - now).total_seconds())
+            mins, secs = divmod(max(remaining_sec, 1), 60)
+            raise BusinessRuleViolationException(
+                f"Chưa đến giờ hẹn đón ({sched.strftime('%H:%M %d/%m')}). Còn {mins} phút {secs:02d} giây nữa mới được {action_label}.",
+                details={"scheduled_at": sched.isoformat(), "remaining_seconds": remaining_sec},
+            )
+
     def accept(
         self,
         driver_id: str,
         driver_lat: Optional[float] = None,
         driver_lng: Optional[float] = None,
     ) -> None:
-        """Transition ride from 'searching' -> 'accepted' and assign driver."""
-        if self.status != RideStatus.SEARCHING.value:
+        """Transition ride from 'searching' -> 'accepted' or reassign a handover-requested scheduled ride."""
+        if not driver_id or not driver_id.strip():
+            raise BusinessRuleViolationException("Valid driver_id is required to accept a ride.")
+        clean_driver_id = driver_id.strip()
+        is_handover_takeover = (
+            self.status == RideStatus.ACCEPTED.value
+            and self.scheduled_at is not None
+            and bool(self.handover_requested)
+        )
+        if self.status != RideStatus.SEARCHING.value and not is_handover_takeover:
             raise InvalidStateTransitionException(
                 entity_name="Ride",
                 current_state=self.status,
                 target_state=RideStatus.ACCEPTED.value,
             )
-        if not driver_id or not driver_id.strip():
-            raise BusinessRuleViolationException("Valid driver_id is required to accept a ride.")
-        self.driver_id = driver_id.strip()
+        if is_handover_takeover and self.driver_id == clean_driver_id:
+            raise BusinessRuleViolationException(
+                "Bạn đã xin nhượng chuyến đặt lịch này và đang chờ tài xế khác nhận thay."
+            )
+        self.driver_id = clean_driver_id
         self.status = RideStatus.ACCEPTED.value
+        self.handover_requested = False
+        self.handover_reason = None
         if driver_lat is not None and driver_lng is not None:
             self.current_lat = float(driver_lat)
             self.current_lng = float(driver_lng)
 
+    def mark_arrived(self) -> None:
+        """Mark driver arrival at pickup point (blocks scheduled rides until scheduled_at)."""
+        if self.status != RideStatus.ACCEPTED.value:
+            raise InvalidStateTransitionException(
+                entity_name="Ride",
+                current_state=self.status,
+                target_state="arrived",
+            )
+        if self.handover_requested:
+            raise BusinessRuleViolationException(
+                "Chuyến đặt lịch đang chờ tài xế khác nhận thay. Vui lòng giữ lại chuyến trước khi báo đã đến nơi."
+            )
+        self._ensure_scheduled_time_reached("báo đã đến nơi")
+        self.arrived_at = datetime.now(timezone.utc)
+
     def start_ride(self, otp_code: Optional[str] = None) -> None:
-        """Transition ride from 'accepted' -> 'in_progress' after verifying OTP or QR code."""
+        """Transition ride from 'accepted' -> 'in_progress' after checking scheduled time & OTP/QR code."""
         if self.status != RideStatus.ACCEPTED.value:
             raise InvalidStateTransitionException(
                 entity_name="Ride",
                 current_state=self.status,
                 target_state=RideStatus.IN_PROGRESS.value,
             )
+        if self.handover_requested:
+            raise BusinessRuleViolationException(
+                "Chuyến đặt lịch đang chờ tài xế khác nhận thay. Vui lòng giữ lại chuyến trước khi đón khách."
+            )
+        self._ensure_scheduled_time_reached("đón khách và bắt đầu chuyến")
         if otp_code is not None and otp_code.strip() != "":
             provided = otp_code.strip()
             if provided != self.verification_otp and provided != self.share_token:
@@ -124,6 +173,24 @@ class Ride(BaseORMModel, TimestampMixin):
                     details={"expected_hint": f"Ends with {self.verification_otp[-2:]}"},
                 )
         self.status = RideStatus.IN_PROGRESS.value
+
+    def request_driver_handover(self, reason: str = "Tài xế xin nhượng chuyến đặt lịch") -> None:
+        """Mark an accepted scheduled ride as awaiting a replacement driver without dropping the customer booking."""
+        if self.status != RideStatus.ACCEPTED.value or not self.scheduled_at:
+            raise InvalidStateTransitionException(
+                entity_name="Ride",
+                current_state=self.status,
+                target_state="handover_requested",
+            )
+        self.handover_requested = True
+        self.handover_reason = (reason or "Tài xế xin nhượng chuyến đặt lịch").strip()[:255]
+
+    def cancel_driver_handover(self) -> None:
+        """Withdraw an active handover request so the current driver keeps the scheduled ride."""
+        if self.status != RideStatus.ACCEPTED.value or not self.handover_requested:
+            raise BusinessRuleViolationException("Chuyến hiện không ở trạng thái chờ tài xế nhận thay.")
+        self.handover_requested = False
+        self.handover_reason = None
 
     def update_live_location(self, latitude: float, longitude: float) -> None:
         """Update live GPS coordinates when ride is accepted or in progress."""

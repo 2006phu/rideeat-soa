@@ -47,6 +47,9 @@ async def lifespan(app: FastAPI):
         for col_sql in (
             "ALTER TABLE rides ADD COLUMN IF NOT EXISTS customer_lat DOUBLE PRECISION",
             "ALTER TABLE rides ADD COLUMN IF NOT EXISTS customer_lng DOUBLE PRECISION",
+            "ALTER TABLE rides ADD COLUMN IF NOT EXISTS arrived_at TIMESTAMPTZ",
+            "ALTER TABLE rides ADD COLUMN IF NOT EXISTS handover_requested BOOLEAN NOT NULL DEFAULT FALSE",
+            "ALTER TABLE rides ADD COLUMN IF NOT EXISTS handover_reason VARCHAR(255)",
         ):
             try:
                 await conn.execute(text(col_sql))

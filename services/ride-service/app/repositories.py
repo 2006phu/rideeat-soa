@@ -1,7 +1,7 @@
 """Ride Repository Implementation inheriting from Generic SqlAlchemyRepository."""
 
 from typing import List, Optional
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Ride, RideMessage, RideStatus
@@ -45,8 +45,17 @@ class RideRepository(SqlAlchemyRepository[Ride]):
         vehicle_types: Optional[List[str]] = None,
         limit: int = 50,
     ) -> List[Ride]:
-        """List available rides currently in 'searching' state awaiting a driver."""
-        stmt = select(Ride).where(Ride.status == RideStatus.SEARCHING.value)
+        """List available rides awaiting a driver (searching OR scheduled ride awaiting replacement driver)."""
+        stmt = select(Ride).where(
+            or_(
+                Ride.status == RideStatus.SEARCHING.value,
+                and_(
+                    Ride.status == RideStatus.ACCEPTED.value,
+                    Ride.scheduled_at.is_not(None),
+                    Ride.handover_requested.is_(True),
+                ),
+            )
+        )
         if vehicle_types:
             normalized = [vt.strip().lower() for vt in vehicle_types if vt and vt.strip()]
             if normalized:
@@ -70,23 +79,49 @@ class RideRepository(SqlAlchemyRepository[Ride]):
         driver_lat: Optional[float] = None,
         driver_lng: Optional[float] = None,
     ) -> Ride:
-        """Atomically assign driver and transition ride from 'searching' to 'accepted' in SQL."""
+        """Atomically assign driver ('searching' -> 'accepted') or take over a handover-requested scheduled ride."""
         if not driver_id or not driver_id.strip():
             raise BusinessRuleViolationException("Driver ID is required to accept a ride.")
         clean_driver_id = driver_id.strip()
         ride = await self.get_by_id_or_raise(ride_id)
+        is_handover_takeover = (
+            ride.status == RideStatus.ACCEPTED.value
+            and ride.scheduled_at is not None
+            and bool(ride.handover_requested)
+        )
+        if is_handover_takeover and ride.driver_id == clean_driver_id:
+            raise BusinessRuleViolationException(
+                "Bạn đã xin nhượng chuyến đặt lịch này và đang chờ tài xế khác nhận thay."
+            )
+
         values: dict = {
             "status": RideStatus.ACCEPTED.value,
             "driver_id": clean_driver_id,
+            "handover_requested": False,
+            "handover_reason": None,
         }
         if driver_lat is not None and driver_lng is not None:
             values["current_lat"] = float(driver_lat)
             values["current_lng"] = float(driver_lng)
-        stmt = (
-            update(Ride)
-            .where(Ride.id == ride_id, Ride.status == RideStatus.SEARCHING.value)
-            .values(**values)
-        )
+
+        if is_handover_takeover:
+            stmt = (
+                update(Ride)
+                .where(
+                    Ride.id == ride_id,
+                    Ride.status == RideStatus.ACCEPTED.value,
+                    Ride.scheduled_at.is_not(None),
+                    Ride.handover_requested.is_(True),
+                    Ride.driver_id != clean_driver_id,
+                )
+                .values(**values)
+            )
+        else:
+            stmt = (
+                update(Ride)
+                .where(Ride.id == ride_id, Ride.status == RideStatus.SEARCHING.value)
+                .values(**values)
+            )
         result = await self._session.execute(stmt)
         if (result.rowcount or 0) == 0:
             await self._session.refresh(ride)

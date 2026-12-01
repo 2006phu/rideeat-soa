@@ -3,7 +3,7 @@
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.ai_assistant import RideAIAssistant
-from app.models import Ride, RideMessage
+from app.models import Ride, RideMessage, RideStatus
 from app.pricing_strategy import RidePricingFactory
 from app.repositories import RideRepository
 from app.schemas import (
@@ -251,7 +251,15 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         driver_lat: Optional[float] = None,
         driver_lng: Optional[float] = None,
     ) -> Ride:
-        """Driver accepts a searching ride atomically; broadcasts WebSocket update and publishes 'ride.accepted'."""
+        """Driver accepts a searching ride (or claims a handover scheduled ride) atomically."""
+        existing = await self._repository.get_by_id_or_raise(ride_id)
+        was_handover = (
+            existing.status == RideStatus.ACCEPTED.value
+            and existing.scheduled_at is not None
+            and bool(existing.handover_requested)
+        )
+        previous_driver_id = existing.driver_id
+
         if hasattr(self._repository, "atomic_accept"):
             saved = await self._repository.atomic_accept(
                 ride_id=ride_id,
@@ -260,15 +268,17 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
                 driver_lng=driver_lng,
             )
         else:
-            ride = await self._repository.get_by_id_or_raise(ride_id)
-            ride.accept(driver_id=driver_id, driver_lat=driver_lat, driver_lng=driver_lng)
-            saved = await self._repository.save(ride)
+            existing.accept(driver_id=driver_id, driver_lat=driver_lat, driver_lng=driver_lng)
+            saved = await self._repository.save(existing)
 
         event_payload = {
             "ride_id": saved.id,
             "customer_id": saved.customer_id,
             "driver_id": saved.driver_id,
+            "previous_driver_id": previous_driver_id if was_handover else None,
             "status": saved.status,
+            "scheduled_at": saved.scheduled_at.isoformat() if saved.scheduled_at else None,
+            "handover_requested": saved.handover_requested,
             "verification_otp": saved.verification_otp,
             "current_lat": saved.current_lat,
             "current_lng": saved.current_lng,
@@ -280,9 +290,72 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             source_service="ride-service",
             payload=event_payload,
         )
+        if was_handover:
+            await self._ws_manager.broadcast_to_ride(
+                ride_id=saved.id,
+                payload={"event": "ride.driver_reassigned", "ride": event_payload},
+            )
         await self._ws_manager.broadcast_to_ride(
             ride_id=saved.id,
             payload={"event": "ride.accepted", "ride": event_payload},
+        )
+        return saved
+
+    async def arrive_ride(self, ride_id: str) -> Ride:
+        """Mark driver arrival at pickup point (enforces scheduled_at time gate)."""
+        ride = await self._repository.get_by_id_or_raise(ride_id)
+        ride.mark_arrived()
+        saved = await self._repository.save(ride)
+        await self._ws_manager.broadcast_to_ride(
+            ride_id=saved.id,
+            payload={
+                "event": "ride.arrived",
+                "ride_id": saved.id,
+                "status": saved.status,
+                "driver_id": saved.driver_id,
+                "arrived_at": saved.arrived_at.isoformat() if saved.arrived_at else None,
+            },
+        )
+        return saved
+
+    async def request_driver_handover(self, ride_id: str, reason: str) -> Ride:
+        """Mark an accepted scheduled ride as awaiting a replacement driver instead of cancelling."""
+        ride = await self._repository.get_by_id_or_raise(ride_id)
+        ride.request_driver_handover(reason=reason)
+        saved = await self._repository.save(ride)
+        event_payload = {
+            "ride_id": saved.id,
+            "customer_id": saved.customer_id,
+            "driver_id": saved.driver_id,
+            "status": saved.status,
+            "handover_requested": saved.handover_requested,
+            "handover_reason": saved.handover_reason,
+            "scheduled_at": saved.scheduled_at.isoformat() if saved.scheduled_at else None,
+        }
+        await self.publish_domain_event(
+            topic="ride.handover_requested",
+            source_service="ride-service",
+            payload=event_payload,
+        )
+        await self._ws_manager.broadcast_to_ride(
+            ride_id=saved.id,
+            payload={"event": "ride.handover_requested", "ride": event_payload},
+        )
+        return saved
+
+    async def cancel_driver_handover(self, ride_id: str) -> Ride:
+        """Withdraw an active handover request so the current driver keeps the scheduled ride."""
+        ride = await self._repository.get_by_id_or_raise(ride_id)
+        ride.cancel_driver_handover()
+        saved = await self._repository.save(ride)
+        await self._ws_manager.broadcast_to_ride(
+            ride_id=saved.id,
+            payload={
+                "event": "ride.handover_cancelled",
+                "ride_id": saved.id,
+                "driver_id": saved.driver_id,
+                "handover_requested": False,
+            },
         )
         return saved
 

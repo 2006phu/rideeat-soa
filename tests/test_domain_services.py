@@ -66,7 +66,7 @@ class TestCoreDomainServices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ride.status, "searching")
 
         # 1. Accept ride
-        ride.accept(driver_id="driver-88")
+        ride.accept(driver_id="driver-88", driver_lat=10.7725, driver_lng=106.6980)
         self.assertEqual(ride.status, "accepted")
         self.assertEqual(ride.driver_id, "driver-88")
         self.assertEqual(ride.current_lat, 10.7725)
@@ -332,6 +332,66 @@ class TestCoreDomainServices(unittest.IsolatedAsyncioTestCase):
         principal = verifier.verify_token(car_token)
         self.assertEqual(principal.uid, "demo-driver-002")
         self.assertEqual(principal.vehicle_type, "car4")
+
+    def test_10_scheduled_ride_time_gate_and_handover(self) -> None:
+        """Verifies scheduled rides allow immediate accept, lock arrive/start before scheduled_at, and require replacement on driver cancel."""
+        from datetime import timedelta
+
+        future_time = datetime.now(timezone.utc) + timedelta(minutes=30)
+
+        ride = ride_models.Ride(
+            id="ride-sched-01",
+            customer_id="demo-customer-001",
+            pickup_address="Ben Thanh",
+            pickup_lat=10.7726,
+            pickup_lng=106.6980,
+            dropoff_address="Landmark 81",
+            dropoff_lat=10.7952,
+            dropoff_lng=106.7218,
+            vehicle_type="motorbike",
+            distance_km=4.2,
+            duration_minutes=12.0,
+            estimated_price=30000.0,
+            discount_amount=0.0,
+            final_price=30000.0,
+            status=ride_models.RideStatus.SEARCHING.value,
+            verification_otp="1234",
+            scheduled_at=future_time,
+            handover_requested=False,
+        )
+
+        # 1. Driver claims scheduled ride immediately
+        ride.accept(driver_id="demo-driver-001")
+        self.assertEqual(ride.status, ride_models.RideStatus.ACCEPTED.value)
+        self.assertEqual(ride.driver_id, "demo-driver-001")
+
+        # 2. Cannot mark arrived or start ride before scheduled_at
+        with self.assertRaises(BusinessRuleViolationException):
+            ride.mark_arrived()
+        with self.assertRaises(BusinessRuleViolationException):
+            ride.start_ride(otp_code=ride.verification_otp)
+
+        # 3. Driver wants to cancel -> handover requested, original driver stays locked
+        ride.request_driver_handover(reason="Ban viec dot xuat")
+        self.assertTrue(ride.handover_requested)
+        self.assertEqual(ride.driver_id, "demo-driver-001")
+        self.assertEqual(ride.status, ride_models.RideStatus.ACCEPTED.value)
+
+        # Same driver cannot accept their own handover
+        with self.assertRaises(BusinessRuleViolationException):
+            ride.accept(driver_id="demo-driver-001")
+
+        # 4. Replacement driver takes over atomically -> original driver released
+        ride.accept(driver_id="demo-driver-003")
+        self.assertEqual(ride.driver_id, "demo-driver-003")
+        self.assertFalse(ride.handover_requested)
+
+        # 5. Once scheduled time arrives, mark_arrived & start_ride succeed
+        ride.scheduled_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+        ride.mark_arrived()
+        self.assertIsNotNone(ride.arrived_at)
+        ride.start_ride(otp_code=ride.verification_otp)
+        self.assertEqual(ride.status, ride_models.RideStatus.IN_PROGRESS.value)
 
 
 if __name__ == "__main__":

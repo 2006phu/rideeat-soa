@@ -793,6 +793,7 @@ export default function App() {
     return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
   });
   const [scheduleNotes, setScheduleNotes] = useState('Đón tại sảnh chính');
+  const [scheduleClockNow, setScheduleClockNow] = useState(() => Date.now());
     const [merchantAddress, setMerchantAddress] = useState('84 Đặng Văn Ngữ, Phú Nhuận, TP.HCM');
   const [merchantCuisine, setMerchantCuisine] = useState('RICE');
   const [merchantBankName, setMerchantBankName] = useState('Vietcombank');
@@ -1144,6 +1145,11 @@ export default function App() {
       })
       .catch(() => {});
 
+    const scheduledAtVal = offer.scheduledAt || acceptResp?.scheduled_at || null;
+    const scheduledLabelVal =
+      offer.scheduledLabel ||
+      (scheduledAtVal ? new Date(scheduledAtVal).toLocaleString('vi-VN') : null);
+
     setActiveRide({
       ride_id: offer.rideId,
       pickupName: offer.pickupName,
@@ -1162,6 +1168,11 @@ export default function App() {
       customerPhone: offer.customerPhone,
       distanceKm: offer.distanceKm,
       vehicleCode: offer.vehicleCode,
+      scheduledAt: scheduledAtVal,
+      scheduledLabel: scheduledLabelVal,
+      scheduleNotes: offer.scheduleNotes || null,
+      handoverRequested: false,
+      handoverReason: null,
       driver: assignedDriver
     });
     setRideStage('ARRIVING');
@@ -1175,7 +1186,8 @@ export default function App() {
       driver: assignedDriver,
       driverLat: driverOrigin.lat,
       driverLng: driverOrigin.lng,
-      otpCode: offer.otpCode
+      otpCode: offer.otpCode,
+      scheduledAt: scheduledAtVal
     });
   };
 
@@ -1210,12 +1222,48 @@ export default function App() {
     }
   };
 
+  const getScheduledRemainingMs = (scheduledAt) => {
+    if (!scheduledAt) return 0;
+    const targetMs = new Date(scheduledAt).getTime();
+    if (Number.isNaN(targetMs)) return 0;
+    return Math.max(0, targetMs - scheduleClockNow);
+  };
+
+  const formatCountdownText = (ms) => {
+    const totalSec = Math.max(1, Math.ceil(ms / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    if (hrs > 0) return `${hrs}g ${String(mins).padStart(2, '0')}p ${String(secs).padStart(2, '0')}s`;
+    return `${String(mins).padStart(2, '0')}p ${String(secs).padStart(2, '0')}s`;
+  };
+
   // Driver Step-by-Step Dispatch Workflow (Syncs to Backend ride-service when in Live Docker Mode)
   const handleDriverAdvanceTrip = async () => {
     if (!activeRide) return;
+    if (activeRide.state === 'ARRIVING' || activeRide.state === 'ARRIVED') {
+      if (activeRide.handoverRequested) {
+        setOtpVerifyMessage('⚠️ Chuyến đang chờ tài xế khác nhận thay. Hãy bấm "Giữ lại cuốc" nếu muốn tiếp tục đón khách.');
+        return;
+      }
+      const remMs = getScheduledRemainingMs(activeRide.scheduledAt);
+      if (remMs > 0) {
+        setOtpVerifyMessage(`⏳ Chưa đến giờ hẹn đón! Còn ${formatCountdownText(remMs)} mới được báo Đã tới điểm đón / Đón khách.`);
+        return;
+      }
+    }
     if (activeRide.state === 'ARRIVING') {
+      if (activeRide.fromBackend || !isSimulationMode) {
+        try {
+          await apiRegistry.ride.arriveRide(activeRide.ride_id);
+        } catch (err) {
+          setOtpVerifyMessage(`⏳ ${err?.message || 'Chưa thể báo đã đến nơi.'}`);
+          return;
+        }
+      }
       setActiveRide((prev) => ({ ...prev, state: 'ARRIVED' }));
       setRideStage('ARRIVED');
+      setOtpVerifyMessage('📍 Đã báo tới điểm đón! Chờ khách lên xe để bắt đầu chuyến.');
       soaEventBus.publish('RIDE_STAGE_CHANGED', {
         rideId: activeRide.ride_id,
         stage: 'ARRIVED'
@@ -1275,6 +1323,67 @@ export default function App() {
         setOtpInput('');
       }, 3500);
     }
+  };
+
+  // Driver Requests Cancel / Handover on Accepted Ride
+  const handleDriverCancelActiveRide = async () => {
+    if (!activeRide) return;
+    const isScheduled = Boolean(activeRide.scheduledAt);
+    if (activeRide.fromBackend || !isSimulationMode) {
+      try {
+        const res = await apiRegistry.ride.cancelRide(
+          activeRide.ride_id,
+          isScheduled ? 'Tài xế bận, xin nhượng chuyến đặt lịch' : 'Cancelled by driver'
+        );
+        if (res?.handover_requested || isScheduled) {
+          setActiveRide((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  handoverRequested: true,
+                  handoverReason: res?.handover_reason || 'Tài xế bận, xin nhượng chuyến đặt lịch'
+                }
+              : prev
+          );
+          setOtpVerifyMessage('⏳ Đã gửi yêu cầu hủy lịch: cần chờ tài xế khác nhận thay chuyến này thì bạn mới được hủy!');
+          return;
+        }
+      } catch (err) {
+        alert(`⚠️ Không thể hủy chuyến: ${err?.message || 'Vui lòng thử lại.'}`);
+        return;
+      }
+    } else if (isScheduled) {
+      setActiveRide((prev) =>
+        prev
+          ? {
+              ...prev,
+              handoverRequested: true,
+              handoverReason: 'Tài xế bận, xin nhượng chuyến đặt lịch'
+            }
+          : prev
+      );
+      setOtpVerifyMessage('⏳ Chuyến đặt lịch đang chờ tài xế khác nhận thay.');
+      return;
+    }
+    setActiveRide(null);
+    setRideStage('IDLE');
+    setOtpVerifyMessage('');
+  };
+
+  const handleDriverWithdrawHandover = async () => {
+    if (!activeRide) return;
+    if (activeRide.fromBackend || !isSimulationMode) {
+      try {
+        await apiRegistry.ride.cancelDriverHandover(activeRide.ride_id);
+      } catch (err) {
+        alert(`⚠️ Không thể hủy yêu cầu nhượng chuyến: ${err?.message || 'Vui lòng thử lại.'}`);
+        return;
+      }
+    }
+    setActiveRide((prev) =>
+      prev ? { ...prev, handoverRequested: false, handoverReason: null } : prev
+    );
+    setOtpVerifyMessage('✅ Đã giữ lại chuyến đặt lịch này.');
   };
 
   // Merchant Simulate Incoming Food Order (Testing Button)
@@ -2327,6 +2436,10 @@ Quy tắc giao tiếp:
           vehicleCode: evt.vehicleCode,
           paymentMethod: evt.paymentMethod,
           otpCode: evt.otpCode,
+          scheduledAt: evt.scheduledAt || null,
+          scheduledLabel: evt.scheduledLabel || null,
+          scheduleNotes: evt.scheduleNotes || null,
+          handoverRequested: Boolean(evt.handoverRequested),
           fromBackend: Boolean(evt.fromBackend && !String(evt.rideId).startsWith('RIDE-'))
         };
       });
@@ -2668,6 +2781,86 @@ Quy tắc giao tiếp:
     };
   }, [currentUser?.id, currentUser?.role, activeTab, driverOnline]);
 
+  // Live 1-second countdown ticker for scheduled rides
+  useEffect(() => {
+    const hasScheduledActive =
+      Boolean(activeRide?.scheduledAt) ||
+      Boolean(incomingRideOffer?.scheduledAt) ||
+      customerRides.some((r) => r.scheduledAt && r.stage !== 'COMPLETED');
+    if (!hasScheduledActive) return;
+    setScheduleClockNow(Date.now());
+    const timer = setInterval(() => {
+      setScheduleClockNow(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeRide?.scheduledAt, incomingRideOffer?.scheduledAt, customerRides]);
+
+  // Restore Driver's accepted / in_progress ride from backend (important for scheduled rides)
+  useEffect(() => {
+    const canRestore =
+      currentUser &&
+      (currentUser.role === 'DRIVER' || activeTab === 'PARTNER') &&
+      !isSimulationMode &&
+      !activeRide;
+    if (!canRestore) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiRegistry.ride.getMyRides();
+        if (cancelled || res?._mode !== 'LIVE_BACKEND') return;
+        const list = Array.isArray(res.items) ? res.items : [];
+        const mine = list.find(
+          (r) =>
+            r &&
+            r.driver_id === currentUser.id &&
+            (r.status === 'accepted' || r.status === 'in_progress')
+        );
+        if (!mine) return;
+        const customerFare = Math.round(mine.final_price || mine.estimated_price || 35000);
+        const restoredState =
+          mine.status === 'in_progress'
+            ? 'IN_PROGRESS'
+            : mine.arrived_at
+            ? 'ARRIVED'
+            : 'ARRIVING';
+        setActiveRide({
+          ride_id: mine.id,
+          pickupName: mine.pickup_address || 'Điểm đón khách hàng',
+          dropoffName: mine.dropoff_address || 'Điểm trả khách hàng',
+          pickupLat: mine.pickup_lat,
+          pickupLng: mine.pickup_lng,
+          customerLat: mine.customer_lat ?? mine.pickup_lat,
+          customerLng: mine.customer_lng ?? mine.pickup_lng,
+          dropoffLat: mine.dropoff_lat,
+          dropoffLng: mine.dropoff_lng,
+          fare: Math.round(customerFare * 0.8),
+          state: restoredState,
+          fromBackend: true,
+          otp_code: mine.verification_otp || '1234',
+          customerName: mine.customer_id || 'Khách hàng RideEat',
+          customerPhone: '0901***888',
+          distanceKm: mine.distance_km || 3.5,
+          vehicleCode: (mine.vehicle_type || 'BIKE').toUpperCase(),
+          scheduledAt: mine.scheduled_at || null,
+          scheduledLabel: mine.scheduled_at ? new Date(mine.scheduled_at).toLocaleString('vi-VN') : null,
+          handoverRequested: Boolean(mine.handover_requested),
+          handoverReason: mine.handover_reason || null,
+          driver: {
+            id: currentUser.id,
+            name: currentUser.name || 'Tài xế RideEat',
+            plate: currentUser.licensePlate || '59-X3 888.99',
+            vehicle: currentUser.vehicleType || 'motorbike',
+            rating: 4.98
+          }
+        });
+        setRideStage(restoredState);
+      } catch (_) {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, currentUser?.role, activeTab, isSimulationMode, activeRide]);
+
   // ============================================================================
   // DRIVER BACKEND POLLING (POLL GET /api/rides/available IN DOCKER LIVE MODE)
   // ============================================================================
@@ -2692,7 +2885,11 @@ Quy tắc giao tiếp:
         const nextRide = candidates.find(
           (r) => {
             if (!r || !r.id) return false;
-            if (r.status !== 'searching' && r.status !== 'requested') return false;
+            if (r.driver_id && r.driver_id === currentUser?.id) return false;
+            const isSearching = r.status === 'searching' || r.status === 'requested';
+            const isHandover =
+              r.status === 'accepted' && Boolean(r.scheduled_at) && Boolean(r.handover_requested);
+            if (!isSearching && !isHandover) return false;
             if (declinedRideIdsRef.current.has(r.id)) return false;
             const rideCat = normalizeDriverVehicleCat(r.vehicle_type) || 'BIKE';
             return rideCat === drvCat;
@@ -2718,6 +2915,10 @@ Quy tắc giao tiếp:
             vehicleCode: (nextRide.vehicle_type || 'BIKE').toUpperCase(),
             paymentMethod: (nextRide.payment_method || 'WALLET').toUpperCase(),
             otpCode: nextRide.verification_otp || '1234',
+            scheduledAt: nextRide.scheduled_at || null,
+            scheduledLabel: nextRide.scheduled_at ? new Date(nextRide.scheduled_at).toLocaleString('vi-VN') : null,
+            handoverRequested: Boolean(nextRide.handover_requested),
+            handoverReason: nextRide.handover_reason || null,
             fromBackend: true
           });
           if (driverSoundEnabledRef.current) {
@@ -3019,17 +3220,21 @@ Quy tắc giao tiếp:
       let becameInProgress = false;
       let becameCompleted = false;
 
-      if (st === 'accepted' && currentTarget.stage === 'SEARCHING') {
-        nextStage = 'ARRIVING';
-        nextSpeed = 28;
-        becameAccepted = true;
+      if (st === 'accepted' && (currentTarget.stage === 'SEARCHING' || (rideData.driver_id && currentTarget.driver?.id !== rideData.driver_id))) {
+        nextStage = rideData.arrived_at ? 'ARRIVED' : 'ARRIVING';
+        nextSpeed = rideData.arrived_at ? 0 : 28;
+        becameAccepted = currentTarget.stage === 'SEARCHING';
+        const matchedAccount = DEMO_DRIVER_ACCOUNTS.find((d) => d.id === rideData.driver_id);
         nextDriver = {
           id: rideData.driver_id || 'demo-driver-001',
-          name: 'Trần Minh Tài (Tài xế trực tuyến)',
-          plate: '59-X3 888.99',
-          vehicle: 'Honda SH 150i ABS',
+          name: matchedAccount ? matchedAccount.name : `Tài xế ${rideData.driver_id || 'trực tuyến'}`,
+          plate: matchedAccount?.licensePlate || '59-X3 888.99',
+          vehicle: matchedAccount?.vehicle || 'Xe đối tác RideEat',
           rating: 4.98
         };
+      } else if (st === 'accepted' && rideData.arrived_at && currentTarget.stage === 'ARRIVING') {
+        nextStage = 'ARRIVED';
+        nextSpeed = 0;
       } else if (st === 'in_progress' && currentTarget.stage !== 'IN_PROGRESS') {
         nextStage = 'IN_PROGRESS';
         nextSpeed = 32;
@@ -3048,6 +3253,14 @@ Quy tắc giao tiếp:
             stage: nextStage,
             state: nextStage === 'SEARCHING' ? 'REQUESTED' : nextStage,
             driver: nextDriver || r.driver,
+            handoverRequested:
+              rideData.handover_requested !== undefined
+                ? Boolean(rideData.handover_requested)
+                : r.handoverRequested,
+            handoverReason:
+              rideData.handover_reason !== undefined
+                ? rideData.handover_reason
+                : r.handoverReason,
             otp_code: rideData.verification_otp || r.otp_code,
             liveDriverCoord: nextCoord || r.liveDriverCoord,
             currentSpeedKmh: nextSpeed
@@ -3087,8 +3300,14 @@ Quy tắc giao tiếp:
       if (customerRideWsMapRef.current.has(rideId)) return;
       const ws = apiRegistry.ride.openRideWebSocket(rideId, (msg) => {
         if (!msg || !msg.event) return;
-        if (msg.event === 'ride.accepted' && msg.ride) {
-          applyBackendCustomerRideState(rideId, { ...msg.ride, status: 'accepted' });
+        if ((msg.event === 'ride.accepted' || msg.event === 'ride.driver_reassigned') && msg.ride) {
+          applyBackendCustomerRideState(rideId, { ...msg.ride, status: 'accepted', handover_requested: false });
+        } else if (msg.event === 'ride.arrived') {
+          applyBackendCustomerRideState(rideId, { status: 'accepted', arrived_at: msg.arrived_at || new Date().toISOString() });
+        } else if (msg.event === 'ride.handover_requested' && msg.ride) {
+          applyBackendCustomerRideState(rideId, { ...msg.ride, status: 'accepted', handover_requested: true });
+        } else if (msg.event === 'ride.handover_cancelled') {
+          applyBackendCustomerRideState(rideId, { status: 'accepted', handover_requested: false });
         } else if (msg.event === 'ride.started') {
           applyBackendCustomerRideState(rideId, { status: 'in_progress' });
         } else if (msg.event === 'ride.completed') {
@@ -3168,6 +3387,11 @@ Quy tắc giao tiếp:
             ? { ...curr, customerLat: msg.latitude, customerLng: msg.longitude }
             : curr
         );
+      } else if (msg.event === 'ride.driver_reassigned' && msg.ride?.driver_id && msg.ride.driver_id !== currentUser?.id) {
+        setActiveRide(null);
+        setRideStage('IDLE');
+        setOtpVerifyMessage('');
+        alert(`✅ Đã có tài xế khác nhận thay chuyến đặt lịch #${rideId}. Chuyến của bạn đã được hủy thành công!`);
       } else if (msg.event === 'ride.cancelled') {
         setActiveRide(null);
         setRideStage('IDLE');
@@ -3199,13 +3423,28 @@ Quy tắc giao tiếp:
             setRideStage('IDLE');
             return;
           }
-          if (latest.customer_lat != null && latest.customer_lng != null) {
-            setActiveRide((curr) =>
-              curr && curr.ride_id === rideId
-                ? { ...curr, customerLat: latest.customer_lat, customerLng: latest.customer_lng }
-                : curr
-            );
+          if (latest.driver_id && currentUser?.id && latest.driver_id !== currentUser.id) {
+            setActiveRide(null);
+            setRideStage('IDLE');
+            setOtpVerifyMessage('');
+            alert(`✅ Đã có tài xế khác nhận thay chuyến đặt lịch #${rideId}. Chuyến của bạn đã được hủy thành công!`);
+            return;
           }
+          setActiveRide((curr) =>
+            curr && curr.ride_id === rideId
+              ? {
+                  ...curr,
+                  customerLat: latest.customer_lat ?? curr.customerLat,
+                  customerLng: latest.customer_lng ?? curr.customerLng,
+                  handoverRequested: Boolean(latest.handover_requested),
+                  handoverReason: latest.handover_reason || null,
+                  state:
+                    latest.arrived_at && curr.state === 'ARRIVING'
+                      ? 'ARRIVED'
+                      : curr.state
+                }
+              : curr
+          );
         }
       } catch (_) {}
     };
@@ -3922,7 +4161,11 @@ Quy tắc giao tiếp:
       let scheduledLabel = null;
       if (scheduledRide && scheduleDate && scheduleTime) {
         const parsed = new Date(`${scheduleDate}T${scheduleTime}:00`);
-        scheduledAtIso = Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+        if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now() + 15000) {
+          alert('⚠️ Giờ đón đặt lịch phải nằm ở tương lai (sau thời điểm hiện tại ít nhất 1 phút).');
+          return;
+        }
+        scheduledAtIso = parsed.toISOString();
         const [yyyy, mm, dd] = scheduleDate.split('-');
         scheduledLabel = `${dd}/${mm}/${yyyy} lúc ${scheduleTime}`;
       }
@@ -3978,7 +4221,10 @@ Quy tắc giao tiếp:
         customerPhone: '0901***888',
         vehicleCode: currentVehicleEstimate.vehicleCode,
         otpCode: res.otp_code,
-        paymentMethod
+        paymentMethod,
+        scheduledAt: scheduledAtIso,
+        scheduledLabel,
+        scheduleNotes: scheduledRide ? scheduleNotes : null
       });
 
       const newCustomerRide = {
@@ -4088,6 +4334,8 @@ Quy tắc giao tiếp:
   useEffect(() => {
     if (!isSimulationMode && activeRide?.fromBackend) return;
     if (rideStage !== 'ARRIVING' || !activeRide || approachPolyline.length === 0) return;
+    if (activeRide.handoverRequested) return;
+    if (activeRide.scheduledAt && scheduleClockNow < new Date(activeRide.scheduledAt).getTime()) return;
 
     const interval = setInterval(() => {
       setApproachStep((prev) => {
@@ -4111,7 +4359,7 @@ Quy tắc giao tiếp:
     }, 550);
 
     return () => clearInterval(interval);
-  }, [rideStage, activeRide, approachPolyline]);
+  }, [rideStage, activeRide, approachPolyline, isSimulationMode, scheduleClockNow]);
 
   // Stage 3: ARRIVED Engine (In Simulation Mode: Waiting for customer to board ~3.5s)
   useEffect(() => {
@@ -4533,6 +4781,15 @@ Quy tắc giao tiếp:
   const handleDriverVerifyOtp = async () => {
     if (!activeRide) {
       setOtpVerifyMessage('Hiện chưa có chuyến xe nào đang chờ.');
+      return;
+    }
+    if (activeRide.handoverRequested) {
+      setOtpVerifyMessage('⚠️ Chuyến đang chờ tài xế khác nhận thay. Hãy giữ lại cuốc trước khi đón khách.');
+      return;
+    }
+    const remMs = getScheduledRemainingMs(activeRide.scheduledAt);
+    if (remMs > 0) {
+      setOtpVerifyMessage(`⏳ Chưa đến giờ hẹn đón! Còn ${formatCountdownText(remMs)} mới được đón khách.`);
       return;
     }
     if (activeRide.fromBackend || !isSimulationMode) {
@@ -5119,6 +5376,14 @@ Quy tắc giao tiếp:
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
                       {[
                         {
+                          label: '+2 phút (Demo)',
+                          apply: () => {
+                            const d = new Date(Date.now() + 2 * 60000);
+                            setScheduleDate(d.toISOString().slice(0, 10));
+                            setScheduleTime(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
+                          },
+                        },
+                        {
                           label: '+30 phút',
                           apply: () => {
                             const d = new Date(Date.now() + 30 * 60000);
@@ -5629,6 +5894,24 @@ Quy tắc giao tiếp:
                     {trackedRide.vehicleName || 'Xe đã chọn'} • {(trackedRide.fare || 0).toLocaleString('vi-VN')} đ
                   </div>
                 </div>
+
+                {/* HANDOVER STATUS BANNER FOR CUSTOMER */}
+                {trackedRide.handoverRequested && (
+                  <div
+                    style={{
+                      background: themeMode === 'dark' ? 'rgba(245, 158, 11, 0.16)' : '#fffbeb',
+                      border: '1px solid #fcd34d',
+                      color: themeMode === 'dark' ? '#fcd34d' : '#92400e',
+                      borderRadius: '10px',
+                      padding: '8px 12px',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      marginBottom: '10px'
+                    }}
+                  >
+                    🔄 Tài xế hiện tại xin nhượng lịch hẹn — hệ thống vẫn giữ chuyến của bạn và đang tìm tài xế thay thế!
+                  </div>
+                )}
 
                 {/* PROGRESS BAR FOR SEARCHING */}
                 {trackedStage === 'SEARCHING' && (
@@ -6741,15 +7024,23 @@ Quy tắc giao tiếp:
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <Bell className="w-5 h-5 text-blue-500 animate-bounce" />
                   <span style={{ fontWeight: 800, fontSize: '1.05rem', color: themeMode === 'dark' ? '#93c5fd' : '#1e3a8a' }}>
-                    🚨 CUỐC XE MỚI ĐẾN TỔNG ĐÀI!
+                    {incomingRideOffer.handoverRequested
+                      ? '🔄 CHUYẾN ĐẶT LỊCH CẦN TÀI XẾ NHẬN THAY!'
+                      : incomingRideOffer.scheduledAt
+                      ? '📅 CUỐC ĐẶT LỊCH HẸN ĐÓN MỚI!'
+                      : '🚨 CUỐC XE MỚI ĐẾN TỔNG ĐÀI!'}
                   </span>
                 </div>
                 <div
                   style={{
-                    background: '#1d4ed8',
+                    background: incomingRideOffer.handoverRequested
+                      ? '#d97706'
+                      : incomingRideOffer.scheduledAt
+                      ? '#059669'
+                      : '#1d4ed8',
                     color: '#ffffff',
                     fontWeight: 700,
                     padding: '4px 12px',
@@ -6757,9 +7048,34 @@ Quy tắc giao tiếp:
                     fontSize: '0.82rem'
                   }}
                 >
-                  Đang chờ nhận
+                  {incomingRideOffer.handoverRequested
+                    ? 'Đang chờ nhận thay'
+                    : incomingRideOffer.scheduledAt
+                    ? `Hẹn: ${incomingRideOffer.scheduledLabel || new Date(incomingRideOffer.scheduledAt).toLocaleString('vi-VN')}`
+                    : 'Đang chờ nhận'}
                 </div>
               </div>
+              {incomingRideOffer.scheduledAt && (
+                <div
+                  style={{
+                    background: themeMode === 'dark' ? 'rgba(5, 150, 105, 0.18)' : '#ecfdf5',
+                    border: '1px solid #6ee7b7',
+                    color: themeMode === 'dark' ? '#a7f3d0' : '#065f46',
+                    borderRadius: '10px',
+                    padding: '8px 12px',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    marginBottom: '12px'
+                  }}
+                >
+                  📅 Nhận trước ngay bây giờ • Đến giờ hẹn (<strong>{incomingRideOffer.scheduledLabel || new Date(incomingRideOffer.scheduledAt).toLocaleString('vi-VN')}</strong>) mới bấm &quot;Đã tới điểm đón&quot; &amp; &quot;Đón khách&quot;.
+                  {incomingRideOffer.handoverRequested && (
+                    <div style={{ marginTop: '4px', color: themeMode === 'dark' ? '#fde68a' : '#b45309' }}>
+                      🔄 Tài xế cũ xin hủy lịch ({incomingRideOffer.handoverReason || 'Bận việc đột xuất'}) — bấm Chấp nhận để nhận thay ngay!
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="grid-2" style={{ gap: '14px', marginBottom: '16px' }}>
                 <div>
@@ -7139,44 +7455,156 @@ Quy tắc giao tiếp:
                 </div>
               </div>
 
-              {/* ACTION BUTTON TO ADVANCE STAGE */}
-              <div>
-                {activeRide.state === 'ARRIVING' && (
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    style={{ width: '100%', padding: '12px' }}
-                    onClick={handleDriverAdvanceTrip}
+              {/* SCHEDULED TIME & HANDOVER STATUS BANNERS */}
+              {activeRide.scheduledAt && (() => {
+                const remMs = getScheduledRemainingMs(activeRide.scheduledAt);
+                const locked = remMs > 0;
+                return (
+                  <div
+                    style={{
+                      background: locked
+                        ? themeMode === 'dark'
+                          ? 'rgba(245, 158, 11, 0.16)'
+                          : '#fffbeb'
+                        : themeMode === 'dark'
+                        ? 'rgba(16, 185, 129, 0.16)'
+                        : '#ecfdf5',
+                      border: `1px solid ${locked ? '#fcd34d' : '#6ee7b7'}`,
+                      color: locked
+                        ? themeMode === 'dark'
+                          ? '#fcd34d'
+                          : '#92400e'
+                        : themeMode === 'dark'
+                        ? '#6ee7b7'
+                        : '#065f46',
+                      borderRadius: '10px',
+                      padding: '10px 12px',
+                      fontSize: '0.84rem',
+                      fontWeight: 600,
+                      marginBottom: '12px'
+                    }}
                   >
-                    Đã tới điểm đón
-                  </button>
-                )}
-                {activeRide.state === 'ARRIVED' && (
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    style={{ width: '100%', padding: '12px', background: '#2563eb', borderColor: '#2563eb' }}
-                    onClick={handleDriverAdvanceTrip}
-                  >
-                    Bắt đầu chuyến
-                  </button>
-                )}
-                {activeRide.state === 'IN_PROGRESS' && (
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    style={{ width: '100%', padding: '12px', background: '#00b14f', borderColor: '#00b14f' }}
-                    onClick={handleDriverAdvanceTrip}
-                  >
-                    Hoàn thành (+{activeRide.fare?.toLocaleString('vi-VN')}đ)
-                  </button>
-                )}
-                {activeRide.state === 'COMPLETED' && (
-                  <div style={{ textAlign: 'center', padding: '10px', color: '#00b14f', fontWeight: 700 }}>
-                    ✓ Đã hoàn tất
+                    {locked
+                      ? `⏳ Chưa đến giờ hẹn đón (còn ${formatCountdownText(remMs)}). Đến giờ hệ thống mới mở nút "Đã tới điểm đón" và "Bắt đầu chuyến".`
+                      : '✅ Đã đến giờ hẹn đón! Bạn có thể bấm "Đã tới điểm đón" và "Bắt đầu chuyến" ngay.'}
                   </div>
-                )}
-              </div>
+                );
+              })()}
+
+              {activeRide.handoverRequested && (
+                <div
+                  style={{
+                    background: themeMode === 'dark' ? 'rgba(217, 119, 6, 0.2)' : '#fef3c7',
+                    border: '1.5px solid #f59e0b',
+                    color: themeMode === 'dark' ? '#fde68a' : '#92400e',
+                    borderRadius: '10px',
+                    padding: '10px 12px',
+                    fontSize: '0.84rem',
+                    fontWeight: 700,
+                    marginBottom: '12px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '10px',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <span>
+                    🔄 Đang chờ tài xế khác nhận thay chuyến đặt lịch này — bạn chưa thể rời chuyến cho đến khi có người thay thế!
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '6px 12px', fontSize: '0.8rem', fontWeight: 700 }}
+                    onClick={handleDriverWithdrawHandover}
+                  >
+                    Giữ lại cuốc
+                  </button>
+                </div>
+              )}
+
+              {/* ACTION BUTTON TO ADVANCE STAGE */}
+              {(() => {
+                const remMs = getScheduledRemainingMs(activeRide.scheduledAt);
+                const isTimeLocked = remMs > 0;
+                const actionBlocked = isTimeLocked || Boolean(activeRide.handoverRequested);
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {activeRide.state === 'ARRIVING' && (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={actionBlocked}
+                        style={{
+                          width: '100%',
+                          padding: '12px',
+                          opacity: actionBlocked ? 0.55 : 1,
+                          cursor: actionBlocked ? 'not-allowed' : 'pointer'
+                        }}
+                        onClick={handleDriverAdvanceTrip}
+                      >
+                        {activeRide.handoverRequested
+                          ? '🔒 Đang chờ tài xế khác nhận thay...'
+                          : isTimeLocked
+                          ? `🔒 Đã tới điểm đón (Mở sau ${formatCountdownText(remMs)})`
+                          : 'Đã tới điểm đón'}
+                      </button>
+                    )}
+                    {activeRide.state === 'ARRIVED' && (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={actionBlocked}
+                        style={{
+                          width: '100%',
+                          padding: '12px',
+                          background: '#2563eb',
+                          borderColor: '#2563eb',
+                          opacity: actionBlocked ? 0.55 : 1,
+                          cursor: actionBlocked ? 'not-allowed' : 'pointer'
+                        }}
+                        onClick={handleDriverAdvanceTrip}
+                      >
+                        {activeRide.handoverRequested
+                          ? '🔒 Đang chờ tài xế khác nhận thay...'
+                          : isTimeLocked
+                          ? `🔒 Đón khách / Bắt đầu chuyến (Mở sau ${formatCountdownText(remMs)})`
+                          : 'Bắt đầu chuyến'}
+                      </button>
+                    )}
+                    {activeRide.state === 'IN_PROGRESS' && (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        style={{ width: '100%', padding: '12px', background: '#00b14f', borderColor: '#00b14f' }}
+                        onClick={handleDriverAdvanceTrip}
+                      >
+                        Hoàn thành (+{activeRide.fare?.toLocaleString('vi-VN')}đ)
+                      </button>
+                    )}
+                    {(activeRide.state === 'ARRIVING' || activeRide.state === 'ARRIVED') && !activeRide.handoverRequested && (
+                      <button
+                        type="button"
+                        className="uiv-btn-danger"
+                        style={{ width: '100%' }}
+                        onClick={handleDriverCancelActiveRide}
+                      >
+                        <X className="w-4 h-4" />
+                        <span>
+                          {activeRide.scheduledAt
+                            ? 'Xin hủy chuyến (Chờ tài xế khác nhận thay)'
+                            : 'Hủy chuyến'}
+                        </span>
+                      </button>
+                    )}
+                    {activeRide.state === 'COMPLETED' && (
+                      <div style={{ textAlign: 'center', padding: '10px', color: '#00b14f', fontWeight: 700 }}>
+                        ✓ Đã hoàn tất
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           ) : (
             <div className="card" style={{ padding: '20px', textAlign: 'center' }}>

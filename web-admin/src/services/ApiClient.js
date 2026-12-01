@@ -1396,8 +1396,38 @@ export class RideApiService extends BaseApiClient {
     return this.request(`/available${query}`, { method: 'GET' }, () => ({ items: [] }));
   }
 
+  async getMyRides() {
+    const res = await this.request('', { method: 'GET' }, () => ({ items: [] }));
+    if (Array.isArray(res)) {
+      return { items: res, _mode: 'LIVE_BACKEND' };
+    }
+    return res;
+  }
+
   async getRideById(rideId) {
     return this.request(`/${encodeURIComponent(rideId)}`, { method: 'GET' }, () => null);
+  }
+
+  async arriveRide(rideId) {
+    return this.request(
+      `/${encodeURIComponent(rideId)}/arrive`,
+      {
+        method: 'POST',
+        strict: true
+      },
+      () => ({ id: rideId, status: 'accepted', arrived_at: new Date().toISOString() })
+    );
+  }
+
+  async cancelDriverHandover(rideId) {
+    return this.request(
+      `/${encodeURIComponent(rideId)}/cancel-handover`,
+      {
+        method: 'POST',
+        strict: true
+      },
+      () => ({ id: rideId, status: 'accepted', handover_requested: false })
+    );
   }
 
   async acceptRide(rideId, driverId = null, driverCoord = null) {

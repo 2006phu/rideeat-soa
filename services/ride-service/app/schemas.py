@@ -124,6 +124,9 @@ class RideResponse(BaseModel):
     status: str
     verification_otp: str
     scheduled_at: Optional[datetime] = None
+    arrived_at: Optional[datetime] = None
+    handover_requested: bool = False
+    handover_reason: Optional[str] = None
     share_token: str
     cancel_reason: Optional[str] = None
     current_lat: Optional[float] = None

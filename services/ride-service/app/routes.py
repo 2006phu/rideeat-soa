@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Query, Request, WebSocket, WebSocketDisconnect, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models import RideStatus
 from app.repositories import RideRepository
 from app.schemas import (
     AcceptRideRequest,
@@ -134,6 +135,8 @@ async def list_available_rides(
         vehicle_type=effective_vehicle_type,
         vehicle_types=vehicle_types_filter,
     )
+    if current_user and current_user.role == UserRole.DRIVER:
+        rides = [r for r in rides if r.driver_id != current_user.uid]
     return [RideResponse.model_validate(r) for r in rides]
 
 
@@ -222,6 +225,34 @@ async def accept_ride(
     return RideResponse.model_validate(ride)
 
 
+@router.post("/api/rides/{ride_id}/arrive", response_model=RideResponse)
+async def arrive_ride(
+    ride_id: str,
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
+    service: RideApplicationService = Depends(get_ride_service),
+) -> RideResponse:
+    """Mark driver arrival at pickup point (blocks scheduled rides until scheduled_at)."""
+    existing = await service.get_ride(ride_id)
+    if current_user.role != UserRole.ADMIN and existing.driver_id and existing.driver_id != current_user.uid:
+        raise ForbiddenAccessException("Only the assigned driver can mark arrival for this ride.")
+    ride = await service.arrive_ride(ride_id=ride_id)
+    return RideResponse.model_validate(ride)
+
+
+@router.post("/api/rides/{ride_id}/cancel-handover", response_model=RideResponse)
+async def cancel_driver_handover(
+    ride_id: str,
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
+    service: RideApplicationService = Depends(get_ride_service),
+) -> RideResponse:
+    """Allow the assigned driver to keep a scheduled ride by cancelling an active handover request."""
+    existing = await service.get_ride(ride_id)
+    if current_user.role != UserRole.ADMIN and existing.driver_id != current_user.uid:
+        raise ForbiddenAccessException("Only the assigned driver can withdraw this handover request.")
+    ride = await service.cancel_driver_handover(ride_id=ride_id)
+    return RideResponse.model_validate(ride)
+
+
 @router.post("/api/rides/{ride_id}/start", response_model=RideResponse)
 async def start_ride(
     ride_id: str,
@@ -297,7 +328,7 @@ async def cancel_ride(
     current_user: CurrentUser = Depends(get_current_user),
     service: RideApplicationService = Depends(get_ride_service),
 ) -> RideResponse:
-    """Cancel a searching or accepted ride (only customer, assigned driver, or admin)."""
+    """Cancel a ride, or for accepted scheduled rides by a driver, request handover to wait for another driver."""
     existing = await service.get_ride(ride_id)
     if (
         current_user.role != UserRole.ADMIN
@@ -306,6 +337,16 @@ async def cancel_ride(
     ):
         raise ForbiddenAccessException("Only the booking customer or assigned driver can cancel this ride.")
     reason = payload.reason if payload else "Cancelled by user"
+
+    if (
+        current_user.role == UserRole.DRIVER
+        and existing.scheduled_at is not None
+        and existing.status == RideStatus.ACCEPTED.value
+        and existing.driver_id == current_user.uid
+    ):
+        ride = await service.request_driver_handover(ride_id=ride_id, reason=reason)
+        return RideResponse.model_validate(ride)
+
     ride = await service.cancel_ride(ride_id=ride_id, reason=reason)
     return RideResponse.model_validate(ride)
 
