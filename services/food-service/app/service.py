@@ -720,8 +720,11 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
     async def cancel_order(self, order_id: str, reason: str, by_customer: bool = False) -> FoodOrder:
         """Cancel a food order and emit 'order.cancelled'."""
         order = await self._repository.get_by_id_or_raise(order_id)
+        assigned_driver_id = order.driver_id
         order.cancel_order(reason=reason, by_customer=by_customer)
         saved = await self._repository.save(order)
+        if self._auto_dispatcher is not None and assigned_driver_id:
+            await self._auto_dispatcher.release_driver_lock(assigned_driver_id)
 
         event_payload = {
             "order_id": saved.id,

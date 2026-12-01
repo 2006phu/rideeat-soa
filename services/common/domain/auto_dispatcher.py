@@ -89,6 +89,12 @@ class DriverAutoDispatcher:
         )
         return round(total, 4)
 
+    async def release_driver_lock(self, driver_id: Optional[str]) -> None:
+        """Clear any short-lived dispatch lock for a driver after cancellation or completion."""
+        clean_id = (driver_id or "").strip()
+        if clean_id and self._cache is not None and hasattr(self._cache, "delete"):
+            await self._cache.delete(f"rideeat:dispatch:lock:{clean_id}")
+
     async def record_rejection(
         self,
         entity_key: str,
@@ -105,8 +111,7 @@ class DriverAutoDispatcher:
         if isinstance(existing, list):
             rejected.update(str(item) for item in existing if item)
         await self._cache.set_json(cache_key, sorted(rejected), ttl_seconds=ttl_seconds)
-        if clean_id and hasattr(self._cache, "delete"):
-            await self._cache.delete(f"rideeat:dispatch:lock:{clean_id}")
+        await self.release_driver_lock(clean_id)
         return rejected
 
     async def get_rejected_drivers(self, entity_key: str) -> Set[str]:

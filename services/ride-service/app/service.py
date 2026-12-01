@@ -645,8 +645,11 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
     async def cancel_ride(self, ride_id: str, reason: str) -> Ride:
         """Cancel a ride and publish 'ride.cancelled' event."""
         ride = await self._repository.get_by_id_or_raise(ride_id)
+        assigned_driver_id = ride.driver_id
         ride.cancel_ride(reason=reason)
         saved = await self._repository.save(ride)
+        if self._auto_dispatcher is not None and assigned_driver_id:
+            await self._auto_dispatcher.release_driver_lock(assigned_driver_id)
 
         event_payload = {
             "ride_id": saved.id,
