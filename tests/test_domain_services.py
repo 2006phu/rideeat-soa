@@ -571,6 +571,92 @@ class TestCoreDomainServices(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(none_left)
 
+    async def test_14_automatic_peak_hour_and_real_weather_surge(self) -> None:
+        """Verifies automatic Vietnam peak hour detection (07:00-09:00 / 17:00-19:30 UTC+7) and real-only weather surge."""
+        from datetime import timedelta
+        import types
+
+        ride_service_root = os.path.join(ROOT_DIR, "services", "ride-service")
+        if ride_service_root in sys.path:
+            sys.path.remove(ride_service_root)
+        sys.path.insert(0, ride_service_root)
+
+        # Reuse already-loaded ORM models & pricing to avoid duplicate SQLAlchemy Table('rides') registration
+        app_pkg = types.ModuleType("app")
+        app_pkg.__path__ = [os.path.join(ride_service_root, "app")]
+        sys.modules["app"] = app_pkg
+        sys.modules["app.models"] = ride_models
+        sys.modules["app.pricing_strategy"] = ride_pricing
+
+        def _load_sub(name: str, rel_path: str):
+            spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT_DIR, rel_path))
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+
+        _load_sub("app.ai_assistant", "services/ride-service/app/ai_assistant.py")
+        _load_sub("app.repositories", "services/ride-service/app/repositories.py")
+        _load_sub("app.schemas", "services/ride-service/app/schemas.py")
+        _load_sub("app.weather_service", "services/ride-service/app/weather_service.py")
+        _load_sub("app.websocket_manager", "services/ride-service/app/websocket_manager.py")
+        ride_svc_mod = _load_sub("app.service", "services/ride-service/app/service.py")
+        RideApp = ride_svc_mod.RideApplicationService
+        vn_tz = timezone(timedelta(hours=7))
+
+        # Peak hours: 07:30 VN, 08:59 VN, 17:00 VN, 19:29 VN
+        self.assertTrue(RideApp.is_peak_hour_at(datetime(2026, 12, 2, 7, 30, tzinfo=vn_tz)))
+        self.assertTrue(RideApp.is_peak_hour_at(datetime(2026, 12, 2, 8, 59, tzinfo=vn_tz)))
+        self.assertTrue(RideApp.is_peak_hour_at(datetime(2026, 12, 2, 17, 0, tzinfo=vn_tz)))
+        self.assertTrue(RideApp.is_peak_hour_at(datetime(2026, 12, 2, 19, 29, tzinfo=vn_tz)))
+
+        # Off-peak hours: 06:59 VN, 09:00 VN, 11:30 VN, 19:30 VN
+        self.assertFalse(RideApp.is_peak_hour_at(datetime(2026, 12, 2, 6, 59, tzinfo=vn_tz)))
+        self.assertFalse(RideApp.is_peak_hour_at(datetime(2026, 12, 2, 9, 0, tzinfo=vn_tz)))
+        self.assertFalse(RideApp.is_peak_hour_at(datetime(2026, 12, 2, 11, 30, tzinfo=vn_tz)))
+        self.assertFalse(RideApp.is_peak_hour_at(datetime(2026, 12, 2, 19, 30, tzinfo=vn_tz)))
+
+        class StubWeatherService:
+            def __init__(self, raining: bool):
+                self._raining = raining
+
+            async def get_area_weather(self, lat: float, lng: float, force_refresh: bool = False):
+                return {"is_raining": self._raining, "weather_label": "RAIN" if self._raining else "CLEAR"}
+
+        svc_rain = RideApp(
+            repository=None,
+            event_publisher=None,
+            map_client=None,
+            promo_client=None,
+            ws_manager=None,
+            ai_assistant=None,
+            weather_service=StubWeatherService(raining=True),
+        )
+        # Peak + real rain => 1.2 * 1.25 = 1.5
+        surge_both, _, is_rain, is_peak = await svc_rain._resolve_weather_and_surge(
+            10.77, 106.69, scheduled_at=datetime(2026, 12, 2, 18, 0, tzinfo=vn_tz)
+        )
+        self.assertTrue(is_rain)
+        self.assertTrue(is_peak)
+        self.assertEqual(surge_both, 1.5)
+
+        # Off-peak + clear weather => 1.0
+        svc_clear = RideApp(
+            repository=None,
+            event_publisher=None,
+            map_client=None,
+            promo_client=None,
+            ws_manager=None,
+            ai_assistant=None,
+            weather_service=StubWeatherService(raining=False),
+        )
+        surge_normal, _, is_rain2, is_peak2 = await svc_clear._resolve_weather_and_surge(
+            10.77, 106.69, scheduled_at=datetime(2026, 12, 2, 11, 30, tzinfo=vn_tz)
+        )
+        self.assertFalse(is_rain2)
+        self.assertFalse(is_peak2)
+        self.assertEqual(surge_normal, 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

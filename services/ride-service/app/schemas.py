@@ -15,6 +15,7 @@ class RideEstimateRequest(BaseModel):
     vehicle_type: str = Field(default="motorbike")
     surge_multiplier: float = Field(default=1.0, ge=1.0, le=5.0)
     promo_code: Optional[str] = Field(default=None)
+    scheduled_at: Optional[datetime] = Field(default=None)
     auto_weather: bool = Field(default=True)
     is_raining: Optional[bool] = Field(default=None)
 
@@ -59,6 +60,10 @@ class RideEstimateResponse(BaseModel):
     surge_multiplier: float
     selected_vehicle: VehicleFareOption
     all_options: List[VehicleFareOption]
+    is_peak_hour: bool = False
+    peak_hour_multiplier: float = 1.0
+    is_raining: bool = False
+    weather_multiplier: float = 1.0
     weather_info: Optional[WeatherSnapshotResponse] = None
 
 

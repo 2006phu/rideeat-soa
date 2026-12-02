@@ -236,6 +236,18 @@ export class LuxuryLimousineVehicle extends AbstractVehicle {
   }
 }
 
+export function isVietnamPeakHour(targetDate = null) {
+  const date = targetDate ? new Date(targetDate) : new Date();
+  if (Number.isNaN(date.getTime())) return false;
+  const utcMs = date.getTime() + date.getTimezoneOffset() * 60000;
+  const vnDate = new Date(utcMs + 7 * 3600000);
+  const hour = vnDate.getHours();
+  const minute = vnDate.getMinutes();
+  const isMorningPeak = hour >= 7 && hour < 9;
+  const isEveningPeak = hour === 17 || hour === 18 || (hour === 19 && minute < 30);
+  return isMorningPeak || isEveningPeak;
+}
+
 export const VEHICLE_CATALOG = [
   new BikeVehicle(),
   new Car4SeatVehicle(),
@@ -1292,23 +1304,24 @@ export class RideApiService extends BaseApiClient {
     distanceKm,
     durationMinutes,
     weather = 'CLEAR',
-    autoWeather = false,
-    isPeakHour = false,
+    scheduledAt = null,
     includeInsurance = true,
     priorityDispatch = false,
     voucherDiscount = 0,
     promoCode = null
   }) {
+    const autoPeakHour = isVietnamPeakHour(scheduledAt);
     const computeCatalogEstimates = () => {
       let surgeMultiplier = 1.0;
       let strategyName = 'NormalPricingStrategy';
-      if (weather === 'RAIN' && isPeakHour) {
-        surgeMultiplier = 1.45;
+      const isRain = weather === 'RAIN';
+      if (isRain && autoPeakHour) {
+        surgeMultiplier = 1.5;
         strategyName = 'RainyWeatherPricingStrategy + SurgePricingStrategy';
-      } else if (weather === 'RAIN') {
+      } else if (isRain) {
         surgeMultiplier = 1.25;
         strategyName = 'RainyWeatherPricingStrategy';
-      } else if (isPeakHour) {
+      } else if (autoPeakHour) {
         surgeMultiplier = 1.2;
         strategyName = 'SurgePricingStrategy (Peak Hour)';
       }
@@ -1343,7 +1356,14 @@ export class RideApiService extends BaseApiClient {
         };
       });
 
-      return { estimates, strategyName, surgeMultiplier, decorators };
+      return {
+        estimates,
+        strategyName,
+        surgeMultiplier,
+        isPeakHour: autoPeakHour,
+        isRaining: isRain,
+        decorators
+      };
     };
 
     const res = await this.request(
@@ -1356,10 +1376,10 @@ export class RideApiService extends BaseApiClient {
           dropoff_lat: dropoff?.lat ?? 10.795,
           dropoff_lng: dropoff?.lng ?? 106.7218,
           vehicle_type: 'BIKE',
-          weather: weather === 'RAIN' ? 'RAINY' : 'CLEAR',
-          auto_weather: Boolean(autoWeather),
-          is_raining: autoWeather ? null : weather === 'RAIN',
-          surge_multiplier: isPeakHour ? 1.2 : 1.0,
+          auto_weather: true,
+          is_raining: null,
+          surge_multiplier: 1.0,
+          scheduled_at: scheduledAt || null,
           has_insurance: Boolean(includeInsurance),
           is_priority: Boolean(priorityDispatch),
           promo_code: promoCode || null
@@ -1367,6 +1387,45 @@ export class RideApiService extends BaseApiClient {
       },
       computeCatalogEstimates
     );
+
+    if (res && Array.isArray(res.all_options) && res.all_options.length > 0 && res._mode !== 'FALLBACK_OFFLINE') {
+      const codeMap = {
+        motorbike: 'BIKE',
+        bike: 'BIKE',
+        car_4: 'CAR_4',
+        car4: 'CAR_4',
+        car_7: 'CAR_7',
+        car7: 'CAR_7',
+        luxury: 'LUXURY'
+      };
+      const estimates = res.all_options.map((opt) => {
+        const frontCode = codeMap[String(opt.vehicle_type || '').toLowerCase()] || 'BIKE';
+        const catalogVehicle = VEHICLE_CATALOG.find((v) => v.code === frontCode) || VEHICLE_CATALOG[0];
+        const estPrice = Math.round(Number(opt.estimated_price || 0));
+        const discountAmt = Math.round(Number(opt.discount_amount || 0));
+        const finalAmt = Math.max(0, Math.round(Number(opt.final_price ?? Math.max(0, estPrice - discountAmt))));
+        return {
+          code: catalogVehicle.code,
+          vehicleCode: catalogVehicle.code,
+          vehicleName: catalogVehicle.name,
+          icon: catalogVehicle.icon,
+          capacity: catalogVehicle.capacity,
+          className: catalogVehicle.constructor.name,
+          baseCalculated: estPrice,
+          surgeMultiplier: Number(opt.surge_multiplier ?? res.surge_multiplier ?? 1.0),
+          voucherDiscount: discountAmt,
+          finalFare: finalAmt
+        };
+      });
+      return {
+        estimates,
+        surgeMultiplier: Number(res.surge_multiplier || 1.0),
+        isPeakHour: Boolean(res.is_peak_hour),
+        isRaining: Boolean(res.is_raining),
+        backendEstimate: res,
+        _mode: res._mode
+      };
+    }
 
     if (!res.estimates) {
       const catalog = computeCatalogEstimates();
@@ -1386,9 +1445,9 @@ export class RideApiService extends BaseApiClient {
       dropoff_lng: bookingPayload.dropoff_lng ?? bookingPayload.dropoff?.lng ?? 106.7218,
       vehicle_type: bookingPayload.vehicle_type || bookingPayload.vehicleCode || 'BIKE',
       weather: bookingPayload.weather === 'RAIN' ? 'RAINY' : bookingPayload.weather || 'CLEAR',
-      auto_weather: Boolean(bookingPayload.autoWeather),
-      is_raining: bookingPayload.weather === 'RAIN',
-      surge_multiplier: bookingPayload.surge_multiplier || 1.0,
+      auto_weather: true,
+      is_raining: null,
+      surge_multiplier: 1.0,
       has_insurance: Boolean(bookingPayload.has_insurance ?? bookingPayload.includeInsurance),
       is_priority: Boolean(bookingPayload.is_priority ?? bookingPayload.priorityDispatch),
       promo_code: bookingPayload.promo_code || bookingPayload.voucherCode || null,

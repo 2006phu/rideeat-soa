@@ -39,7 +39,7 @@ import iconClock3D from './assets/icons3d/clock3d.png';
 import iconGift3D from './assets/icons3d/gift3d.png';
 import iconAi3D from './assets/icons3d/ai.png';
 
-import { apiRegistry, soaEventBus, HCMC_GAZETTEER } from './services/ApiClient.js';
+import { apiRegistry, soaEventBus, HCMC_GAZETTEER, isVietnamPeakHour } from './services/ApiClient.js';
 import AddressSearchInput from './components/AddressSearchInput.jsx';
 import DynamicThemeBackground from './components/DynamicThemeBackground.jsx';
 import { signInWithGooglePopup } from './services/firebaseClient.js';
@@ -418,7 +418,7 @@ const DEMO_ACCOUNTS = {
     name: 'Quản trị viên RideEat',
     email: 'admin@rideeat.vn',
     defaultTab: 'ADMIN',
-    allowedTabs: ['ADMIN', 'HOME', 'RIDE', 'FOOD', 'CART', 'WALLET', 'PROMO', 'RATING']
+    allowedTabs: ['ADMIN', 'HOME', 'RIDE', 'FOOD', 'CART', 'PROMO', 'RATING']
   }
 };
 
@@ -640,9 +640,7 @@ export default function App() {
   const [pickupId, setPickupId] = useState('ben-thanh');
   const [dropoffId, setDropoffId] = useState('landmark-81');
   const [weather, setWeather] = useState('CLEAR');
-  const [weatherMode, setWeatherMode] = useState('AUTO'); // 'AUTO' (WeatherAPI 30m cache) | 'RAIN' | 'CLEAR'
-  const [liveWeatherInfo, setLiveWeatherInfo] = useState(null);
-  const [isPeakHour, setIsPeakHour] = useState(false);
+  const [isPeakHour, setIsPeakHour] = useState(() => isVietnamPeakHour());
   const [selectedVehicleCode, setSelectedVehicleCode] = useState('BIKE');
   const [routeInfo, setRouteInfo] = useState({ distance_km: 3.9, duration_minutes: 10, polyline: [] });
   const [fareEstimates, setFareEstimates] = useState([]);
@@ -3778,30 +3776,51 @@ Quy tắc giao tiếp:
     };
   }, [foodSearchQuery, foodMaxDistanceKm, pickupId, activeTab]);
 
-  const fetchAreaWeather = async (forceRefresh = false) => {
+  const fetchAreaWeather = async () => {
     const pickup = locationsList.find((l) => l.id === pickupId) || locationsList[0];
     try {
-      const info = await apiRegistry.ride.getAreaWeather(pickup?.lat ?? 10.7726, pickup?.lng ?? 106.698, forceRefresh);
+      const info = await apiRegistry.ride.getAreaWeather(pickup?.lat ?? 10.7726, pickup?.lng ?? 106.698, false);
       if (info) {
-        setLiveWeatherInfo(info);
-        if (weatherMode === 'AUTO') {
-          setWeather(info.is_raining ? 'RAIN' : 'CLEAR');
-        }
+        setWeather(info.is_raining ? 'RAIN' : 'CLEAR');
       }
     } catch (_) {}
   };
 
   useEffect(() => {
-    fetchAreaWeather(false);
+    fetchAreaWeather();
     const timer = setInterval(() => {
-      fetchAreaWeather(false);
+      fetchAreaWeather();
     }, 30 * 60 * 1000);
     return () => clearInterval(timer);
-  }, [pickupId, weatherMode, customLocations]);
+  }, [pickupId, customLocations]);
+
+  useEffect(() => {
+    const syncPeakHour = () => {
+      let targetDate = null;
+      if (scheduledRide && scheduleDate && scheduleTime) {
+        const parsed = new Date(`${scheduleDate}T${scheduleTime}:00`);
+        if (!Number.isNaN(parsed.getTime())) {
+          targetDate = parsed;
+        }
+      }
+      setIsPeakHour(isVietnamPeakHour(targetDate));
+    };
+    syncPeakHour();
+    const timer = setInterval(syncPeakHour, 60 * 1000);
+    return () => clearInterval(timer);
+  }, [scheduledRide, scheduleDate, scheduleTime]);
 
   useEffect(() => {
     const pickup = locationsList.find((l) => l.id === pickupId) || locationsList[0];
     const dropoff = locationsList.find((l) => l.id === dropoffId) || locationsList[1];
+
+    let scheduledAtIso = null;
+    if (scheduledRide && scheduleDate && scheduleTime) {
+      const parsed = new Date(`${scheduleDate}T${scheduleTime}:00`);
+      if (!Number.isNaN(parsed.getTime())) {
+        scheduledAtIso = parsed.toISOString();
+      }
+    }
 
     apiRegistry.map.calculateRoute(pickup, dropoff, selectedVehicleCode).then((routeRes) => {
       setRouteInfo(routeRes);
@@ -3818,8 +3837,7 @@ Quy tắc giao tiếp:
           distanceKm: routeRes.distance_km,
           durationMinutes: routeRes.duration_minutes,
           weather,
-          autoWeather: weatherMode === 'AUTO',
-          isPeakHour,
+          scheduledAt: scheduledAtIso,
           includeInsurance: false,
           priorityDispatch: false,
           promoCode: selectedVoucherCode || null,
@@ -3827,12 +3845,15 @@ Quy tắc giao tiếp:
         })
         .then((estRes) => {
           setFareEstimates(estRes.estimates || []);
-          if (estRes?.backendEstimate?.weather_info) {
-            setLiveWeatherInfo(estRes.backendEstimate.weather_info);
+          if (typeof estRes?.isPeakHour === 'boolean') {
+            setIsPeakHour(estRes.isPeakHour);
+          }
+          if (typeof estRes?.isRaining === 'boolean') {
+            setWeather(estRes.isRaining ? 'RAIN' : 'CLEAR');
           }
         });
     });
-  }, [pickupId, dropoffId, weather, weatherMode, isPeakHour, selectedVoucherCode, selectedVehicleCode, vouchers, customLocations]);
+  }, [pickupId, dropoffId, weather, isPeakHour, scheduledRide, scheduleDate, scheduleTime, selectedVoucherCode, selectedVehicleCode, vouchers, customLocations]);
 
   const handleSwapLocations = () => {
     const temp = pickupId;
@@ -4445,8 +4466,6 @@ Quy tắc giao tiếp:
         vehicleCode: currentVehicleEstimate.vehicleCode,
         fare: currentVehicleEstimate.finalFare,
         weather,
-        autoWeather: weatherMode === 'AUTO',
-        surge_multiplier: isPeakHour ? 1.2 : 1.0,
         promo_code: selectedVoucherCode || null,
         paymentMethod,
         scheduled_at: scheduledAtIso
@@ -5491,15 +5510,17 @@ Quy tắc giao tiếp:
               <span>Giỏ ({cart.reduce((s, i) => s + i.quantity, 0)})</span>
             </button>
           )}
-          <div
-            className="wallet-pill"
-            onClick={() => setActiveTab('WALLET')}
-            style={{ cursor: 'pointer' }}
-            title="Mở ví RidePay"
-          >
-            <img src={iconWallet3D} alt="Wallet" style={{ width: 18, height: 18, objectFit: 'contain' }} />
-            <span className="wallet-amount">{walletBalance.toLocaleString('vi-VN')} đ</span>
-          </div>
+          {currentUser.role !== 'ADMIN' && (
+            <div
+              className="wallet-pill"
+              onClick={() => setActiveTab('WALLET')}
+              style={{ cursor: 'pointer' }}
+              title="Mở ví RidePay"
+            >
+              <img src={iconWallet3D} alt="Wallet" style={{ width: 18, height: 18, objectFit: 'contain' }} />
+              <span className="wallet-amount">{walletBalance.toLocaleString('vi-VN')} đ</span>
+            </div>
+          )}
           <button type="button" className="btn-secondary" onClick={handleLogout} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
             <img src={iconLogout3D} alt="Logout" style={{ width: 18, height: 18, objectFit: 'contain' }} />
             <span>Đăng xuất</span>
@@ -5943,92 +5964,47 @@ Quy tắc giao tiếp:
                   </div>
                 </div>
 
-                {/* TOGGLES: WEATHER (REAL WEATHERAPI 30M CACHE + DEMO OVERRIDE) & PEAK HOUR */}
-                <div className="toggle-row" style={{ marginTop: '0', marginBottom: '8px' }}>
-                  <button
-                    type="button"
-                    className={`chip-toggle ${weatherMode === 'AUTO' ? 'active' : ''}`}
-                    onClick={() => {
-                      setWeatherMode('AUTO');
-                      if (liveWeatherInfo) {
-                        setWeather(liveWeatherInfo.is_raining ? 'RAIN' : 'CLEAR');
-                      }
-                      fetchAreaWeather(false);
-                    }}
-                  >
-                    <span>🌦️ Thời tiết thực (30p)</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`chip-toggle ${weatherMode === 'RAIN' ? 'active' : ''}`}
-                    onClick={() => {
-                      if (weatherMode === 'RAIN') {
-                        setWeatherMode('AUTO');
-                        setWeather(liveWeatherInfo?.is_raining ? 'RAIN' : 'CLEAR');
-                      } else {
-                        setWeatherMode('RAIN');
-                        setWeather('RAIN');
-                      }
-                    }}
-                  >
-                    <img src={iconRain3D} alt="Rain" style={{ width: 18, height: 18, objectFit: 'contain' }} />
-                    <span>Giả lập Mưa (x1.25)</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`chip-toggle ${isPeakHour ? 'active' : ''}`}
-                    onClick={() => setIsPeakHour(!isPeakHour)}
-                  >
-                    <img src={iconFire3D} alt="Fire" style={{ width: 18, height: 18, objectFit: 'contain' }} />
-                    <span>Giờ cao điểm (x1.2)</span>
-                  </button>
-                </div>
-
-                {liveWeatherInfo && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '8px',
-                      padding: '6px 10px',
-                      borderRadius: '10px',
-                      marginBottom: '12px',
-                      fontSize: '0.76rem',
-                      fontWeight: 600,
-                      background: weather === 'RAIN'
-                        ? themeMode === 'dark' ? 'rgba(59, 130, 246, 0.16)' : '#eff6ff'
-                        : themeMode === 'dark' ? 'rgba(16, 185, 129, 0.12)' : '#f0fdf4',
-                      border: `1px solid ${weather === 'RAIN' ? '#93c5fd' : '#bbf7d0'}`,
-                      color: weather === 'RAIN'
-                        ? themeMode === 'dark' ? '#93c5fd' : '#1d4ed8'
-                        : themeMode === 'dark' ? '#6ee7b7' : '#166534'
-                    }}
-                  >
-                    <span>
-                      {weather === 'RAIN' ? '🌧️' : '🌤️'} WeatherAPI ({liveWeatherInfo.zone_cell || '~11 km'} • {liveWeatherInfo.cached ? 'Redis cache 30p' : 'Live 30p'}):{' '}
-                      <strong>
-                        {liveWeatherInfo.temp_c != null ? `${liveWeatherInfo.temp_c}°C • ` : ''}
-                        {liveWeatherInfo.condition_text}
-                      </strong>
-                      {weatherMode === 'RAIN' ? ' (Đang bật giả lập mưa x1.25)' : weather === 'RAIN' ? ' (Tự động x1.25)' : ' (Hệ số x1.0)'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => fetchAreaWeather(true)}
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        cursor: 'pointer',
-                        fontSize: '0.74rem',
-                        fontWeight: 700,
-                        color: 'inherit',
-                        whiteSpace: 'nowrap'
-                      }}
-                      title="Làm mới dữ liệu WeatherAPI ngay"
-                    >
-                      ↻ Làm mới
-                    </button>
+                {/* AUTOMATIC REAL-TIME SURGE NOTICES (ONLY SHOWN WHEN REAL RAIN OR PEAK HOUR APPLIES) */}
+                {(weather === 'RAIN' || isPeakHour) && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '12px' }}>
+                    {weather === 'RAIN' && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          padding: '6px 10px',
+                          borderRadius: '10px',
+                          fontSize: '0.76rem',
+                          fontWeight: 600,
+                          background: themeMode === 'dark' ? 'rgba(59, 130, 246, 0.16)' : '#eff6ff',
+                          border: '1px solid #93c5fd',
+                          color: themeMode === 'dark' ? '#93c5fd' : '#1d4ed8'
+                        }}
+                      >
+                        <img src={iconRain3D} alt="Rain" style={{ width: 16, height: 16, objectFit: 'contain' }} />
+                        <span>Khu vực đón đang có mưa — Giá tự động áp dụng phụ thu thời tiết (x1.25)</span>
+                      </div>
+                    )}
+                    {isPeakHour && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          padding: '6px 10px',
+                          borderRadius: '10px',
+                          fontSize: '0.76rem',
+                          fontWeight: 600,
+                          background: themeMode === 'dark' ? 'rgba(249, 115, 22, 0.16)' : '#fff7ed',
+                          border: '1px solid #fdba74',
+                          color: themeMode === 'dark' ? '#fdba74' : '#c2410c'
+                        }}
+                      >
+                        <img src={iconFire3D} alt="Peak" style={{ width: 16, height: 16, objectFit: 'contain' }} />
+                        <span>Đang trong giờ cao điểm (07:00–09:00 / 17:00–19:30) — Giá tự động tăng (x1.2)</span>
+                      </div>
+                    )}
                   </div>
                 )}
 

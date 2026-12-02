@@ -28,6 +28,9 @@ from services.common.messaging.interfaces import IEventPublisher
 class RideApplicationService(BaseApplicationService[RideRepository]):
     """OOP Application Service encapsulating Ride booking, lifecycle transitions, and real-time tracking."""
 
+    VN_TZ = timezone(timedelta(hours=7))
+    PEAK_HOUR_SURGE_MULTIPLIER = 1.2
+
     def __init__(
         self,
         repository: RideRepository,
@@ -47,6 +50,19 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         self._weather_service = weather_service
         self._auto_dispatcher = auto_dispatcher
 
+    @classmethod
+    def is_peak_hour_at(cls, target_dt: Optional[datetime] = None) -> bool:
+        """Return True during Vietnam peak rush hours (07:00-09:00 and 17:00-19:30 UTC+7)."""
+        dt = target_dt or datetime.now(timezone.utc)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        local_dt = dt.astimezone(cls.VN_TZ)
+        hour = local_dt.hour
+        minute = local_dt.minute
+        is_morning_peak = 7 <= hour < 9
+        is_evening_peak = (hour in (17, 18)) or (hour == 19 and minute < 30)
+        return is_morning_peak or is_evening_peak
+
     async def get_area_weather(
         self,
         lat: float = 10.7726,
@@ -62,28 +78,24 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         self,
         pickup_lat: float,
         pickup_lng: float,
-        base_surge: float,
-        auto_weather: bool,
-        explicit_is_raining: Optional[bool],
-    ) -> Tuple[float, Optional[Dict[str, Any]]]:
-        """Resolve effective surge multiplier from base surge + real/manual weather condition."""
+        base_surge: float = 1.0,
+        scheduled_at: Optional[datetime] = None,
+    ) -> Tuple[float, Optional[Dict[str, Any]], bool, bool]:
+        """Resolve effective surge multiplier solely from real WeatherAPI data and automatic VN peak hours."""
         weather_info: Optional[Dict[str, Any]] = None
-        if self._weather_service is not None and (auto_weather or explicit_is_raining is not None):
+        if self._weather_service is not None:
             weather_info = await self._weather_service.get_area_weather(pickup_lat, pickup_lng)
 
-        if explicit_is_raining is True:
-            is_rain = True
-        elif explicit_is_raining is False:
-            is_rain = False
-        elif auto_weather and weather_info is not None:
-            is_rain = bool(weather_info.get("is_raining"))
-        else:
-            is_rain = False
+        is_rain = bool(weather_info.get("is_raining")) if weather_info is not None else False
+        is_peak = self.is_peak_hour_at(scheduled_at)
 
-        effective_surge = float(base_surge)
+        effective_surge = max(1.0, float(base_surge or 1.0))
+        if is_peak:
+            effective_surge *= self.PEAK_HOUR_SURGE_MULTIPLIER
         if is_rain:
-            effective_surge = min(5.0, round(effective_surge * WeatherAdvisoryService.RAIN_SURGE_MULTIPLIER, 2))
-        return effective_surge, weather_info
+            effective_surge *= WeatherAdvisoryService.RAIN_SURGE_MULTIPLIER
+        effective_surge = min(5.0, round(effective_surge, 2))
+        return effective_surge, weather_info, is_rain, is_peak
 
     async def _resolve_route_metrics(
         self,
@@ -164,12 +176,11 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             req.dropoff_lat,
             req.dropoff_lng,
         )
-        effective_surge, weather_info = await self._resolve_weather_and_surge(
+        effective_surge, weather_info, is_rain, is_peak = await self._resolve_weather_and_surge(
             pickup_lat=req.pickup_lat,
             pickup_lng=req.pickup_lng,
             base_surge=req.surge_multiplier,
-            auto_weather=req.auto_weather,
-            explicit_is_raining=req.is_raining,
+            scheduled_at=req.scheduled_at,
         )
         options: List[VehicleFareOption] = []
         selected_option: Optional[VehicleFareOption] = None
@@ -206,6 +217,10 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             surge_multiplier=effective_surge,
             selected_vehicle=selected_option or options[0],
             all_options=options,
+            is_peak_hour=is_peak,
+            peak_hour_multiplier=self.PEAK_HOUR_SURGE_MULTIPLIER if is_peak else 1.0,
+            is_raining=is_rain,
+            weather_multiplier=WeatherAdvisoryService.RAIN_SURGE_MULTIPLIER if is_rain else 1.0,
             weather_info=WeatherSnapshotResponse.model_validate(weather_info) if weather_info else None,
         )
 
@@ -217,12 +232,11 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             req.dropoff_lat,
             req.dropoff_lng,
         )
-        effective_surge, _ = await self._resolve_weather_and_surge(
+        effective_surge, _, _, _ = await self._resolve_weather_and_surge(
             pickup_lat=req.pickup_lat,
             pickup_lng=req.pickup_lng,
             base_surge=req.surge_multiplier,
-            auto_weather=req.auto_weather,
-            explicit_is_raining=req.is_raining,
+            scheduled_at=req.scheduled_at,
         )
         strategy = RidePricingFactory.create_strategy(
             req.vehicle_type,

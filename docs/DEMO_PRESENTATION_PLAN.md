@@ -80,8 +80,8 @@ Thay vì kể dàn trải từng màn hình, mở đầu bằng việc cho thầ
   - Khi quán đang mở (`is_open == True`) và tất cả món đều bật (`is_available == True` — kiểm tra cả giỏ Redis lẫn payload trực tiếp), `POST /api/food/orders` tự động xác nhận đơn (`status = "confirmed"`, phát `order.confirmed`) và điều phối shipper luôn. Khi món hết hàng, backend chặn HTTP `422` và Frontend (`strict: true`) báo lỗi thật thay vì tạo đơn ảo.
 - **Đặt hẹn giờ (`Ride Later`) chặt chẽ:**
   - Cho phép điều phối tài xế trước ngay khi đặt, nhưng `Ride._ensure_scheduled_time_reached()` khóa thao tác **"Đã tới điểm đón"** và **"Bắt đầu chuyến"** cho tới đúng `scheduled_at`. Khi muốn hủy chuyến đã hẹn, tài xế phải xin nhượng cuốc (`handover_requested`), tự chuyển hoặc giữ trách nhiệm chờ tài xế khác nhận thay.
-- **Giá cước theo thời tiết diện rộng (`WeatherAdvisoryService`):**
-  - Tích hợp WeatherAPI theo ô lưới rộng ~11 km (`grid_precision=1`, `round(lat, 1)`), cache trên Redis 30 phút (`1800s`) để tránh hết quota API và tăng hệ số `RAIN_SURGE_MULTIPLIER = 1.25` khi phát hiện mưa thật.
+- **Giá cước tự động theo thời tiết thật & giờ cao điểm (`WeatherAdvisoryService` + `RideApplicationService`):**
+  - Tích hợp WeatherAPI theo ô lưới rộng ~11 km (`grid_precision=1`, `round(lat, 1)`), cache trên Redis 30 phút (`1800s`) để tránh hết quota API và tự động tăng hệ số `RAIN_SURGE_MULTIPLIER = 1.25` khi phát hiện mưa thật (đã bỏ hoàn toàn các nút giả lập). Đồng thời tự động áp dụng hệ số giờ cao điểm `PEAK_HOUR_SURGE_MULTIPLIER = 1.2` theo khung giờ Việt Nam `07:00–09:00` và `17:00–19:30`.
 
 ### Điểm Mạnh 3 — OOP Sạch, Event-Driven Kafka & Bảo Mật Đa Lớp
 - **OOP & Design Patterns nhất quán trong code:**
@@ -104,7 +104,7 @@ Thay vì kể dàn trải từng màn hình, mở đầu bằng việc cho thầ
 
 | Bước | Thao tác trực tiếp | Điều cần chỉ cho thầy thấy |
 |---|---|---|
-| **1. Đặt xe máy + Tài xế từ chối** | Tab Khách chọn **Đặt xe (RideBike)** có áp mã **`GIAM20`** (giảm thẳng `20,000đ`) & bật Thời tiết tự động → bấm **Đặt xe**. | Hệ thống tự gán `driver@rideeat.vn` kèm điểm `⚡ Score` (bỏ qua xe ô tô ở gần). Sang Tab Tài xế 1 bấm **"Từ chối / Chuyển tài xế khác"**: cuốc **không bị hủy** mà nhảy ngay sang Tab Tài xế 2 (`driver2@rideeat.vn`). |
+| **1. Đặt xe máy + Tài xế từ chối** | Tab Khách chọn **Đặt xe (RideBike)** có áp mã **`GIAM20`** (giảm thẳng `20,000đ`) — hệ thống tự đọc thời tiết thực & kiểm tra giờ cao điểm → bấm **Đặt xe**. | Hệ thống tự gán `driver@rideeat.vn` (bỏ qua xe ô tô ở gần). Sang Tab Tài xế 1 bấm **"Từ chối / Chuyển tài xế khác"**: cuốc **không bị hủy** mà nhảy ngay sang Tab Tài xế 2 (`driver2@rideeat.vn`). |
 | **2. Đặt món + Chặn hết món + Auto-Confirm** | Tab Quán bấm **"Hết món"** ở 1 món bất kỳ → Tab Khách thử bấm thêm/đặt → bị chặn (và backend trả `422` nếu gọi thẳng). Sau đó đặt món còn hàng tại quán đang mở. | Đơn tự chuyển `confirmed` (**"⚡ Quán mở: Tự nhận đơn"**), hệ thống tự gán shipper `motorbike`, Tab Quán hiện tên/biển số shipper ngay và mở nút **"🍳 Bắt đầu làm món"** → Tài xế lấy món → Giao xong. |
 | **3. Sức khỏe hạ tầng & Test** | Mở `https://grafana.lephuu.id.vn` + chạy 1 lệnh `newman` trong terminal. | Biểu đồ request/latency nhảy theo traffic vừa demo; Newman báo xanh **37/37 requests** trên domain thật `rideeat.lephuu.id.vn`. |
 
