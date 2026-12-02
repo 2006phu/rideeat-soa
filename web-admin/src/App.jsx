@@ -2476,6 +2476,7 @@ Quy tắc giao tiếp:
       if (!evt || !evt.rideId) return;
       if (!driverOnlineRef.current) return;
       if (!evt.handoverRequested) return;
+      if (evt.driverId && currentUserRef.current?.id && evt.driverId === currentUserRef.current.id) return;
       const drvCat = currentUserRef.current?.vehicleCategory || normalizeDriverVehicleCat(currentUserRef.current?.vehicleType) || 'BIKE';
       const reqCat = normalizeDriverVehicleCat(evt.vehicleCode) || 'BIKE';
       if (drvCat !== reqCat) return;
@@ -2549,11 +2550,11 @@ Quy tắc giao tiếp:
             );
           });
         playSoundChime('DRIVER');
-      } else if (rideStageRef.current === 'SEARCHING' || activeRideRef.current?.ride_id === evt.rideId) {
+      } else if (evt.rideId && activeRideRef.current?.ride_id === evt.rideId) {
         setAssignedDriverInfo(evt.driver);
         setRideStage('ARRIVING');
         setActiveRide((curr) => {
-          if (!curr) return curr;
+          if (!curr || curr.ride_id !== evt.rideId) return curr;
           return {
             ...curr,
             state: 'ARRIVING',
@@ -2564,9 +2565,9 @@ Quy tắc giao tiếp:
       }
     });
 
-    // 5. Stage Changed -> Customer tab follows Driver's progress live
+    // 5. Stage Changed -> Customer tab follows Driver's progress live (strictly scoped by rideId)
     const unsubRideStage = soaEventBus.subscribe('RIDE_STAGE_CHANGED', (evt) => {
-      if (!evt || !evt.stage) return;
+      if (!evt || !evt.stage || !evt.rideId) return;
       const matchedRide = customerRidesRef.current.find((r) => r.ride_id === evt.rideId);
       if (matchedRide) {
         if (evt.stage === 'ARRIVED' || evt.stage === 'IN_PROGRESS' || evt.stage === 'COMPLETED') {
@@ -2594,22 +2595,22 @@ Quy tắc giao tiếp:
           }
           playSoundChime('DRIVER');
         }
-      } else if (activeRideRef.current?.ride_id === evt.rideId || rideStageRef.current !== 'IDLE') {
+      } else if (activeRideRef.current?.ride_id === evt.rideId) {
         if (evt.stage === 'ARRIVED') {
           setCurrentSpeedKmh(0);
           setRideStage('ARRIVED');
-          setActiveRide((curr) => (curr ? { ...curr, state: 'ARRIVED' } : curr));
+          setActiveRide((curr) => (curr && curr.ride_id === evt.rideId ? { ...curr, state: 'ARRIVED' } : curr));
           playSoundChime('DRIVER');
         } else if (evt.stage === 'IN_PROGRESS') {
           setDriverStepIndex(0);
           setCurrentSpeedKmh(32);
           setRideStage('IN_PROGRESS');
-          setActiveRide((curr) => (curr ? { ...curr, state: 'IN_PROGRESS' } : curr));
+          setActiveRide((curr) => (curr && curr.ride_id === evt.rideId ? { ...curr, state: 'IN_PROGRESS' } : curr));
           playSoundChime('DRIVER');
         } else if (evt.stage === 'COMPLETED') {
           setCurrentSpeedKmh(0);
           setRideStage('COMPLETED');
-          setActiveRide((curr) => (curr ? { ...curr, state: 'COMPLETED' } : curr));
+          setActiveRide((curr) => (curr && curr.ride_id === evt.rideId ? { ...curr, state: 'COMPLETED' } : curr));
           if (currentUserRoleRef.current !== 'DRIVER' && currentUserRoleRef.current !== 'RESTAURANT') {
             setShowRatingModal(true);
           }
