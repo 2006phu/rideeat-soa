@@ -410,6 +410,8 @@ class TestCoreDomainServices(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(svc._is_rain_condition(0.5, 1003, "Partly cloudy"))
         self.assertTrue(svc._is_rain_condition(0.0, 1183, "Light rain"))
         self.assertFalse(svc._is_rain_condition(0.0, 1006, "Có mây"))
+        self.assertFalse(svc._is_rain_condition(0.07, 1063, "Mưa lác đác gần đây"))
+        self.assertFalse(svc._is_rain_condition(0.05, 1180, "Patchy light rain"))
 
         # Seed cache for cell (10.8, 106.7) and confirm different coordinates in same wide zone reuse cache
         cached_payload = {

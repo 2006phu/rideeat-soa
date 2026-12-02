@@ -10,18 +10,32 @@ from services.common.cache.redis_client import ICacheProvider
 
 logger = logging.getLogger(__name__)
 
-# WeatherAPI.com condition codes indicating rain, drizzle, showers, or thunderstorms
+# WeatherAPI.com condition codes indicating active rain, drizzle, showers, or thunderstorms
+# (Excludes speculative/nearby codes like 1063 "Patchy rain nearby" or 1087 "Thundery outbreaks possible"
+# unless actual measurable precipitation precip_mm >= 0.3 is present.)
 RAIN_CONDITION_CODES = {
-    1063, 1072, 1087, 1150, 1153, 1168, 1171,
-    1180, 1183, 1186, 1189, 1192, 1195, 1198,
+    1153, 1168, 1171,
+    1183, 1186, 1189, 1192, 1195, 1198,
     1201, 1240, 1243, 1246, 1273, 1276,
 }
+
+SPECULATIVE_WEATHER_KEYWORDS = (
+    "gần đây",
+    "lác đác",
+    "rải rác",
+    "có thể",
+    "nearby",
+    "patchy",
+    "possible",
+    "vicinity",
+)
 
 
 class WeatherAdvisoryService:
     """Queries WeatherAPI current weather with wide (~11 km) spatial cell caching for 30 minutes."""
 
     RAIN_SURGE_MULTIPLIER = 1.25
+    MIN_PRECIP_MM_FOR_RAIN = 0.3
 
     def __init__(
         self,
@@ -35,21 +49,23 @@ class WeatherAdvisoryService:
         self._ttl_seconds = max(60, int(cache_ttl_seconds or 1800))
         self._grid_precision = max(0, int(grid_precision))
 
-    @staticmethod
-    def _is_rain_condition(precip_mm: float, code: Optional[int], condition_text: str) -> bool:
-        if precip_mm >= 0.2:
-            return True
-        if code in RAIN_CONDITION_CODES:
+    @classmethod
+    def _is_rain_condition(cls, precip_mm: float, code: Optional[int], condition_text: str) -> bool:
+        if precip_mm >= cls.MIN_PRECIP_MM_FOR_RAIN:
             return True
         lowered = (condition_text or "").lower()
-        return any(kw in lowered for kw in ("mưa", "giông", "rain", "drizzle", "shower", "storm"))
+        if any(spec in lowered for spec in SPECULATIVE_WEATHER_KEYWORDS):
+            return False
+        if code in RAIN_CONDITION_CODES:
+            return True
+        return any(kw in lowered for kw in ("mưa vừa", "mưa to", "mưa rào", "giông", "rain", "drizzle", "shower", "storm"))
 
     def _cell_coords(self, lat: float, lng: float) -> tuple[float, float]:
         # Rounding to 1 decimal place maps coordinates onto an ~11 km wide urban sector
         return (round(float(lat), self._grid_precision), round(float(lng), self._grid_precision))
 
     def _cache_key(self, cell_lat: float, cell_lng: float) -> str:
-        return f"rideeat:weather:wide:{cell_lat:.{self._grid_precision}f}:{cell_lng:.{self._grid_precision}f}"
+        return f"rideeat:weather:v2:wide:{cell_lat:.{self._grid_precision}f}:{cell_lng:.{self._grid_precision}f}"
 
     def _fallback_snapshot(self, cell_lat: float, cell_lng: float, reason: str = "fallback") -> Dict[str, Any]:
         return {
