@@ -659,6 +659,104 @@ class TestCoreDomainServices(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(is_peak2)
         self.assertEqual(surge_normal, 1.0)
 
+    async def test_15_food_menu_cache_first_and_websocket_stock_push(self) -> None:
+        """Verifies cache-first menu reads (zero DB query on cache hit) and WebSocket push on sold-out toggle."""
+        import types
+
+        food_root = os.path.join(ROOT_DIR, "services", "food-service")
+        if food_root in sys.path:
+            sys.path.remove(food_root)
+        sys.path.insert(0, food_root)
+
+        app_pkg = types.ModuleType("app")
+        app_pkg.__path__ = [os.path.join(food_root, "app")]
+        sys.modules["app"] = app_pkg
+        sys.modules["app.models"] = food_models
+
+        def _load_food_sub(name: str, rel_path: str):
+            spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT_DIR, rel_path))
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+
+        _load_food_sub("app.ai_recommender", "services/food-service/app/ai_recommender.py")
+        _load_food_sub("app.repositories", "services/food-service/app/repositories.py")
+        food_schemas = _load_food_sub("app.schemas", "services/food-service/app/schemas.py")
+        food_svc_mod = _load_food_sub("app.service", "services/food-service/app/service.py")
+        FoodApp = food_svc_mod.FoodApplicationService
+
+        dish = food_models.MenuItem(
+            id="dish-test-01",
+            restaurant_id="rest-pho-thin-01",
+            name="Pho Tai",
+            description="",
+            price=65000.0,
+            category="Main",
+            is_available=True,
+        )
+        dish.created_at = datetime.now(timezone.utc)
+        dish.updated_at = datetime.now(timezone.utc)
+
+        class ExplodingRestRepo:
+            async def get_by_id_or_raise(self, _rid):
+                raise AssertionError("Should not hit DB restaurant repo on Redis menu cache hit")
+
+        class StubMenuRepo:
+            async def get_by_id_or_raise(self, item_id):
+                assert item_id == "dish-test-01"
+                return dish
+
+            async def save(self, item):
+                return item
+
+        class StubWsManager:
+            def __init__(self):
+                self.broadcasts = []
+
+            async def broadcast_to_order(self, order_id: str, payload: dict) -> int:
+                self.broadcasts.append((order_id, payload))
+                return 1
+
+        cache = RedisManager("redis://localhost:16379/0")
+        await cache.set_json(
+            FoodApp._menu_cache_key("rest-pho-thin-01"),
+            [{"id": "dish-test-01", "name": "Pho Tai", "is_available": True}],
+            ttl_seconds=600,
+        )
+        ws_mgr = StubWsManager()
+
+        svc = FoodApp(
+            order_repository=None,
+            restaurant_repository=ExplodingRestRepo(),
+            menu_repository=StubMenuRepo(),
+            cache_provider=cache,
+            cart_manager=food_svc_mod.RedisCartManager(cache),
+            event_publisher=None,
+            promo_client=None,
+            ws_manager=ws_mgr,
+            ai_recommender=None,
+        )
+
+        # 1. Cache-first: serves cached menu without touching ExplodingRestRepo
+        cached_menu = await svc.get_restaurant_menu("rest-pho-thin-01")
+        self.assertEqual(len(cached_menu), 1)
+        self.assertTrue(cached_menu[0]["is_available"])
+
+        # 2. Toggling sold-out invalidates Redis cache AND pushes WebSocket event to 'menu-stock'
+        await svc.update_menu_item(
+            "rest-pho-thin-01",
+            "dish-test-01",
+            food_schemas.UpdateMenuItemRequest(is_available=False),
+        )
+        self.assertIsNone(await cache.get_json(FoodApp._menu_cache_key("rest-pho-thin-01")))
+        self.assertEqual(len(ws_mgr.broadcasts), 1)
+        room, payload = ws_mgr.broadcasts[0]
+        self.assertEqual(room, "menu-stock")
+        self.assertEqual(payload["event"], "menu.stock_changed")
+        self.assertEqual(payload["item_id"], "dish-test-01")
+        self.assertFalse(payload["is_available"])
+
 
 if __name__ == "__main__":
     unittest.main()

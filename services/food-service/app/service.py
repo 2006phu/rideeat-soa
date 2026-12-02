@@ -118,6 +118,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
     """OOP Application Service orchestrating Restaurants, Redis-Cached Menus, Carts, Orders & Kafka Events."""
 
     MENU_CACHE_TTL_SECONDS: int = 600
+    MENU_STOCK_WS_ROOM: str = "menu-stock"
 
     def __init__(
         self,
@@ -182,16 +183,26 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
     async def toggle_restaurant_open(self, restaurant_id: str, is_open: bool) -> Restaurant:
         restaurant = await self._restaurant_repo.get_by_id_or_raise(restaurant_id)
         restaurant.toggle_open(is_open)
-        return await self._restaurant_repo.save(restaurant)
+        saved = await self._restaurant_repo.save(restaurant)
+        if self._ws_manager is not None:
+            await self._ws_manager.broadcast_to_order(
+                order_id=self.MENU_STOCK_WS_ROOM,
+                payload={
+                    "event": "restaurant.open_changed",
+                    "restaurant_id": saved.id,
+                    "is_open": saved.is_open,
+                },
+            )
+        return saved
 
     async def get_restaurant_menu(self, restaurant_id: str) -> List[Dict[str, Any]]:
-        """Retrieve restaurant menu from Redis cache if available, otherwise load from DB and populate cache."""
-        await self._restaurant_repo.get_by_id_or_raise(restaurant_id)
+        """Retrieve restaurant menu from Redis cache first, otherwise load from DB and populate cache."""
         cache_key = self._menu_cache_key(restaurant_id)
         cached = await self._cache.get_json(cache_key)
         if cached and isinstance(cached, list):
             return cached
 
+        await self._restaurant_repo.get_by_id_or_raise(restaurant_id)
         items = await self._menu_repo.list_by_restaurant(restaurant_id)
         serialized = [
             {
@@ -224,6 +235,24 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         )
         saved = await self._menu_repo.save(item)
         await self._cache.delete(self._menu_cache_key(restaurant_id))
+        if self._ws_manager is not None:
+            await self._ws_manager.broadcast_to_order(
+                order_id=self.MENU_STOCK_WS_ROOM,
+                payload={
+                    "event": "menu.item_added",
+                    "restaurant_id": restaurant_id,
+                    "item": {
+                        "id": saved.id,
+                        "restaurant_id": saved.restaurant_id,
+                        "name": saved.name,
+                        "description": saved.description,
+                        "price": saved.price,
+                        "category": saved.category,
+                        "image_url": saved.image_url,
+                        "is_available": saved.is_available,
+                    },
+                },
+            )
         return saved
 
     async def update_menu_item(
@@ -241,6 +270,17 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
             item.set_availability(req.is_available)
         saved = await self._menu_repo.save(item)
         await self._cache.delete(self._menu_cache_key(restaurant_id))
+        if self._ws_manager is not None:
+            await self._ws_manager.broadcast_to_order(
+                order_id=self.MENU_STOCK_WS_ROOM,
+                payload={
+                    "event": "menu.stock_changed",
+                    "restaurant_id": restaurant_id,
+                    "item_id": saved.id,
+                    "is_available": saved.is_available,
+                    "price": saved.price,
+                },
+            )
         return saved
 
     # --- Shopping Cart Operations ---

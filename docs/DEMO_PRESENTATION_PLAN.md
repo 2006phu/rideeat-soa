@@ -75,8 +75,9 @@ Thay vì kể dàn trải từng màn hình, mở đầu bằng việc cho thầ
 - **Tài xế từ chối không làm mất đơn khách (`reject_and_reassign_driver`):**
   - Khi tài xế từ chối cuốc xe thường (`ride-service`) hoặc đơn đồ ăn trước khi lấy món (`food-service`), domain giải phóng tài xế (`release_driver_for_reassign`), ghi tài xế vừa từ chối vào Redis `record_rejection` (`TTL 900s`) + nhả lock (`release_driver_lock`), và **tự động gán ngay cho tài xế tối ưu kế tiếp** — khách hàng không bị hủy đơn, bếp không mất đơn.
   - Nếu chưa có tài xế trống khác tại thời điểm đó, cuốc/đơn giữ trạng thái chờ (`searching` / `confirmed`) và tự điều phối lại khi `GET` được poll (`retry_auto_dispatch=True`).
-- **Quán mở tự nhận đơn & đồng bộ tồn kho (`food-service` + `App.jsx`):**
-  - Phục vụ 4 nhà hàng thật với lọc theo bán kính km từ vị trí khách.
+- **Quán mở tự nhận đơn & đồng bộ hết món tức thì bằng WebSocket Push (`food-service` + `App.jsx`):**
+  - Phục vụ 4 nhà hàng thật với lọc theo bán kính km từ vị trí khách; `get_restaurant_menu` đọc **Redis Cache-First** (0 query DB khi trúng cache).
+  - Bỏ hoàn toàn polling 4 giây lãng phí: khách hàng mở tab đặt món giữ kết nối WebSocket `/ws/orders/menu-stock`; ngay khi quán bấm **"Hết món / Mở bán"** (`PATCH /menu/{id}`), backend xóa cache Redis và đẩy `menu.stock_changed` tức thì xuống toàn bộ khách đang xem (0 request thừa lúc bình thường).
   - Khi quán đang mở (`is_open == True`) và tất cả món đều bật (`is_available == True` — kiểm tra cả giỏ Redis lẫn payload trực tiếp), `POST /api/food/orders` tự động xác nhận đơn (`status = "confirmed"`, phát `order.confirmed`) và điều phối shipper luôn. Khi món hết hàng, backend chặn HTTP `422` và Frontend (`strict: true`) báo lỗi thật thay vì tạo đơn ảo.
 - **Đặt hẹn giờ (`Ride Later`) chặt chẽ:**
   - Cho phép điều phối tài xế trước ngay khi đặt, nhưng `Ride._ensure_scheduled_time_reached()` khóa thao tác **"Đã tới điểm đón"** và **"Bắt đầu chuyến"** cho tới đúng `scheduled_at`. Khi muốn hủy chuyến đã hẹn, tài xế phải xin nhượng cuốc (`handover_requested`), tự chuyển hoặc giữ trách nhiệm chờ tài xế khác nhận thay.

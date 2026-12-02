@@ -3756,25 +3756,105 @@ Quy tắc giao tiếp:
         });
     }, foodSearchQuery ? 260 : 0);
 
-    const stockPollTimer =
-      activeTab === 'FOOD' || activeTab === 'CART' || activeTab === 'MERCHANT'
-        ? setInterval(() => {
-            fetchCatalog()
-              .then((res) => {
-                if (cancelled) return;
-                const list = Array.isArray(res?.restaurants) ? res.restaurants : [];
-                if (list.length > 0) syncRestaurantListAndStock(list);
-              })
-              .catch(() => {});
-          }, 4000)
-        : null;
-
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      if (stockPollTimer) clearInterval(stockPollTimer);
     };
   }, [foodSearchQuery, foodMaxDistanceKm, pickupId, activeTab]);
+
+  // Real-time WebSocket Push for Menu Stock & Restaurant Open/Close (replaces 4s polling)
+  useEffect(() => {
+    const shouldListen = activeTab === 'FOOD' || activeTab === 'CART' || activeTab === 'MERCHANT';
+    if (!shouldListen) return undefined;
+
+    let closedByCleanup = false;
+    let ws = null;
+    let reconnectTimer = null;
+    let hasConnectedOnce = false;
+
+    const refreshCatalogOnce = () => {
+      const userPoint = locationsList.find((l) => l.id === pickupId) || locationsList[0];
+      apiRegistry.food
+        .getRestaurants(foodSearchQuery, {
+          lat: userPoint?.lat ?? 10.7726,
+          lng: userPoint?.lng ?? 106.698,
+          maxDistanceKm: foodMaxDistanceKm
+        })
+        .then((res) => {
+          if (closedByCleanup) return;
+          const list = Array.isArray(res?.restaurants) ? res.restaurants : [];
+          if (list.length > 0) syncRestaurantListAndStock(list);
+        })
+        .catch(() => {});
+    };
+
+    const connectMenuWs = () => {
+      if (closedByCleanup) return;
+      ws = apiRegistry.food.openMenuStockWebSocket((msg) => {
+        if (!msg || !msg.event) return;
+        if (msg.event === 'ws.connected') {
+          if (hasConnectedOnce) {
+            // One-shot catch-up only after an actual reconnect
+            refreshCatalogOnce();
+          }
+          hasConnectedOnce = true;
+          return;
+        }
+        if (msg.event === 'menu.stock_changed' && msg.item_id) {
+          const nextAvail = msg.is_available !== false;
+          const nextPrice = msg.price != null ? Math.round(Number(msg.price)) : null;
+          setMenuStockStatus((prev) => ({
+            ...prev,
+            [msg.item_id]: nextAvail
+          }));
+          const patchDish = (d) =>
+            d.id === msg.item_id
+              ? { ...d, isAvailable: nextAvail, ...(nextPrice != null ? { price: nextPrice } : {}) }
+              : d;
+          setRestaurants((prev) =>
+            prev.map((r) =>
+              !msg.restaurant_id || r.id === msg.restaurant_id ? { ...r, menu: (r.menu || []).map(patchDish) } : r
+            )
+          );
+          setSelectedRestaurant((prev) =>
+            prev && (!msg.restaurant_id || prev.id === msg.restaurant_id)
+              ? { ...prev, menu: (prev.menu || []).map(patchDish) }
+              : prev
+          );
+        } else if (msg.event === 'restaurant.open_changed' && msg.restaurant_id) {
+          const nextOpen = msg.is_open !== false;
+          setRestaurants((prev) =>
+            prev.map((r) => (r.id === msg.restaurant_id ? { ...r, isOpen: nextOpen } : r))
+          );
+          setSelectedRestaurant((prev) =>
+            prev && prev.id === msg.restaurant_id ? { ...prev, isOpen: nextOpen } : prev
+          );
+        } else if (msg.event === 'menu.item_added') {
+          refreshCatalogOnce();
+        }
+      });
+
+      if (ws) {
+        ws.addEventListener('close', () => {
+          if (!closedByCleanup) {
+            reconnectTimer = setTimeout(connectMenuWs, 5000);
+          }
+        });
+      }
+    };
+
+    connectMenuWs();
+
+    return () => {
+      closedByCleanup = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (ws) {
+        try {
+          ws.close();
+        } catch (_) {}
+      }
+    };
+  }, [activeTab]);
 
   const fetchAreaWeather = async () => {
     const pickup = locationsList.find((l) => l.id === pickupId) || locationsList[0];

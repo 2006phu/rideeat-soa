@@ -426,6 +426,26 @@ async def recommend_food_ai(
     )
 
 
+MENU_STOCK_WS_ROOM = "menu-stock"
+
+
+@router.websocket("/ws/orders/menu-stock")
+async def menu_stock_websocket(websocket: WebSocket) -> None:
+    """Real-time WebSocket stream pushing menu availability and restaurant open/close updates."""
+    ws_manager = websocket.app.state.ws_manager
+    await ws_manager.connect(MENU_STOCK_WS_ROOM, websocket)
+    try:
+        await websocket.send_json({"event": "ws.connected", "channel": MENU_STOCK_WS_ROOM})
+        while True:
+            msg = await websocket.receive_text()
+            if msg == "ping":
+                await websocket.send_json({"event": "pong"})
+    except WebSocketDisconnect:
+        ws_manager.disconnect(MENU_STOCK_WS_ROOM, websocket)
+    except Exception:
+        ws_manager.disconnect(MENU_STOCK_WS_ROOM, websocket)
+
+
 @router.websocket("/ws/orders/{order_id}")
 async def order_tracking_websocket(websocket: WebSocket, order_id: str) -> None:
     """Real-time WebSocket stream for FoodOrder status transitions and delivery updates."""

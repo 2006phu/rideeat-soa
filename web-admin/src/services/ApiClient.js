@@ -2104,6 +2104,46 @@ export class FoodApiService extends BaseApiClient {
       () => ({ id: itemId, restaurant_id: restaurantId, ...body })
     );
   }
+
+  openMenuStockWebSocket(onMessage) {
+    if (typeof window === 'undefined' || !('WebSocket' in window)) {
+      return null;
+    }
+    try {
+      const wsUrl = `${getGatewayWsBaseUrl()}/ws/orders/menu-stock`;
+      const ws = new WebSocket(wsUrl);
+      let heartbeatTimer = null;
+      ws.addEventListener('open', () => {
+        heartbeatTimer = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send('ping');
+            } catch (_) {}
+          } else {
+            clearInterval(heartbeatTimer);
+            heartbeatTimer = null;
+          }
+        }, 25000);
+      });
+      ws.addEventListener('message', (evt) => {
+        try {
+          const data = JSON.parse(evt.data);
+          onMessage?.(data);
+        } catch (_) {}
+      });
+      const stopHeartbeat = () => {
+        if (heartbeatTimer) {
+          clearInterval(heartbeatTimer);
+          heartbeatTimer = null;
+        }
+      };
+      ws.addEventListener('close', stopHeartbeat);
+      ws.addEventListener('error', stopHeartbeat);
+      return ws;
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 /**
