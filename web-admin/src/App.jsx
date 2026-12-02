@@ -7627,7 +7627,7 @@ Quy tắc giao tiếp:
           )}
 
           {/* 4. ACTIVE TRIP LIFECYCLE (ARRIVING -> ARRIVED -> IN_PROGRESS -> COMPLETED) */}
-          {activeRide ? (
+          {activeRide && (
             <div className="card" style={{ padding: '20px', border: '1px solid #10b981' }}>
               <div className="card-header" style={{ marginBottom: '14px' }}>
                 <div>
@@ -7904,15 +7904,6 @@ Quy tắc giao tiếp:
                   </div>
                 );
               })()}
-            </div>
-          ) : (
-            <div className="card" style={{ padding: '20px', textAlign: 'center' }}>
-              <Compass className="w-8 h-8 text-slate-400" style={{ margin: '0 auto 8px' }} />
-              <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                {driverOnline
-                  ? '⚡ Chế độ Tự động Điều phối — Hệ thống sẽ tự chọn tài xế tối ưu nhất (không cần bấm nhận)'
-                  : 'Đang tạm nghỉ'}
-              </div>
             </div>
           )}
         </div>
