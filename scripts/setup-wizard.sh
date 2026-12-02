@@ -148,7 +148,7 @@ fi
 pause "Press Enter to proceed to Stage 4..."
 
 # Stage 4: Run OOP Core & Architectural Test Suite
-stage "OOP Core & Architectural Verification (31 Tests)"
+stage "OOP Core & Architectural Verification (49 Tests)"
 step "Executing full automated verification suite..."
 if command -v python3 >/dev/null 2>&1; then
   PY_CMD="python3"
@@ -156,7 +156,7 @@ else
   PY_CMD="python"
 fi
 
-$PY_CMD tests/test_oop_core.py -v
+$PY_CMD -m pytest tests -v
 ok "Architectural test suite passed 100%!"
 
 pause "Press Enter to proceed to Stage 5..."

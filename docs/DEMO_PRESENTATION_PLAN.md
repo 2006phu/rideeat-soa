@@ -25,7 +25,7 @@
    python -m unittest discover -s tests -p "test_*.py" -v
    ssh -i "$env:USERPROFILE\Downloads\rideeat-key.pem" ubuntu@13.212.222.232 "cd ~/rideeat-soa && docker compose -f docker-compose.yml -f docker-compose.domain.yml ps --format '{{.Name}}: {{.Status}}'"
    ```
-   *(Mốc kiểm chứng: **76/76 Python tests PASS** và **17/17 containers Up**).*
+   *(Mốc kiểm chứng: **49/49 Python tests PASS** và **17/17 containers Up**).*
 3. **Mở sẵn 4 tab làm việc trên trình duyệt & VS Code:**
    - **Tab 1 — Khách hàng:** `https://rideeat.lephuu.id.vn` (`customer@rideeat.vn` / `Password123!`).
    - **Tab 2 — Chủ quán ăn:** `https://rideeat.lephuu.id.vn` (`restaurant@rideeat.vn` / `Password123!`).
@@ -142,9 +142,9 @@ Thay vì kể dàn trải từng màn hình, mở đầu bằng việc cho thầ
 3. **"Nếu tài xế bận không chạy được sau khi đã được hệ thống gán thì khách có bị hủy mất chuyến không?"**
    - *Trả lời:* Không. Với cuốc thường và đơn đồ ăn chưa lấy món, bấm từ chối sẽ kích hoạt `reject_and_reassign_driver`: đưa tài xế đó vào danh sách loại trừ tạm trên Redis (`TTL 900s`), nhả lock và chuyển ngay sang tài xế tối ưu thứ hai. Riêng chuyến đặt lịch `Ride Later`, tài xế phải xin nhượng (`handover_requested`) và chờ hệ thống/tài xế khác nhận thay.
 4. **"Làm sao các bạn biết thay đổi ở `food-service` hay `App.jsx` không phá vỡ toàn bộ 9 service?"**
-   - *Trả lời:* Nhờ 3 lớp kiểm chứng: `76` unit/domain test Python (chạy `unittest` kiểm tra state machine, pricing, weather cache, WebSocket menu-stock push, auto-dispatch, rejection reassign), script kiểm tra render `verify-build.js` (Headless browser 0 lỗi runtime), và **Newman chạy `37/37` request E2E** quét đủ 9 service qua domain thật `https://rideeat.lephuu.id.vn` chỉ mất ~`8.4` giây.
+   - *Trả lời:* Nhờ 3 lớp kiểm chứng: `49` unit/domain test Python (chạy `pytest` / `unittest` kiểm tra state machine, pricing, weather cache, WebSocket menu-stock push, auto-dispatch, rejection reassign, admin RBAC & idempotency), script kiểm tra render `verify-build.js` (Headless browser 0 lỗi runtime), và **Newman chạy `37/37` request E2E** quét đủ 9 service qua domain thật `https://rideeat.lephuu.id.vn` chỉ mất ~`8.4` giây.
 5. **"Trong hệ thống hiện tại, phần nào vẫn đang mô phỏng mà các bạn chưa làm thật?"**
-   - *Trả lời trung thực:* Thanh toán VNPay/MoMo đang xử lý mô phỏng qua `VNPayPaymentAdapter`/`MoMoPaymentAdapter` trên ví nội bộ do chưa có merchant key sandbox doanh nghiệp; log JSON chuẩn ELK và `X-Correlation-ID` đã gắn sẵn ở `telemetry.py` nhưng chưa bật thêm cụm Elasticsearch/Jaeger lên EC2 8 GB để giữ ổn định cho 17 container; và một số thẻ KPI đầu ngày trên Dashboard khởi tạo giá trị mẫu ban đầu trước khi cộng dồn đơn mới.
+   - *Trả lời trung thực:* Thanh toán **VNPay đã tích hợp Sandbox HMAC-SHA512 thật** (`create_vnpay_payment_url`, `vnpay-ipn`, `vnpay-return`), còn MoMo hiện đang mô phỏng qua `MoMoPaymentAdapter` trên ví nội bộ do chưa có merchant key sandbox doanh nghiệp; log JSON chuẩn ELK và `X-Correlation-ID` đã gắn sẵn ở `telemetry.py` nhưng chưa bật thêm cụm Elasticsearch/Jaeger lên EC2 8 GB để giữ ổn định cho 17 container; và một số thẻ KPI đầu ngày trên Dashboard khởi tạo giá trị mẫu ban đầu trước khi cộng dồn đơn mới.
 
 ---
 
@@ -213,3 +213,57 @@ Thay vì kể dàn trải từng màn hình, mở đầu bằng việc cho thầ
 | **Puppeteer** | `puppeteer@^25.16.0` (`web-admin/verify-build.js`) | Khởi động Chromium headless kiểm tra production bundle (`dist/`), xác nhận trang render đầy đủ DOM và `0` lỗi runtime JS sau mỗi lần `npm run build`. |
 | **GitHub Actions** | `.github/workflows/main.yml` | Pipeline CI/CD tự động chạy `flake8`, kiểm tra OOP core tests, validate `docker compose config` và build React mỗi khi push lên `main`. |
 | **Graphify** | `graphify-out/graph.html`, `GRAPH_REPORT.md` | Sinh đồ thị tri thức từ toàn bộ mã nguồn & tài liệu (`2,927 nodes · 5,885 edges · 0 import cycles`) để kiểm toán phụ thuộc kiến trúc và trình bày trực quan với Giảng viên. |
+
+---
+
+## 8. Giải Thích Chuyên Sâu Phục Vụ Phản Biện: AWS Managed (ECS/RDS/MSK), Rate Limit & Grafana
+
+### 8.1. Amazon ECS, Amazon RDS và Amazon MSK (Lộ trình mở rộng Cloud Production)
+
+Hiện tại đồ án đang chạy toàn bộ **17 container trên 1 node AWS EC2 (`docker-compose.yml`)** để tối ưu chi phí và RAM demo. Khi mở rộng tải lớn (ví dụ 10.000+ CCU), hệ thống chuyển từ self-hosted trên 1 EC2 sang bộ **AWS Managed Services**:
+
+| Thành phần hiện tại (1 EC2 Node) | Dịch vụ AWS Managed tương ứng | Vai trò & Lý do chuyển đổi khi scale | Mức độ sẵn sàng trong code RideEat |
+|---|---|---|---|
+| Docker Compose chạy 9 container FastAPI | **Amazon ECS** *(Elastic Container Service — kèm Fargate & ALB)* | Tự động điều phối và **Auto Scaling ngang** số lượng container/task theo CPU/RAM/request (ví dụ nhân đôi riêng `ride-service` hoặc `map-service` giờ cao điểm) mà không cần tự quản trị server từng node. | 9 service đã thiết kế **Stateless** (không giữ session trong RAM FastAPI). Khi scale nhiều container cho `ride-service`/`food-service`, chỉ cần thêm **Redis Pub/Sub** để đồng bộ room WebSocket giữa các container. |
+| 1 engine PostgreSQL 15 chứa 8 schema logic | **Amazon RDS** *(Relational Database Service for PostgreSQL)* | AWS tự quản trị backup, Multi-AZ failover, vá lỗi, tạo **Read Replica** (tách tải đọc menu/lịch sử) và gắn **RDS Proxy / PgBouncer** để không bị cạn connection khi nhiều container kết nối. | Code đã tách sẵn **8 schema độc lập (`DB_SCHEMA`)** và không `JOIN` chéo bảng. Khi tách sang 8 instance RDS riêng theo chuẩn Database-per-Service, chỉ cần đổi biến môi trường `DATABASE_URL` từng service. |
+| 1 container Apache Kafka KRaft (:9092) | **Amazon MSK** *(Managed Streaming for Apache Kafka)* | Cụm Kafka nhiều Broker đa AZ có HA, **tăng số Partition** cho các topic nóng (`ride.created`, `ride.completed`, `order.*`) để nhiều consumer chạy song song mà không bị nghẽn cổ chai. | Đã dùng chuẩn Kafka producer/consumer + `event_id` idempotent guard trong `payment-service` và `notification-service`, chuyển endpoint broker sang MSK không phải viết lại logic nghiệp vụ. |
+
+*(Ngoài ra còn có **Amazon ElastiCache** tương ứng với việc nâng cấp container Redis 7 lên Redis Cluster quản trị tự động.)*
+
+### 8.2. Rate Limiting & Dynamic DNS Resolver trong Nginx API Gateway (`nginx/nginx.conf`)
+
+1. **Định nghĩa vùng giới hạn (Token Bucket / Leaky Bucket theo IP):**
+   - `limit_req_zone $binary_remote_addr zone=auth_limit:10m rate=10r/s;`
+     - Định danh theo **IP client** (`$binary_remote_addr`), cấp **10 MB RAM** lưu trạng thái (~160.000 địa chỉ IP).
+     - Tốc độ trung bình cho phép: **10 req/s** áp dụng cho `/api/auth` — chống brute-force mật khẩu, spam OTP/đăng ký.
+   - `limit_req_zone $binary_remote_addr zone=api_limit:20m rate=50r/s;`
+     - Cấp **20 MB RAM**, tốc độ **50 req/s** cho các API nghiệp vụ còn lại (`/api/users`, `/api/rides`, `/api/food`, `/api/map`, `/api/payments`, `/api/ratings`, `/api/promos`, `/api/notifications`).
+2. **Ý nghĩa `burst=... nodelay`:**
+   - `/api/auth`: `burst=20 nodelay` | `/api/payments`, `/api/ratings`, `/api/promos`: `burst=30 nodelay` | `/api/users`, `/api/rides`, `/api/food`, `/api/notifications`: `burst=40 nodelay` | `/api/map`: `burst=60 nodelay`.
+   - `burst=N` là **hàng đợi đệm** cho phép client tải trang hoặc gửi cụm request đồng thời vượt ngưỡng `rate` tức thời (tối đa `N` request).
+   - `nodelay` giúp các request trong `burst` được **xử lý ngay lập tức** không bị làm trễ nhân tạo; nếu vượt quá `rate + burst` (spam tool/DDoS), Nginx **chặn ngay ở tầng Gateway** (trả `HTTP 503` mặc định) trước khi chạm tới FastAPI hoặc PostgreSQL.
+   - Các route WebSocket (`/ws/*`) và Frontend SPA (`/`) không đặt `limit_req` để tránh ngắt kết nối realtime hoặc tải tĩnh bundle React.
+3. **Cơ chế `resolver 127.0.0.11 valid=5s ipv6=off` + biến `$*_upstream`:**
+   - Mặc định Nginx chỉ phân giải DNS tên container (`ride-service`) **1 lần lúc khởi động** và giữ IP đó mãi. Khi rebuild/restart riêng 1 container, Docker cấp IP nội bộ mới → Nginx gửi nhầm vào IP cũ và chết `502 Bad Gateway`.
+   - Nhờ dùng biến `set $ride_upstream http://ride-service:8003; proxy_pass $ride_upstream;` kết hợp `resolver 127.0.0.11 valid=5s` (DNS nội bộ của Docker), Nginx tự hỏi lại IP mới sau tối đa **5 giây**, tránh chết `502`.
+
+### 8.3. Giải Thích 5 Biểu Đồ Trên Grafana (`grafana.lephuu.id.vn`)
+
+Dashboard đọc cấu hình từ `monitoring/grafana-dashboard.json`, truy vấn Prometheus (`monitoring/prometheus.yml` scrape `/metrics` của cả **9 service mỗi 10 giây**, do `ObservabilityManager` trong `services/common/observability/telemetry.py` cung cấp):
+
+1. **Microservice Availability (9 Bounded Contexts)** — *`stat` panel*
+   - **PromQL:** `up{job=~"auth-service|user-service|...|notification-service"}`
+   - **Ý nghĩa:** Hiển thị trạng thái sống/chết của từng service (`1 = HEALTHY` xanh, `0 = DOWN` đỏ). Nếu bất kỳ container nào sập hoặc treo không trả `/metrics`, ô tương ứng chuyển đỏ ngay lập tức.
+2. **HTTP Request Rate per Microservice (`req/s`)** — *`timeseries` panel*
+   - **PromQL:** `sum(rate(http_requests_total[1m])) by (service)`
+   - **Ý nghĩa:** Đo lưu lượng HTTP request mỗi giây đi vào từng service (cửa sổ trượt 1 phút). Lúc hệ thống rảnh vẫn giữ mức nền ~`0.1 req/s` do Docker healthcheck gọi định kỳ (~1 request/10s) đi qua `telemetry_middleware`; khi demo đặt xe/đặt món, đường tương ứng sẽ tăng vọt.
+3. **P95 Latency Across SOA Services (`ms`)** — *`timeseries` panel*
+   - **PromQL:** `histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, service)) * 1000`
+   - **Ý nghĩa:** Đo **độ trễ bách phân vị thứ 95 (P95)** — 95% request phản hồi nhanh hơn mức này (tính bằng ms), chuẩn xác hơn trung bình cộng để phát hiện điểm nghẽn. Vì bucket nhỏ nhất trong `telemetry.py` là `0.01s` (`10 ms`), khi mọi request xử lý `< 10 ms`, Prometheus nội suy ra ~`9.5 ms`.
+4. **Active Ride & Food Orders by State** — *`barchart` panel*
+   - **PromQL trên Grafana:** `sum(rideeat_active_orders_total) by (domain, state)`
+   - **Ý nghĩa & cách triển khai:** Trong `services/common/observability/telemetry.py`, metric `rideeat_active_orders_total` được xuất dưới dạng Prometheus Gauge gắn đầy đủ label `service`, `domain` (`ride` / `food`) và `state` (`searching`, `accepted`, `in_progress`, `pending`, `confirmed`, `preparing`, `delivering`, `completed`, `cancelled`), cập nhật trực tiếp qua `record_order_state_transition(...)` trong `ride-service` và `food-service` mỗi khi tạo đơn hoặc chuyển trạng thái FSM. Ở môi trường scale nhiều instance có thể bổ sung job đồng bộ định kỳ từ DB (`COUNT(*) GROUP BY status`) để giữ số tuyệt đối khi khởi động lại pod.
+5. **Kafka Domain Events Published / Consumed** — *`timeseries` panel*
+   - **PromQL:** `sum(rate(kafka_events_published_total[1m])) by (topic)`
+   - **Ý nghĩa:** Theo dõi tốc độ phát sự kiện bất đồng bộ (`events/s`) lên Apache Kafka theo từng `topic` (`ride.created`, `ride.completed`, `order.created`, `payment.success` thông qua `record_kafka_event_published(topic)`). Khi không có giao dịch mới trong 1 phút gần nhất, giá trị giữ ở mức `0`.
+

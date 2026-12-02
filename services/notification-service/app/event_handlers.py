@@ -15,13 +15,18 @@ logger = logging.getLogger(__name__)
 SUBSCRIBED_NOTIFICATION_TOPICS: List[str] = [
     "ride.created",
     "ride.accepted",
+    "ride.handover_requested",
     "ride.completed",
     "ride.cancelled",
     "order.created",
     "order.confirmed",
+    "order.driver_assigned",
     "order.completed",
+    "order.cancelled",
     "payment.success",
+    "payment.refunded",
     "driver.approved",
+    "driver.rejected",
 ]
 
 
@@ -36,6 +41,10 @@ class KafkaTopicNotificationHandler(IEventHandler):
         "ride.accepted": (
             "Tài xế đã nhận chuyến",
             "Tài xế đang di chuyển đến điểm đón cho chuyến xe #{ref}.",
+        ),
+        "ride.handover_requested": (
+            "Yêu cầu bàn giao chuyến xe",
+            "Chuyến đi #{ref} đang được điều phối sang tài xế thay thế.",
         ),
         "ride.completed": (
             "Chuyến đi hoàn tất",
@@ -53,17 +62,33 @@ class KafkaTopicNotificationHandler(IEventHandler):
             "Nhà hàng đã xác nhận đơn",
             "Nhà hàng đang chuẩn bị món ăn cho đơn hàng #{ref}.",
         ),
+        "order.driver_assigned": (
+            "Tài xế đã nhận giao đơn",
+            "Tài xế đang tới quán lấy đơn hàng #{ref} của bạn.",
+        ),
         "order.completed": (
             "Giao đồ ăn thành công",
             "Đơn hàng #{ref} đã được giao thành công. Chúc bạn ngon miệng!",
+        ),
+        "order.cancelled": (
+            "Đơn đồ ăn đã hủy",
+            "Đơn hàng #{ref} đã bị hủy.",
         ),
         "payment.success": (
             "Thanh toán thành công",
             "Giao dịch thanh toán cho #{ref} đã được xử lý thành công.",
         ),
+        "payment.refunded": (
+            "Hoàn tiền thành công",
+            "Giao dịch hoàn tiền cho #{ref} đã được xử lý.",
+        ),
         "driver.approved": (
             "Hồ sơ tài xế được duyệt",
             "Chúc mừng! Tài khoản đối tác tài xế #{ref} đã được kích hoạt.",
+        ),
+        "driver.rejected": (
+            "Hồ sơ tài xế bị từ chối",
+            "Hồ sơ đối tác tài xế #{ref} chưa đạt yêu cầu duyệt.",
         ),
     }
 

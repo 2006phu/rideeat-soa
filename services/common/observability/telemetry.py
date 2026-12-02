@@ -13,12 +13,29 @@ from fastapi.responses import PlainTextResponse
 
 correlation_id_ctx: contextvars.ContextVar[str] = contextvars.ContextVar("correlation_id", default="")
 _kafka_events_by_topic: dict[str, int] = {}
+_active_orders_by_state: dict[tuple[str, str], int] = {}
 _LATENCY_BUCKETS_SEC = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0)
 
 
 def record_kafka_event_published(topic: str) -> None:
     """Increment Prometheus counter for published Kafka domain events by topic."""
     _kafka_events_by_topic[topic] = _kafka_events_by_topic.get(topic, 0) + 1
+
+
+def set_active_order_count(domain: str, state: str, count: int) -> None:
+    """Set explicit Prometheus gauge value for domain/state active order counts."""
+    _active_orders_by_state[(domain, state)] = max(0, int(count))
+
+
+def record_order_state_transition(domain: str, old_state: str | None, new_state: str | None) -> None:
+    """Update Prometheus rideeat_active_orders_total gauge on FSM state transitions."""
+    if old_state and old_state != new_state:
+        key_old = (domain, old_state)
+        if _active_orders_by_state.get(key_old, 0) > 0:
+            _active_orders_by_state[key_old] -= 1
+    if new_state and old_state != new_state:
+        key_new = (domain, new_state)
+        _active_orders_by_state[key_new] = _active_orders_by_state.get(key_new, 0) + 1
 
 
 def get_correlation_id() -> str:
@@ -136,7 +153,15 @@ class ObservabilityManager:
             )
             lines.append("# HELP rideeat_active_orders_total Total active rides and food orders")
             lines.append("# TYPE rideeat_active_orders_total gauge")
-            lines.append(f'rideeat_active_orders_total{{service="{service_name}"}} {self._request_count}')
+            if _active_orders_by_state:
+                for (domain, state), count in _active_orders_by_state.items():
+                    lines.append(
+                        f'rideeat_active_orders_total{{service="{service_name}",domain="{domain}",state="{state}"}} {count}'
+                    )
+            elif service_name == "ride-service":
+                lines.append('rideeat_active_orders_total{service="ride-service",domain="ride",state="searching"} 0')
+            elif service_name == "food-service":
+                lines.append('rideeat_active_orders_total{service="food-service",domain="food",state="pending"} 0')
             lines.append("# HELP kafka_events_published_total Total Kafka domain events published")
             lines.append("# TYPE kafka_events_published_total counter")
             if _kafka_events_by_topic:

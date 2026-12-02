@@ -125,6 +125,28 @@ class FoodOrderRepository(SqlAlchemyRepository[FoodOrder]):
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    async def list_all_by_restaurants(self, restaurant_ids: List[str], limit: int = 2000) -> List[FoodOrder]:
+        if not restaurant_ids:
+            return []
+        stmt = (
+            select(FoodOrder)
+            .where(FoodOrder.restaurant_id.in_(restaurant_ids))
+            .order_by(FoodOrder.created_at.desc())
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def list_all_by_driver(self, driver_id: str, limit: int = 2000) -> List[FoodOrder]:
+        stmt = (
+            select(FoodOrder)
+            .where(FoodOrder.driver_id == driver_id)
+            .order_by(FoodOrder.created_at.desc())
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
     async def list_available_for_driver(self, skip: int = 0, limit: int = 50) -> List[FoodOrder]:
         """List food orders available for driver acceptance (pending, confirmed, or preparing)."""
         stmt = (

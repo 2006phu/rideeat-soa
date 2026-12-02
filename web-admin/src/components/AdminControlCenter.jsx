@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   Bike,
   CheckCircle2,
-  DollarSign,
   Plus,
   Power,
   Radio,
@@ -152,7 +151,6 @@ export default function AdminControlCenter({
     const mergedSeries = allDates.map((d) => {
       const rDay = rideSeries.find((x) => x.date === d.date) || {};
       const fDay = foodByDate.get(d.date) || {};
-      const totalRev = Number(rDay.revenue_vnd || 0) + Number(fDay.revenue_vnd || 0);
       return {
         date: d.date,
         label: d.label || d.date,
@@ -160,28 +158,25 @@ export default function AdminControlCenter({
         rideCompleted: Number(rDay.completed_count || 0),
         foodCount: Number(fDay.total_count || 0),
         foodCompleted: Number(fDay.completed_count || 0),
-        totalCount: Number(rDay.total_count || 0) + Number(fDay.total_count || 0),
-        revenueVnd: totalRev
+        totalCount: Number(rDay.total_count || 0) + Number(fDay.total_count || 0)
       };
     });
 
-    const maxRevenue = Math.max(1, ...mergedSeries.map((d) => d.revenueVnd));
+    const maxOrders = Math.max(1, ...mergedSeries.map((d) => d.totalCount));
 
     return {
-      todayRevenue: Number(rToday.revenue_vnd || 0) + Number(fToday.revenue_vnd || 0),
       todayOrders: Number(rToday.total_count || 0) + Number(fToday.total_count || 0),
+      todayRideOrders: Number(rToday.total_count || 0),
+      todayFoodOrders: Number(fToday.total_count || 0),
       todayCompleted: Number(rToday.completed_count || 0) + Number(fToday.completed_count || 0),
       todayCancelled: Number(rToday.cancelled_count || 0) + Number(fToday.cancelled_count || 0),
-      todayRideRevenue: Number(rToday.revenue_vnd || 0),
-      todayFoodRevenue: Number(fToday.revenue_vnd || 0),
-      weekRevenue: Number(rWeek.revenue_vnd || 0) + Number(fWeek.revenue_vnd || 0),
       weekOrders: Number(rWeek.total_count || 0) + Number(fWeek.total_count || 0),
       weekCompleted: Number(rWeek.completed_count || 0) + Number(fWeek.completed_count || 0),
       weekCancelled: Number(rWeek.cancelled_count || 0) + Number(fWeek.cancelled_count || 0),
       weekRideOrders: Number(rWeek.total_count || 0),
       weekFoodOrders: Number(fWeek.total_count || 0),
       series: mergedSeries,
-      maxRevenue
+      maxOrders
     };
   }, [rideStats, foodStats]);
 
@@ -426,12 +421,12 @@ export default function AdminControlCenter({
             <span>Trung tâm Quản trị RideEat</span>
           </div>
           <div className="price-sub">
-            Quản lý doanh thu ngày/tuần, mã giảm giá, tài khoản khách hàng &amp; đối tác theo thời gian thực
+            Quản lý đơn hàng ngày/tuần, mã giảm giá, tài khoản khách hàng &amp; đối tác theo thời gian thực
           </div>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           {[
-            { id: 'OVERVIEW', label: 'Thu nhập & Đơn hàng', icon: DollarSign },
+            { id: 'OVERVIEW', label: 'Đơn hàng (Ngày / Tuần)', icon: Activity },
             { id: 'PROMOS', label: 'Mã giảm giá', icon: TicketPercent },
             { id: 'ACCOUNTS', label: 'Tài khoản & Đối tác', icon: User },
             { id: 'SYSTEM', label: 'Hệ thống SOA', icon: Server }
@@ -487,34 +482,21 @@ export default function AdminControlCenter({
             }}
           >
             <div className="card">
-              <div className="price-sub">Thu nhập hôm nay (hoàn thành)</div>
-              <div className="price-main" style={{ fontSize: '1.45rem', margin: '6px 0' }}>
-                {statsLoading ? '...' : formatVnd(combinedStats.todayRevenue)}
-              </div>
-              <div className="price-sub">
-                Xe: {formatVnd(combinedStats.todayRideRevenue)} • Đồ ăn:{' '}
-                {formatVnd(combinedStats.todayFoodRevenue)}
-              </div>
-            </div>
-
-            <div className="card">
               <div className="price-sub">Đơn hàng hôm nay</div>
               <div className="price-main" style={{ fontSize: '1.45rem', margin: '6px 0' }}>
                 {statsLoading ? '...' : `${combinedStats.todayOrders} đơn`}
               </div>
               <div className="price-sub">
-                Hoàn thành: {combinedStats.todayCompleted} • Đã hủy: {combinedStats.todayCancelled}
+                Cuốc xe: {combinedStats.todayRideOrders} • Đồ ăn: {combinedStats.todayFoodOrders}
               </div>
             </div>
 
             <div className="card">
-              <div className="price-sub">Thu nhập 7 ngày gần nhất</div>
+              <div className="price-sub">Trạng thái hôm nay</div>
               <div className="price-main" style={{ fontSize: '1.45rem', margin: '6px 0' }}>
-                {statsLoading ? '...' : formatVnd(combinedStats.weekRevenue)}
+                {statsLoading ? '...' : `${combinedStats.todayCompleted} hoàn thành`}
               </div>
-              <div className="price-sub">
-                Đơn hoàn thành trong tuần: {combinedStats.weekCompleted}
-              </div>
+              <div className="price-sub">Đã hủy: {combinedStats.todayCancelled}</div>
             </div>
 
             <div className="card">
@@ -526,13 +508,21 @@ export default function AdminControlCenter({
                 Cuốc xe: {combinedStats.weekRideOrders} • Đồ ăn: {combinedStats.weekFoodOrders}
               </div>
             </div>
+
+            <div className="card">
+              <div className="price-sub">Hoàn thành trong tuần</div>
+              <div className="price-main" style={{ fontSize: '1.45rem', margin: '6px 0' }}>
+                {statsLoading ? '...' : `${combinedStats.weekCompleted} hoàn thành`}
+              </div>
+              <div className="price-sub">Đã hủy: {combinedStats.weekCancelled}</div>
+            </div>
           </div>
 
           <div className="card">
             <div className="card-header">
               <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Activity className="w-4 h-4 text-emerald-600" />
-                <span>Biến động đơn hàng &amp; thu nhập 7 ngày qua (GMT+7)</span>
+                <span>Biến động đơn hàng 7 ngày qua (GMT+7)</span>
               </div>
               <button
                 type="button"
@@ -546,21 +536,21 @@ export default function AdminControlCenter({
 
             {combinedStats.series.length === 0 ? (
               <div className="price-sub" style={{ padding: '16px 0' }}>
-                Chưa có dữ liệu thống kê trong 7 ngày gần nhất.
+                Chưa có dữ liệu đơn hàng trong 7 ngày gần nhất.
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '8px' }}>
                 {combinedStats.series.map((day) => {
                   const pct = Math.max(
-                    day.revenueVnd > 0 ? 6 : 0,
-                    Math.round((day.revenueVnd / combinedStats.maxRevenue) * 100)
+                    day.totalCount > 0 ? 6 : 0,
+                    Math.round((day.totalCount / combinedStats.maxOrders) * 100)
                   );
                   return (
                     <div
                       key={day.date}
                       style={{
                         display: 'grid',
-                        gridTemplateColumns: '64px 1fr 130px 140px',
+                        gridTemplateColumns: '64px 1fr 130px 100px',
                         alignItems: 'center',
                         gap: '12px',
                         padding: '8px 10px',
@@ -592,7 +582,7 @@ export default function AdminControlCenter({
                         Xe: {day.rideCount} • Ăn: {day.foodCount}
                       </span>
                       <strong style={{ textAlign: 'right', color: 'var(--primary)' }}>
-                        {formatVnd(day.revenueVnd)}
+                        {day.totalCount} đơn
                       </strong>
                     </div>
                   );

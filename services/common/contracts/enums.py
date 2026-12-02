@@ -25,10 +25,9 @@ class VehicleType(str, Enum):
 
 class RideStatus(str, Enum):
     """Finite State Machine for Ride Hailing lifecycle."""
-    REQUESTED = "requested"
-    MATCHED = "matched"
-    PICKING_UP = "picking_up"
-    IN_TRANSIT = "in_transit"
+    SEARCHING = "searching"
+    ACCEPTED = "accepted"
+    IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
 
@@ -38,9 +37,8 @@ class OrderStatus(str, Enum):
     PENDING = "pending"
     CONFIRMED = "confirmed"
     PREPARING = "preparing"
-    READY_FOR_PICKUP = "ready_for_pickup"
     DELIVERING = "delivering"
-    DELIVERED = "delivered"
+    COMPLETED = "completed"
     CANCELLED = "cancelled"
 
 
@@ -58,6 +56,8 @@ class PaymentMethod(str, Enum):
     VNPAY = "vnpay"
     MOMO = "momo"
     CASH = "cash"
+    MOCK_GATEWAY = "mock_gateway"
+    CREDIT_CARD = "credit_card"
 
 
 class TransactionType(str, Enum):

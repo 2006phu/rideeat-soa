@@ -27,7 +27,7 @@ class BaseServiceSettings(BaseSettings):
     # Firebase
     FIREBASE_CREDENTIALS_PATH: Optional[str] = None
     FIREBASE_STORAGE_BUCKET: str = "rideeat-soa.appspot.com"
-    JWT_SECRET_KEY: str = "rideeat-soa-super-secret-jwt-key-2026"
+    JWT_SECRET_KEY: str = "rideeat-super-secret-jwt-key-2026-soa-enterprise"
     JWT_ALGORITHM: str = "HS256"
 
     # Inter-service URLs

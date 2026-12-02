@@ -349,17 +349,19 @@ async def get_current_user(
     x_user_id: Optional[str] = Header(default=None, alias="X-User-ID"),
     x_user_role: Optional[str] = Header(default=None, alias="X-User-Role"),
     x_user_email: Optional[str] = Header(default=None, alias="X-User-Email"),
+    x_internal_key: Optional[str] = Header(default=None, alias="X-Internal-Service-Key"),
 ) -> CurrentUser:
-    """FastAPI dependency resolving CurrentUser strictly from Bearer Token or Gateway headers."""
+    """FastAPI dependency resolving CurrentUser strictly from Bearer Token or authenticated internal headers."""
     if credentials and credentials.credentials:
         verifier = default_auth_verifier or FirebaseAuthVerifier()
         return verifier.verify_token(credentials.credentials)
 
-    if x_user_id:
+    internal_secret = os.getenv("INTERNAL_SERVICE_SECRET", "").strip()
+    if x_user_id and internal_secret and hmac.compare_digest(x_internal_key or "", internal_secret):
         role = UserRole(x_user_role) if x_user_role in UserRole._value2member_map_ else UserRole.CUSTOMER
         return CurrentUser(uid=x_user_id, email=x_user_email, role=role)
 
-    raise UnauthorizedAccessException("Missing Bearer token or X-User-ID header.")
+    raise UnauthorizedAccessException("Missing or invalid Bearer token.")
 
 
 async def get_optional_current_user(
@@ -367,9 +369,10 @@ async def get_optional_current_user(
     x_user_id: Optional[str] = Header(default=None, alias="X-User-ID"),
     x_user_role: Optional[str] = Header(default=None, alias="X-User-Role"),
     x_user_email: Optional[str] = Header(default=None, alias="X-User-Email"),
+    x_internal_key: Optional[str] = Header(default=None, alias="X-Internal-Service-Key"),
 ) -> Optional[CurrentUser]:
-    """Optional FastAPI dependency returning CurrentUser if Bearer/Gateway credentials are supplied."""
-    if not credentials and not x_user_id:
+    """Optional FastAPI dependency returning CurrentUser if Bearer/authenticated internal credentials are supplied."""
+    if not credentials and not (x_user_id and x_internal_key):
         return None
     try:
         return await get_current_user(
@@ -377,6 +380,7 @@ async def get_optional_current_user(
             x_user_id=x_user_id,
             x_user_role=x_user_role,
             x_user_email=x_user_email,
+            x_internal_key=x_internal_key,
         )
     except UnauthorizedAccessException:
         return None

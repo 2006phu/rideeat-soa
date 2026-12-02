@@ -1,15 +1,17 @@
 FROM python:3.11-slim
 
-WORKDIR /workspace
+WORKDIR /app/services/ride-service
 
-COPY services/ride-service/requirements.txt /workspace/requirements.txt
-RUN pip install --no-cache-dir -r /workspace/requirements.txt
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app:/app/services/ride-service
 
-COPY services/common /workspace/services/common
-COPY services/ride-service /workspace/services/ride-service
+COPY services/ride-service/requirements.txt /app/services/ride-service/requirements.txt
+RUN pip install --no-cache-dir -r /app/services/ride-service/requirements.txt
 
-WORKDIR /workspace/services/ride-service
-ENV PYTHONPATH=/workspace:/workspace/services/ride-service
+COPY services/common /app/services/common
+COPY services/ride-service /app/services/ride-service
+
 EXPOSE 8003
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8003"]

@@ -392,7 +392,7 @@ const normalizeDriverVehicleCat = (vt) => {
 
 const DEMO_ACCOUNTS = {
   CUSTOMER: {
-    id: 'usr-customer-001',
+    id: 'demo-customer-001',
     role: 'CUSTOMER',
     roleLabel: 'Khách hàng',
     icon: '👤',
@@ -411,7 +411,7 @@ const DEMO_ACCOUNTS = {
     icon: '🏪'
   },
   ADMIN: {
-    id: 'adm-system-001',
+    id: 'demo-admin-001',
     role: 'ADMIN',
     roleLabel: 'Quản trị viên Hệ thống',
     icon: '🛡️',
@@ -805,8 +805,18 @@ export default function App() {
   // Driver Operational States (GrabDriver Mode)
   const [driverOnline, setDriverOnline] = useState(true);
   const [driverSoundEnabled, setDriverSoundEnabled] = useState(true);
-  const [driverTodayIncome, setDriverTodayIncome] = useState(185000);
-  const [driverCompletedRidesCount, setDriverCompletedRidesCount] = useState(4);
+  const [driverTodayIncome, setDriverTodayIncome] = useState(0);
+  const [driverCompletedRidesCount, setDriverCompletedRidesCount] = useState(0);
+  const [driverStats, setDriverStats] = useState({
+    todayIncome: 0,
+    todayCompleted: 0,
+    allTimeIncome: 0,
+    allTimeCompleted: 0,
+    completionRate: 100,
+    ratingAvg: null,
+    ratingCount: 0
+  });
+  const [partnerStatsTick, setPartnerStatsTick] = useState(0);
   const [incomingRideOffer, setIncomingRideOffer] = useState(null);
   const [incomingFoodOffer, setIncomingFoodOffer] = useState(null);
   const [activeFoodDelivery, setActiveFoodDelivery] = useState(null);
@@ -1057,8 +1067,19 @@ export default function App() {
   merchantSoundEnabledRef.current = merchantSoundEnabled;
   const isSimulationModeRef = useRef(isSimulationMode);
   isSimulationModeRef.current = isSimulationMode;
-  const [merchantTodayRevenue, setMerchantTodayRevenue] = useState(680000);
-  const [merchantCompletedOrdersCount, setMerchantCompletedOrdersCount] = useState(8);
+  const [merchantTodayRevenue, setMerchantTodayRevenue] = useState(0);
+  const [merchantCompletedOrdersCount, setMerchantCompletedOrdersCount] = useState(0);
+  const [merchantStats, setMerchantStats] = useState({
+    todayRevenue: 0,
+    todayGross: 0,
+    todayCompleted: 0,
+    allTimeRevenue: 0,
+    allTimeGross: 0,
+    allTimeCompleted: 0,
+    completionRate: 100,
+    ratingAvg: null,
+    ratingCount: 0
+  });
   const [menuStockStatus, setMenuStockStatus] = useState({}); // { [dishId]: boolean }
   const [merchantFilterStatus, setMerchantFilterStatus] = useState('ALL'); // ALL | CONFIRMED | PREPARING | READY | DELIVERED
   const [merchantOrders, setMerchantOrders] = useState([]);
@@ -1297,8 +1318,12 @@ export default function App() {
       const earned = activeRide.fare || 32000;
       setActiveRide((prev) => ({ ...prev, state: 'COMPLETED' }));
       setRideStage('COMPLETED');
-      setDriverTodayIncome((prev) => prev + earned);
-      setDriverCompletedRidesCount((prev) => prev + 1);
+      if (isSimulationMode) {
+        setDriverTodayIncome((prev) => prev + earned);
+        setDriverCompletedRidesCount((prev) => prev + 1);
+      } else {
+        setPartnerStatsTick((t) => t + 1);
+      }
       setWalletBalance((prev) => prev + earned);
       const txn = {
         transaction_id: `TXN-${Date.now().toString().slice(-6)}`,
@@ -1435,7 +1460,9 @@ export default function App() {
       total
     };
     setMerchantOrders((prev) => [newOrder, ...prev]);
-    setMerchantTodayRevenue((prev) => prev + total);
+    if (isSimulationMode) {
+      setMerchantTodayRevenue((prev) => prev + total);
+    }
     if (merchantSoundEnabled) {
       playSoundChime('MERCHANT');
     }
@@ -1463,7 +1490,12 @@ export default function App() {
       prev.map((o) => {
         if (o.orderId === orderId) {
           if (nextStatus === 'DELIVERED' && o.status !== 'DELIVERED') {
-            setMerchantCompletedOrdersCount((c) => c + 1);
+            if (isSimulationMode) {
+              setMerchantCompletedOrdersCount((c) => c + 1);
+              setMerchantTodayRevenue((prev) => prev + (o.subtotal || o.total || 0));
+            } else {
+              setPartnerStatsTick((t) => t + 1);
+            }
             setWalletBalance((wb) => wb + o.total);
             const txn = {
               transaction_id: `TXN-${Date.now().toString().slice(-6)}`,
@@ -1611,8 +1643,12 @@ export default function App() {
 
     const deliveryIncome = order.deliveryFee || 15000;
     setActiveFoodDelivery((prev) => (prev ? { ...prev, state: 'DELIVERED', pickedUp: true } : prev));
-    setDriverTodayIncome((prev) => prev + deliveryIncome);
-    setDriverCompletedRidesCount((prev) => prev + 1);
+    if (isSimulationMode) {
+      setDriverTodayIncome((prev) => prev + deliveryIncome);
+      setDriverCompletedRidesCount((prev) => prev + 1);
+    } else {
+      setPartnerStatsTick((t) => t + 1);
+    }
     setWalletBalance((prev) => prev + deliveryIncome);
     const txn = {
       transaction_id: `TXN-${Date.now().toString().slice(-6)}`,
@@ -1690,7 +1726,7 @@ export default function App() {
   };
 
   // Merchant Add New Dish to Menu
-  const handleAddNewDish = (e) => {
+  const handleAddNewDish = async (e) => {
     e.preventDefault();
     if (!newDishName.trim()) {
       alert('Vui lòng nhập tên món ăn!');
@@ -1716,8 +1752,24 @@ export default function App() {
     };
     const dishImageUrl = newDishImage.trim() || defaultImgMap[newDishIconCode] || 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80';
 
+    let finalDishId = newDishId;
+    if (selectedRestaurant?.id && !isSimulationMode) {
+      try {
+        const savedDish = await apiRegistry.food.addMenuItem(selectedRestaurant.id, {
+          name: newDishName.trim(),
+          description: newDishDesc.trim() || 'Món ăn đặc sản thơm ngon chế biến từ nguyên liệu tươi trong ngày',
+          price: priceNum,
+          category: selectedRestaurant.category || 'Main',
+          imageUrl: dishImageUrl
+        });
+        if (savedDish?.id) {
+          finalDishId = savedDish.id;
+        }
+      } catch (_) {}
+    }
+
     const createdDish = {
-      id: newDishId,
+      id: finalDishId,
       name: newDishName.trim(),
       price: priceNum,
       calories: parseInt(newDishCalories, 10) || 450,
@@ -1727,18 +1779,6 @@ export default function App() {
       badge: newDishBadge === 'NONE' ? null : newDishBadge,
       image: dishImageUrl
     };
-
-    if (selectedRestaurant?.id && !isSimulationMode) {
-      apiRegistry.food
-        .addMenuItem(selectedRestaurant.id, {
-          name: createdDish.name,
-          description: createdDish.desc,
-          price: createdDish.price,
-          category: selectedRestaurant.category || 'Main',
-          imageUrl: dishImageUrl
-        })
-        .catch(() => {});
-    }
 
     // Update restaurants list & selected restaurant
     setRestaurants((prev) =>
@@ -1760,7 +1800,7 @@ export default function App() {
     // Default stock status: in-stock
     setMenuStockStatus((prev) => ({
       ...prev,
-      [newDishId]: true
+      [finalDishId]: true
     }));
 
     // Reset fields & close modal
@@ -1976,18 +2016,30 @@ export default function App() {
       }
 
       if (selectedPresetRole === 'RESTAURANT') {
-        const newRestId = `rest-custom-${Date.now().toString().slice(-4)}`;
         const cuisineLabel = FOOD_CATEGORIES.find((c) => c.id === merchantCuisine)?.label || 'Món ăn gia truyền';
+        const storeName = merchantStoreName.trim() || 'Quán Ăn Mới Khai Trương';
+        const storeAddress = merchantAddress.trim() || 'TP. Hồ Chí Minh';
+        let createdRest = null;
+        try {
+          createdRest = await apiRegistry.food.createRestaurant({
+            name: storeName,
+            address: storeAddress,
+            category: cuisineLabel
+          });
+        } catch (_) {}
+
+        const newRestId = createdRest?.id || `rest-custom-${Date.now().toString().slice(-4)}`;
         const newRestaurant = {
           id: newRestId,
-          name: merchantStoreName.trim() || 'Quán Ăn Mới Khai Trương',
-          category: cuisineLabel,
+          ownerId: createdRest?.owner_id || registeredId,
+          name: createdRest?.name || storeName,
+          category: createdRest?.category || cuisineLabel,
           categoryCode: merchantCuisine,
-          rating: 5.0,
+          rating: createdRest?.rating || 5.0,
           prepTimeMinutes: 15,
           distanceKm: 1.1,
           badge: 'Quán Mới Khai Trương ★',
-          address: merchantAddress.trim() || 'TP. Hồ Chí Minh',
+          address: createdRest?.address || storeAddress,
           menu: [
             {
               id: `${newRestId}-m1`,
@@ -2104,6 +2156,30 @@ export default function App() {
     } catch (_) {}
     setCurrentUser(userObj);
     setMerchantOrders([]);
+    setMerchantTodayRevenue(0);
+    setMerchantCompletedOrdersCount(0);
+    setMerchantStats({
+      todayRevenue: 0,
+      todayGross: 0,
+      todayCompleted: 0,
+      allTimeRevenue: 0,
+      allTimeGross: 0,
+      allTimeCompleted: 0,
+      completionRate: 100,
+      ratingAvg: null,
+      ratingCount: 0
+    });
+    setDriverTodayIncome(0);
+    setDriverCompletedRidesCount(0);
+    setDriverStats({
+      todayIncome: 0,
+      todayCompleted: 0,
+      allTimeIncome: 0,
+      allTimeCompleted: 0,
+      completionRate: 100,
+      ratingAvg: null,
+      ratingCount: 0
+    });
     setActiveTab(userObj.defaultTab);
   };
 
@@ -2176,7 +2252,7 @@ export default function App() {
       taxId: '0318999888',
       issuedAt: tx.timestamp || 'Hôm nay',
       user: currentUser?.name || 'Nguyễn Văn A',
-      userId: currentUser?.id || 'usr-customer-001',
+      userId: currentUser?.id || 'demo-customer-001',
       description: tx.description,
       paymentMethod: tx.method,
       subtotal,
@@ -2189,8 +2265,8 @@ export default function App() {
     if (!ratingComment.trim()) return;
     try {
       await apiRegistry.rating.submitReview({
-        reviewerId: currentUser?.id || 'usr-customer-001',
-        targetId: ratingTargetType === 'driver' ? (ratingTargetRide?.driver?.id || 'drv-partner-001') : 'rst-partner-001',
+        reviewerId: currentUser?.id || 'demo-customer-001',
+        targetId: ratingTargetType === 'driver' ? (ratingTargetRide?.driver?.id || 'demo-driver-001') : 'rest-pho-thin-01',
         targetType: ratingTargetType,
         referenceId: ratingTargetRide?.ride_id || `REF-${Date.now().toString().slice(-5)}`,
         stars: ratingStars,
@@ -2239,6 +2315,31 @@ export default function App() {
     setIncomingRideOffer(null);
     setIncomingFoodOffer(null);
     setActiveFoodDelivery(null);
+    setMerchantOrders([]);
+    setMerchantTodayRevenue(0);
+    setMerchantCompletedOrdersCount(0);
+    setMerchantStats({
+      todayRevenue: 0,
+      todayGross: 0,
+      todayCompleted: 0,
+      allTimeRevenue: 0,
+      allTimeGross: 0,
+      allTimeCompleted: 0,
+      completionRate: 100,
+      ratingAvg: null,
+      ratingCount: 0
+    });
+    setDriverTodayIncome(0);
+    setDriverCompletedRidesCount(0);
+    setDriverStats({
+      todayIncome: 0,
+      todayCompleted: 0,
+      allTimeIncome: 0,
+      allTimeCompleted: 0,
+      completionRate: 100,
+      ratingAvg: null,
+      ratingCount: 0
+    });
     setChatModalRide(null);
     setRideChatsMap({});
     setUnreadChatMap({});
@@ -2410,7 +2511,11 @@ Quy tắc giao tiếp:
         if (prev.some((o) => o.orderId === evt.merchantOrder.orderId)) return prev;
         return [evt.merchantOrder, ...prev];
       });
-      setMerchantTodayRevenue((prev) => prev + (evt.merchantOrder.total || 0));
+      if (isSimulationModeRef.current) {
+        setMerchantTodayRevenue((prev) => prev + (evt.merchantOrder.subtotal || evt.merchantOrder.total || 0));
+      } else {
+        setPartnerStatsTick((t) => t + 1);
+      }
       if (merchantSoundEnabledRef.current) {
         playSoundChime('MERCHANT');
       }
@@ -2447,7 +2552,11 @@ Quy tắc giao tiếp:
           if (o.orderId !== evt.orderId) return o;
           const resolved = evt.nextStatus || o.status;
           if (resolved === 'DELIVERED' && o.status !== 'DELIVERED') {
-            setMerchantCompletedOrdersCount((c) => c + 1);
+            if (isSimulationModeRef.current) {
+              setMerchantCompletedOrdersCount((c) => c + 1);
+            } else {
+              setPartnerStatsTick((t) => t + 1);
+            }
           }
           return {
             ...o,
@@ -3291,65 +3400,156 @@ Quy tắc giao tiếp:
       return 'PENDING';
     };
 
+    const getVnDateKey = (isoStr) => {
+      try {
+        const d = isoStr ? new Date(isoStr) : new Date();
+        return new Date(d.getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+      } catch (_) {
+        return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+      }
+    };
+
+    const ownedRest = restaurants.find(
+      (r) =>
+        (currentUser?.restaurantId && r.id === currentUser.restaurantId) ||
+        (currentUser?.id && r.ownerId === currentUser.id)
+    );
+    const restTargetId = currentUser?.restaurantId || ownedRest?.id || null;
+
     let cancelled = false;
     const pollMerchantOrders = async () => {
       try {
-        const res = await apiRegistry.food.listOrders();
-        if (cancelled || res?._mode !== 'LIVE_BACKEND') return;
-        const list = Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [];
-        if (list.length === 0) return;
+        const [res, statsRes, ratingRes] = await Promise.all([
+          apiRegistry.food.listOrders(restTargetId),
+          apiRegistry.food.getMerchantStats(restTargetId),
+          restTargetId ? apiRegistry.rating.getTargetRatingSummary('restaurant', restTargetId) : Promise.resolve(null)
+        ]);
+        if (cancelled) return;
 
-        setMerchantOrders((prev) => {
-          const mapById = new Map(prev.map((o) => [o.orderId, o]));
-          list.forEach((ord) => {
-            if (!ord?.id) return;
-            const mappedStatus = mapStatus(ord.status);
-            const matchedRest = restaurants.find((r) => r.id === ord.restaurant_id);
-            const existing = mapById.get(ord.id);
-            const matchedDrv = ord.driver_id
-              ? DEMO_DRIVER_ACCOUNTS.find((d) => d.id === ord.driver_id)
-              : null;
-            const shipperInfo = ord.driver_id
-              ? matchedDrv
-                ? {
-                    id: matchedDrv.id,
-                    name: matchedDrv.name,
-                    phone: matchedDrv.phone || '0988***456',
-                    plate: matchedDrv.licensePlate || '59-X3 888.99'
-                  }
-                : {
-                    id: ord.driver_id,
-                    name: `Tài xế (${ord.driver_id.slice(0, 8)})`,
-                    phone: '0988***456',
-                    plate: '59-X3 888.99'
-                  }
-              : null;
+        const list = res?._mode === 'LIVE_BACKEND'
+          ? (Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [])
+          : [];
 
-            mapById.set(ord.id, {
-              orderId: ord.id,
-              restaurantName: matchedRest?.name || existing?.restaurantName || 'Nhà hàng GrabFood',
-              restaurantAddress: matchedRest?.address || existing?.restaurantAddress || 'Quận 1, TP.HCM',
-              deliveryAddress: ord.delivery_address || existing?.deliveryAddress || 'TP.HCM',
-              customerName: existing?.customerName || ord.customer_id || 'Khách hàng',
-              customerPhone: existing?.customerPhone || '0908***123',
-              orderTime: existing?.orderTime || 'Vừa xong',
-              status: mappedStatus,
-              cancelReason: ord.cancel_reason || existing?.cancelReason || '',
-              prepMinutes: 15,
-              deliveryFee: Math.round(ord.delivery_fee || 15000),
-              pickupPin: existing?.pickupPin || ord.id.slice(-4).toUpperCase(),
-              shipper: shipperInfo,
-              items: (ord.items || []).map((it) => ({
-                name: it.name,
-                qty: it.quantity || it.qty || 1,
-                price: it.price || 0
-              })),
-              total: Math.round(ord.total_amount || 0),
-              fromBackend: true
+        if (res?._mode === 'LIVE_BACKEND' && list.length > 0) {
+          setMerchantOrders((prev) => {
+            const mapById = new Map(prev.map((o) => [o.orderId, o]));
+            list.forEach((ord) => {
+              if (!ord?.id) return;
+              const mappedStatus = mapStatus(ord.status);
+              const matchedRest = restaurants.find((r) => r.id === ord.restaurant_id);
+              const existing = mapById.get(ord.id);
+              const matchedDrv = ord.driver_id
+                ? DEMO_DRIVER_ACCOUNTS.find((d) => d.id === ord.driver_id)
+                : null;
+              const shipperInfo = ord.driver_id
+                ? matchedDrv
+                  ? {
+                      id: matchedDrv.id,
+                      name: matchedDrv.name,
+                      phone: matchedDrv.phone || '0988***456',
+                      plate: matchedDrv.licensePlate || '59-X3 888.99'
+                    }
+                  : {
+                      id: ord.driver_id,
+                      name: `Tài xế (${ord.driver_id.slice(0, 8)})`,
+                      phone: '0988***456',
+                      plate: '59-X3 888.99'
+                    }
+                : null;
+
+              mapById.set(ord.id, {
+                orderId: ord.id,
+                restaurantName: matchedRest?.name || existing?.restaurantName || 'Nhà hàng GrabFood',
+                restaurantAddress: matchedRest?.address || existing?.restaurantAddress || 'Quận 1, TP.HCM',
+                deliveryAddress: ord.delivery_address || existing?.deliveryAddress || 'TP.HCM',
+                customerName: existing?.customerName || ord.customer_id || 'Khách hàng',
+                customerPhone: existing?.customerPhone || '0908***123',
+                orderTime: existing?.orderTime || 'Vừa xong',
+                createdAt: ord.created_at || existing?.createdAt || null,
+                status: mappedStatus,
+                cancelReason: ord.cancel_reason || existing?.cancelReason || '',
+                prepMinutes: 15,
+                deliveryFee: Math.round(ord.delivery_fee || 15000),
+                subtotal: Math.round(ord.subtotal ?? ord.total_amount ?? 0),
+                pickupPin: existing?.pickupPin || ord.id.slice(-4).toUpperCase(),
+                shipper: shipperInfo,
+                items: (ord.items || []).map((it) => ({
+                  name: it.name,
+                  qty: it.quantity || it.qty || 1,
+                  price: it.price || 0
+                })),
+                total: Math.round(ord.total_amount || 0),
+                fromBackend: true
+              });
             });
+            return Array.from(mapById.values());
           });
-          return Array.from(mapById.values());
-        });
+        }
+
+        const realRatingAvg =
+          ratingRes && typeof ratingRes.average_stars === 'number' && Number(ratingRes.total_reviews || 0) > 0
+            ? Number(ratingRes.average_stars)
+            : null;
+        const realRatingCount = Number(ratingRes?.total_reviews || 0);
+
+        if (statsRes && statsRes.today && statsRes.all_time) {
+          const todayRev = Math.round(statsRes.today.revenue_vnd || 0);
+          const todayCount = Number(statsRes.today.completed_count || 0);
+          setMerchantTodayRevenue(todayRev);
+          setMerchantCompletedOrdersCount(todayCount);
+          setMerchantStats({
+            todayRevenue: todayRev,
+            todayGross: Math.round(statsRes.today.gross_total_vnd || 0),
+            todayCompleted: todayCount,
+            allTimeRevenue: Math.round(statsRes.all_time.revenue_vnd || 0),
+            allTimeGross: Math.round(statsRes.all_time.gross_total_vnd || 0),
+            allTimeCompleted: Number(statsRes.all_time.completed_count || 0),
+            completionRate: Number(statsRes.all_time.completion_rate_pct ?? 100),
+            ratingAvg: realRatingAvg,
+            ratingCount: realRatingCount
+          });
+        } else if (res?._mode === 'LIVE_BACKEND') {
+          const todayKey = getVnDateKey(null);
+          let tRev = 0;
+          let tGross = 0;
+          let tDone = 0;
+          let aRev = 0;
+          let aGross = 0;
+          let aDone = 0;
+          let aCancelled = 0;
+          list.forEach((ord) => {
+            const st = String(ord?.status || '').toLowerCase();
+            if (st === 'completed') {
+              const sub = Math.round(ord.subtotal ?? ord.total_amount ?? 0);
+              const tot = Math.round(ord.total_amount || 0);
+              aRev += sub;
+              aGross += tot;
+              aDone += 1;
+              if (getVnDateKey(ord.created_at) === todayKey) {
+                tRev += sub;
+                tGross += tot;
+                tDone += 1;
+              }
+            } else if (st === 'cancelled') {
+              aCancelled += 1;
+            }
+          });
+          const settled = aDone + aCancelled;
+          const rate = settled > 0 ? Math.round((aDone * 1000) / settled) / 10 : 100;
+          setMerchantTodayRevenue(tRev);
+          setMerchantCompletedOrdersCount(tDone);
+          setMerchantStats({
+            todayRevenue: tRev,
+            todayGross: tGross,
+            todayCompleted: tDone,
+            allTimeRevenue: aRev,
+            allTimeGross: aGross,
+            allTimeCompleted: aDone,
+            completionRate: rate,
+            ratingAvg: realRatingAvg,
+            ratingCount: realRatingCount
+          });
+        }
       } catch (_) {}
     };
 
@@ -3359,7 +3559,70 @@ Quy tắc giao tiếp:
       cancelled = true;
       clearInterval(timer);
     };
-  }, [currentUser?.role, activeTab, isSimulationMode, restaurants]);
+  }, [currentUser?.id, currentUser?.role, currentUser?.restaurantId, activeTab, isSimulationMode, restaurants, partnerStatsTick]);
+
+  useEffect(() => {
+    const canPollDriver = (currentUser?.role === 'DRIVER' || activeTab === 'PARTNER') && !isSimulationMode && Boolean(currentUser?.id);
+    if (!canPollDriver) return;
+
+    let cancelled = false;
+    const pollDriverStats = async () => {
+      try {
+        const [rideStatsRes, foodStatsRes, ratingRes] = await Promise.all([
+          apiRegistry.ride.getDriverRideStats(),
+          apiRegistry.food.getDriverFoodStats(),
+          apiRegistry.rating.getTargetRatingSummary('driver', currentUser.id)
+        ]);
+        if (cancelled) return;
+
+        const hasLiveRide = Boolean(rideStatsRes && rideStatsRes.today && rideStatsRes.all_time);
+        const hasLiveFood = Boolean(foodStatsRes && foodStatsRes.today && foodStatsRes.all_time);
+        if (!hasLiveRide && !hasLiveFood) return;
+
+        const todayIncome =
+          Math.round(rideStatsRes?.today?.income_vnd || 0) +
+          Math.round(foodStatsRes?.today?.income_vnd || 0);
+        const todayDone =
+          Number(rideStatsRes?.today?.completed_count || 0) +
+          Number(foodStatsRes?.today?.completed_count || 0);
+        const allIncome =
+          Math.round(rideStatsRes?.all_time?.income_vnd || 0) +
+          Math.round(foodStatsRes?.all_time?.income_vnd || 0);
+        const allDone =
+          Number(rideStatsRes?.all_time?.completed_count || 0) +
+          Number(foodStatsRes?.all_time?.completed_count || 0);
+        const allCancelled =
+          Number(rideStatsRes?.all_time?.cancelled_count || 0) +
+          Number(foodStatsRes?.all_time?.cancelled_count || 0);
+        const settled = allDone + allCancelled;
+        const rate = settled > 0 ? Math.round((allDone * 1000) / settled) / 10 : 100;
+        const realRatingAvg =
+          ratingRes && typeof ratingRes.average_stars === 'number' && Number(ratingRes.total_reviews || 0) > 0
+            ? Number(ratingRes.average_stars)
+            : null;
+        const realRatingCount = Number(ratingRes?.total_reviews || 0);
+
+        setDriverTodayIncome(todayIncome);
+        setDriverCompletedRidesCount(todayDone);
+        setDriverStats({
+          todayIncome,
+          todayCompleted: todayDone,
+          allTimeIncome: allIncome,
+          allTimeCompleted: allDone,
+          completionRate: rate,
+          ratingAvg: realRatingAvg,
+          ratingCount: realRatingCount
+        });
+      } catch (_) {}
+    };
+
+    pollDriverStats();
+    const timer = setInterval(pollDriverStats, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [currentUser?.id, currentUser?.role, activeTab, isSimulationMode, partnerStatsTick]);
 
   // ============================================================================
   // CUSTOMER MULTI-RIDE BACKEND WEBSOCKET + BACKUP POLLING FOR PARALLEL RIDES
@@ -3918,8 +4181,6 @@ Quy tắc giao tiếp:
           durationMinutes: routeRes.duration_minutes,
           weather,
           scheduledAt: scheduledAtIso,
-          includeInsurance: false,
-          priorityDispatch: false,
           promoCode: selectedVoucherCode || null,
           voucherDiscount: calcPromo?.valid ? calcPromo.discountAmount : 0
         })
@@ -4553,7 +4814,7 @@ Quy tắc giao tiếp:
       const isFromBackend = res?._mode === 'LIVE_BACKEND';
 
       const payRes = await apiRegistry.payment.processTransaction({
-        userId: currentUser?.id || 'usr-customer-001',
+        userId: currentUser?.id || 'demo-customer-001',
         amount: currentVehicleEstimate.finalFare,
         method: paymentMethod,
         referenceId: res.ride_id,
@@ -4914,11 +5175,29 @@ Quy tắc giao tiếp:
   };
 
   const cartSubtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const deliveryFee = cart.length > 0 ? 15000 : 0;
+  const cartRestId = cart[0]?.restaurantId || selectedRestaurant?.id;
+  const cartRest = restaurants.find((r) => r.id === cartRestId) || selectedRestaurant;
+  const cartDeliveryPoint = locationsList.find((l) => l.id === pickupId) || locationsList[0];
+  const cartDistanceKm =
+    cart.length === 0
+      ? 0
+      : cartRest?.latitude != null &&
+          cartRest?.longitude != null &&
+          cartDeliveryPoint?.lat != null &&
+          cartDeliveryPoint?.lng != null
+        ? apiRegistry.map.constructor.haversineKm(
+            cartRest.latitude,
+            cartRest.longitude,
+            cartDeliveryPoint.lat,
+            cartDeliveryPoint.lng
+          )
+        : cartRest?.distanceKm ?? 1.0;
+  const deliveryFee =
+    cart.length > 0 ? Math.round(Math.max(15000, 12000 + cartDistanceKm * 4000)) : 0;
   const activeVoucherObj = vouchers.find((v) => v.code === selectedVoucherCode);
   const foodDiscountResult = apiRegistry.promo.calculateDiscount(
     activeVoucherObj,
-    cartSubtotal + deliveryFee
+    cartSubtotal
   );
   const foodFinalTotal = Math.max(0, cartSubtotal + deliveryFee - foodDiscountResult.discountAmount);
 
@@ -4966,11 +5245,11 @@ Quy tắc giao tiếp:
 
       const verifiedTotal = orderRes.total_amount != null ? Math.round(orderRes.total_amount) : foodFinalTotal;
       const payRes = await apiRegistry.payment.processTransaction({
-        userId: currentUser?.id || 'usr-customer-001',
+        userId: currentUser?.id || 'demo-customer-001',
         amount: verifiedTotal,
         method: paymentMethod,
         referenceId: orderRes.order_id,
-        referenceType: 'FOOD',
+        referenceType: 'food_order',
         description: `Đặt món tại ${orderRest?.name || selectedRestaurant?.name}`
       });
 
@@ -5024,7 +5303,11 @@ Quy tắc giao tiếp:
       fromBackend: Boolean(orderRes.fromBackend)
     };
     setMerchantOrders((prev) => [newMerchantOrder, ...prev]);
-    setMerchantTodayRevenue((prev) => prev + verifiedTotal);
+    if (isSimulationMode) {
+      setMerchantTodayRevenue((prev) => prev + verifiedTotal);
+    } else {
+      setPartnerStatsTick((t) => t + 1);
+    }
     if (merchantSoundEnabled) {
       playSoundChime('MERCHANT');
     }
@@ -7350,31 +7633,37 @@ Quy tắc giao tiếp:
               <div style={{ fontSize: '1.5rem', fontWeight: 800, color: themeMode === 'dark' ? '#34d399' : '#15803d', margin: '4px 0' }}>
                 {driverTodayIncome.toLocaleString('vi-VN')} đ
               </div>
-              <div style={{ fontSize: '0.75rem', color: themeMode === 'dark' ? '#a7f3d0' : '#166534' }}>+12% so với hôm qua</div>
+              <div style={{ fontSize: '0.75rem', color: themeMode === 'dark' ? '#a7f3d0' : '#166534' }}>
+                Tổng tích lũy: {driverStats.allTimeIncome.toLocaleString('vi-VN')} đ (Ride + Food)
+              </div>
             </div>
 
             <div className="card" style={{ padding: '16px' }}>
-              <div className="price-sub">Số cuốc hoàn thành</div>
+              <div className="price-sub">Số cuốc hoàn thành hôm nay</div>
               <div style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--text-primary)', margin: '4px 0' }}>
                 {driverCompletedRidesCount} chuyến
               </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Mục tiêu ngày: 8 chuyến</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                Tổng đã hoàn thành: {driverStats.allTimeCompleted} chuyến
+              </div>
             </div>
 
             <div className="card" style={{ padding: '16px' }}>
               <div className="price-sub">Điểm uy tín của bạn</div>
               <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#d97706', margin: '4px 0', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <Star className="w-5 h-5 fill-amber-400 text-amber-400" /> 4.96 ★
+                <Star className="w-5 h-5 fill-amber-400 text-amber-400" /> {(driverStats.ratingAvg ?? 5.0).toFixed(1)} ★
               </div>
-              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Từ đánh giá của khách hàng (128 lượt 5★)</div>
+              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                {driverStats.ratingCount > 0 ? `Từ ${driverStats.ratingCount} lượt đánh giá thực tế` : 'Chưa có lượt đánh giá mới'}
+              </div>
             </div>
 
             <div className="card" style={{ padding: '16px' }}>
-              <div className="price-sub">Tỷ lệ nhận cuốc</div>
+              <div className="price-sub">Tỷ lệ hoàn thành</div>
               <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#2563eb', margin: '4px 0' }}>
-                98.5%
+                {driverStats.completionRate}%
               </div>
-              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Tỷ lệ hủy: 0.5% (Tối ưu)</div>
+              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Đồng bộ trực tiếp từ DB</div>
             </div>
           </div>
 
@@ -8188,23 +8477,29 @@ Quy tắc giao tiếp:
               <div style={{ fontSize: '1.5rem', fontWeight: 800, color: themeMode === 'dark' ? '#facc15' : '#a16207', margin: '4px 0' }}>
                 {merchantTodayRevenue.toLocaleString('vi-VN')} đ
               </div>
-              <div style={{ fontSize: '0.75rem', color: themeMode === 'dark' ? '#fef08a' : '#854d0e' }}>Đã đối soát & sẵn sàng rút</div>
+              <div style={{ fontSize: '0.75rem', color: themeMode === 'dark' ? '#fef08a' : '#854d0e' }}>
+                Tiền món thực thu • Tổng tích lũy: {merchantStats.allTimeRevenue.toLocaleString('vi-VN')} đ
+              </div>
             </div>
 
             <div className="card" style={{ padding: '16px' }}>
-              <div className="price-sub">Số đơn đã giao</div>
+              <div className="price-sub">Số đơn đã giao hôm nay</div>
               <div style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--text-primary)', margin: '4px 0' }}>
                 {merchantCompletedOrdersCount} đơn
               </div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Tỷ lệ hoàn thành: 100%</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                Tỷ lệ hoàn thành: {merchantStats.completionRate}% • Tổng: {merchantStats.allTimeCompleted} đơn
+              </div>
             </div>
 
             <div className="card" style={{ padding: '16px' }}>
               <div className="price-sub">Đánh giá quán</div>
               <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#d97706', margin: '4px 0', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <Star className="w-5 h-5 fill-amber-400 text-amber-400" /> 5.0 ★
+                <Star className="w-5 h-5 fill-amber-400 text-amber-400" /> {(merchantStats.ratingAvg ?? selectedRestaurant?.rating ?? 5.0).toFixed(1)} ★
               </div>
-              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Huy hiệu Quán Ưa Thích</div>
+              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                {merchantStats.ratingCount > 0 ? `${merchantStats.ratingCount} lượt đánh giá từ khách` : 'Huy hiệu Quán Ưa Thích'}
+              </div>
             </div>
 
             <div className="card" style={{ padding: '16px' }}>

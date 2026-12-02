@@ -37,29 +37,6 @@ from services.common.contracts import (
     RideRequestedEventPayload,
     PaymentCompletedEventPayload,
 )
-try:
-    if "test_auth_service" in sys.modules:
-        TestAuthServiceArchitecture = sys.modules["test_auth_service"].TestAuthServiceArchitecture
-    else:
-        from tests.test_auth_service import TestAuthServiceArchitecture
-except ImportError:
-    TestAuthServiceArchitecture = None
-
-try:
-    if "test_domain_services" in sys.modules:
-        TestCoreDomainServices = sys.modules["test_domain_services"].TestCoreDomainServices
-    else:
-        from tests.test_domain_services import TestCoreDomainServices
-except ImportError:
-    TestCoreDomainServices = None
-
-try:
-    if "test_integration_services" in sys.modules:
-        TestIntegrationServices = sys.modules["test_integration_services"].TestIntegrationServices
-    else:
-        from tests.test_integration_services import TestIntegrationServices
-except ImportError:
-    TestIntegrationServices = None
 from services.common.messaging.interfaces import DomainEvent, IEventHandler, IEventPublisher
 from services.common.messaging.kafka_bus import InMemoryEventBus, KafkaEventBus
 from services.common.security.firebase_auth import (
@@ -347,11 +324,47 @@ class TestRideEatOOPArchitecture(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(serialized_event["origin"]["address"], "Ben Thanh")
 
         # 4. Enums integrity
-        self.assertEqual(RideStatus.IN_TRANSIT.value, "in_transit")
-        self.assertEqual(OrderStatus.READY_FOR_PICKUP.value, "ready_for_pickup")
+        self.assertEqual(RideStatus.IN_PROGRESS.value, "in_progress")
+        self.assertEqual(OrderStatus.DELIVERING.value, "delivering")
+        self.assertEqual(OrderStatus.COMPLETED.value, "completed")
         self.assertEqual(PaymentStatus.SUCCESS.value, "success")
         self.assertEqual(PaymentMethod.WALLET.value, "wallet")
+        self.assertEqual(PaymentMethod.MOCK_GATEWAY.value, "mock_gateway")
+
+    def test_11_telemetry_active_orders_prometheus_labels(self) -> None:
+        """Verifies rideeat_active_orders_total emits domain and state labels matching Grafana PromQL."""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from services.common.observability import telemetry as telemetry_mod
+
+        telemetry_mod._active_orders_by_state.clear()
+        telemetry_mod.record_order_state_transition("ride", None, "searching")
+        telemetry_mod.record_order_state_transition("ride", "searching", "accepted")
+        telemetry_mod.record_order_state_transition("food", None, "pending")
+
+        app = FastAPI()
+        telemetry_mod.ObservabilityManager("ride-service", "1.0.0").instrument_app(app)
+        metrics_text = TestClient(app).get("/metrics").text
+        self.assertIn('rideeat_active_orders_total{service="ride-service",domain="ride",state="accepted"} 1', metrics_text)
+        self.assertIn('rideeat_active_orders_total{service="ride-service",domain="food",state="pending"} 1', metrics_text)
+        telemetry_mod._active_orders_by_state.clear()
 
 
 if __name__ == "__main__":
-    unittest.main()
+    loader = unittest.TestLoader()
+    suite = unittest.TestSuite()
+    suite.addTests(loader.loadTestsFromTestCase(TestRideEatOOPArchitecture))
+    from tests.test_auth_service import TestAuthServiceArchitecture
+    from tests.test_domain_services import TestCoreDomainServices
+    from tests.test_integration_services import TestIntegrationServices
+    from tests.test_admin_management import TestAdminManagement
+
+    for cls in (
+        TestAuthServiceArchitecture,
+        TestCoreDomainServices,
+        TestIntegrationServices,
+        TestAdminManagement,
+    ):
+        suite.addTests(loader.loadTestsFromTestCase(cls))
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    sys.exit(0 if result.wasSuccessful() else 1)

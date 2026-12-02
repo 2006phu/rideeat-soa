@@ -19,10 +19,11 @@ from app.websocket_manager import RideTrackingWebSocketManager
 from services.common.cache.redis_client import RedisManager
 from services.common.domain.auto_dispatcher import DriverAutoDispatcher
 from services.common.domain.base_service import BaseApplicationService
-from services.common.domain.stats import build_daily_weekly_stats
+from services.common.domain.stats import build_daily_weekly_stats, build_partner_earnings_stats
 from services.common.exceptions import EntityNotFoundException
 from services.common.http_client import InterServiceHttpClient
 from services.common.messaging.interfaces import IEventPublisher
+from services.common.observability.telemetry import record_order_state_transition
 
 
 class RideApplicationService(BaseApplicationService[RideRepository]):
@@ -274,6 +275,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             customer_lng=req.pickup_lng,
         )
         saved = await self._repository.save(ride)
+        record_order_state_transition("ride", None, saved.status)
 
         await self.publish_domain_event(
             topic="ride.created",
@@ -325,6 +327,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             ride.handover_requested and ride.status == RideStatus.ACCEPTED.value
         )
 
+        prev_status = ride.status
         ride.accept(
             driver_id=selection.driver_id,
             driver_lat=selection.driver_lat,
@@ -333,6 +336,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         ride.assignment_score = selection.score
         ride.assignment_reason = selection.reason
         saved = await self._repository.save(ride)
+        record_order_state_transition("ride", prev_status, saved.status)
 
         event_payload = {
             "ride_id": saved.id,
@@ -400,6 +404,23 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             cancelled_status=RideStatus.CANCELLED.value,
         )
 
+    async def get_driver_stats(self, driver_id: str) -> Dict[str, Any]:
+        """Return real UTC+7 today & all-time ride earnings (80% of final fare) and counts for a driver."""
+        records = (
+            await self._repository.list_all_by_driver(driver_id)
+            if hasattr(self._repository, "list_all_by_driver")
+            else await self._repository.list_by_driver(driver_id, skip=0, limit=2000)
+        )
+        return build_partner_earnings_stats(
+            records,
+            earning_getter=lambda r: round(
+                float(getattr(r, "final_price", None) or getattr(r, "estimated_price", 0.0) or 0.0) * 0.8, 0
+            ),
+            gross_getter=lambda r: float(getattr(r, "final_price", None) or getattr(r, "estimated_price", 0.0) or 0.0),
+            completed_status=RideStatus.COMPLETED.value,
+            cancelled_status=RideStatus.CANCELLED.value,
+        )
+
     async def list_available_rides(
         self,
         vehicle_type: Optional[str] = None,
@@ -427,6 +448,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         )
         previous_driver_id = existing.driver_id
 
+        prev_status = existing.status
         if hasattr(self._repository, "atomic_accept"):
             saved = await self._repository.atomic_accept(
                 ride_id=ride_id,
@@ -437,6 +459,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         else:
             existing.accept(driver_id=driver_id, driver_lat=driver_lat, driver_lng=driver_lng)
             saved = await self._repository.save(existing)
+        record_order_state_transition("ride", prev_status, saved.status)
 
         event_payload = {
             "ride_id": saved.id,
@@ -537,8 +560,10 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
     async def start_ride(self, ride_id: str, otp_code: Optional[str] = None) -> Ride:
         """Transition ride to 'in_progress' after verifying OTP/QR and broadcast to WebSocket room."""
         ride = await self._repository.get_by_id_or_raise(ride_id)
+        prev_status = ride.status
         ride.start_ride(otp_code=otp_code)
         saved = await self._repository.save(ride)
+        record_order_state_transition("ride", prev_status, saved.status)
 
         await self._ws_manager.broadcast_to_ride(
             ride_id=saved.id,
@@ -604,8 +629,10 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
     async def complete_ride(self, ride_id: str) -> Ride:
         """Complete an in-progress ride, trigger payment/notification via 'ride.completed' Kafka event."""
         ride = await self._repository.get_by_id_or_raise(ride_id)
+        prev_status = ride.status
         ride.complete_ride()
         saved = await self._repository.save(ride)
+        record_order_state_transition("ride", prev_status, saved.status)
 
         event_payload = {
             "ride_id": saved.id,
@@ -639,8 +666,10 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         if self._auto_dispatcher is not None and rejecting_driver_id:
             excluded = await self._auto_dispatcher.record_rejection(f"ride:{ride.id}", rejecting_driver_id)
 
+        prev_status = ride.status
         ride.release_driver_for_reassign()
         saved = await self._repository.save(ride)
+        record_order_state_transition("ride", prev_status, saved.status)
 
         searching_payload = {
             "ride_id": saved.id,
@@ -673,8 +702,10 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         """Cancel a ride and publish 'ride.cancelled' event."""
         ride = await self._repository.get_by_id_or_raise(ride_id)
         assigned_driver_id = ride.driver_id
+        prev_status = ride.status
         ride.cancel_ride(reason=reason)
         saved = await self._repository.save(ride)
+        record_order_state_transition("ride", prev_status, saved.status)
         if self._auto_dispatcher is not None and assigned_driver_id:
             await self._auto_dispatcher.release_driver_lock(assigned_driver_id)
 

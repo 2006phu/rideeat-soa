@@ -47,8 +47,13 @@ def load_service(service_name: str, module_names: list[str]):
     return modules
 
 
-payment_mods = load_service("payment-service", ["models", "payment_strategy"])
-payment_models, payment_strategy = payment_mods[0], payment_mods[1]
+payment_mods = load_service("payment-service", ["models", "payment_strategy", "service", "event_handlers"])
+payment_models, payment_strategy, payment_service, payment_handlers = (
+    payment_mods[0],
+    payment_mods[1],
+    payment_mods[2],
+    payment_mods[3],
+)
 
 promo_mods = load_service("promo-service", ["models", "discount_strategy"])
 promo_models, promo_strategy = promo_mods[0], promo_mods[1]
@@ -351,6 +356,61 @@ class TestIntegrationServices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(mock_email.sent_messages), 1)
         self.assertEqual(len(mock_fcm.sent_messages), 1)
         self.assertEqual(mock_email.sent_messages[0]["title"], "Cuốc xe sắp tới")
+
+    async def test_09_food_payment_normalization_and_kafka_idempotency(self) -> None:
+        """Verifies 'FOOD' referenceType normalizes to 'food_order' and Kafka completion skips double-charge."""
+        from types import SimpleNamespace
+        from services.common.messaging.interfaces import DomainEvent
+
+        self.assertEqual(payment_service.PaymentApplicationService._normalize_reference_type("FOOD"), "food_order")
+        self.assertEqual(payment_service.PaymentApplicationService._normalize_reference_type("food_order"), "food_order")
+        self.assertEqual(payment_service.PaymentApplicationService._normalize_reference_type("RIDE"), "ride")
+
+        saved_calls = []
+
+        class _StubTxRepo:
+            def __init__(self, _session) -> None:
+                pass
+
+            async def get_by_reference(self, ref_id: str, ref_type: str):
+                if ref_id == "ord-123" and ref_type == "food_order":
+                    return SimpleNamespace(status="success")
+                return None
+
+            async def save(self, entity):
+                saved_calls.append(entity)
+                return entity
+
+        class _DummySessionCtx:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        orig_repo = payment_handlers.PaymentTransactionRepository
+        payment_handlers.PaymentTransactionRepository = _StubTxRepo
+        try:
+            handler = payment_handlers.OrderCompletedPaymentHandler(
+                session_factory=lambda: _DummySessionCtx(),
+                event_publisher=None,
+            )
+            await handler.handle(
+                DomainEvent(
+                    topic="order.completed",
+                    source_service="food-service",
+                    payload={
+                        "order_id": "ord-123",
+                        "customer_id": "demo-customer-001",
+                        "total_amount": 75000.0,
+                        "payment_method": "wallet",
+                    },
+                )
+            )
+        finally:
+            payment_handlers.PaymentTransactionRepository = orig_repo
+
+        self.assertEqual(len(saved_calls), 0)
 
 
 if __name__ == "__main__":

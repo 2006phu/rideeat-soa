@@ -8,7 +8,7 @@ from fastapi import WebSocket
 
 from app.ai_recommender import FoodAIRecommender
 from app.cart_manager import RedisCartManager
-from app.models import FoodOrder, MenuItem, Restaurant
+from app.models import FoodOrder, FoodOrderStatus, MenuItem, Restaurant
 from app.repositories import FoodOrderRepository, MenuItemRepository, RestaurantRepository
 from app.schemas import (
     CartAddItemRequest,
@@ -20,10 +20,15 @@ from app.schemas import (
 from services.common.cache.redis_client import ICacheProvider, RedisManager
 from services.common.domain.auto_dispatcher import DriverAutoDispatcher
 from services.common.domain.base_service import BaseApplicationService
-from services.common.domain.stats import build_daily_weekly_stats
-from services.common.exceptions import BusinessRuleViolationException, EntityNotFoundException
+from services.common.domain.stats import build_daily_weekly_stats, build_partner_earnings_stats
+from services.common.exceptions import (
+    BusinessRuleViolationException,
+    EntityNotFoundException,
+    ExternalServiceException,
+)
 from services.common.http_client import InterServiceHttpClient
 from services.common.messaging.interfaces import DomainEvent, IEventPublisher
+from services.common.observability.telemetry import record_order_state_transition
 
 logger = logging.getLogger(__name__)
 ORDER_AUTO_CANCEL_MINUTES = 5
@@ -45,8 +50,10 @@ async def expire_stale_food_orders(
     reason = f"Tự động hủy do quá {max_age_minutes} phút chưa hoàn tất"
     cancelled_orders: List[FoodOrder] = []
     for order in expired_orders:
+        prev_status = order.status
         order.cancel_order(reason=reason)
         saved = await repo.save(order)
+        record_order_state_transition("food", prev_status, saved.status)
         cancelled_orders.append(saved)
 
         event_payload = {
@@ -322,23 +329,34 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         subtotal: float,
         delivery_fee: float,
         customer_id: str,
+        consume_voucher: bool = False,
     ) -> float:
         if not promo_code or not promo_code.strip():
             return 0.0
         code = promo_code.strip().upper()
-        promo_resp = await self._promo_client.request(
-            method="POST",
-            path="/api/promos/validate",
-            json_body={
-                "code": code,
-                "order_amount": subtotal,
-                "service_type": "food",
-                "user_id": customer_id,
-            },
-            raise_on_error=False,
-        )
-        if promo_resp and isinstance(promo_resp, dict) and "discount_amount" in promo_resp:
-            return min(subtotal + delivery_fee, max(0.0, round(float(promo_resp["discount_amount"]), 0)))
+        if self._promo_client is not None:
+            try:
+                promo_resp = await self._promo_client.request(
+                    method="POST",
+                    path="/api/promos/validate",
+                    json_body={
+                        "code": code,
+                        "order_amount": subtotal,
+                        "service_type": "food",
+                        "user_id": customer_id,
+                        "consume_voucher": consume_voucher,
+                    },
+                    raise_on_error=True,
+                )
+                if promo_resp and isinstance(promo_resp, dict) and "discount_amount" in promo_resp:
+                    return min(subtotal + delivery_fee, max(0.0, round(float(promo_resp["discount_amount"]), 0)))
+            except ExternalServiceException as exc:
+                err_msg = str(exc)
+                if "Client error" in err_msg or "400" in err_msg or "404" in err_msg or "422" in err_msg:
+                    raise BusinessRuleViolationException(
+                        f"Mã khuyến mãi '{code}' không hợp lệ hoặc chưa đạt điều kiện áp dụng."
+                    )
+                logger.warning("Promo service unavailable during food order validation, using fallback: %s", err_msg)
 
         if code in ("FREESHIP", "FREE_SHIP"):
             return delivery_fee
@@ -425,6 +443,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
             subtotal=subtotal,
             delivery_fee=delivery_fee,
             customer_id=customer_id,
+            consume_voucher=True,
         )
         total_amount = max(0.0, round(subtotal + delivery_fee - discount_amount, 0))
 
@@ -443,6 +462,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
             promo_code=req.promo_code.strip().upper() if req.promo_code else None,
         )
         saved = await self._repository.save(order)
+        record_order_state_transition("food", None, saved.status)
         await self._cart_manager.clear_cart(customer_id)
 
         await self.publish_domain_event(
@@ -461,8 +481,10 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
 
         # Auto-confirm when restaurant is open and all dishes are enabled
         if getattr(req, "auto_confirm", True) and restaurant.is_open:
+            prev_status = saved.status
             saved.confirm_by_restaurant()
             saved = await self._repository.save(saved)
+            record_order_state_transition("food", prev_status, saved.status)
             confirm_payload = {
                 "order_id": saved.id,
                 "customer_id": saved.customer_id,
@@ -610,8 +632,61 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         return build_daily_weekly_stats(
             records,
             amount_attr="total_amount",
-            completed_status="delivered",
-            cancelled_status="cancelled",
+            completed_status=FoodOrderStatus.COMPLETED.value,
+            cancelled_status=FoodOrderStatus.CANCELLED.value,
+        )
+
+    async def get_merchant_stats(
+        self,
+        owner_id: str,
+        role: str,
+        restaurant_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Return real UTC+7 today & all-time revenue (food subtotal), gross total, and delivery counts for a merchant."""
+        records: List[FoodOrder] = []
+        if role == "admin":
+            if restaurant_id:
+                records = (
+                    await self._repository.list_all_by_restaurants([restaurant_id])
+                    if hasattr(self._repository, "list_all_by_restaurants")
+                    else await self._repository.list_by_restaurants([restaurant_id], skip=0, limit=2000)
+                )
+            else:
+                records = await self._repository.list_all(skip=0, limit=2000)
+        else:
+            owned_ids = await self._restaurant_repo.list_ids_by_owner(owner_id)
+            if restaurant_id:
+                target_ids = [restaurant_id] if restaurant_id in owned_ids else []
+            else:
+                target_ids = owned_ids
+            if target_ids:
+                records = (
+                    await self._repository.list_all_by_restaurants(target_ids)
+                    if hasattr(self._repository, "list_all_by_restaurants")
+                    else await self._repository.list_by_restaurants(target_ids, skip=0, limit=2000)
+                )
+
+        return build_partner_earnings_stats(
+            records,
+            earning_getter=lambda o: float(getattr(o, "subtotal", 0.0) or 0.0),
+            gross_getter=lambda o: float(getattr(o, "total_amount", 0.0) or 0.0),
+            completed_status=FoodOrderStatus.COMPLETED.value,
+            cancelled_status=FoodOrderStatus.CANCELLED.value,
+        )
+
+    async def get_driver_stats(self, driver_id: str) -> Dict[str, Any]:
+        """Return real UTC+7 today & all-time food delivery earnings (delivery_fee) and counts for a driver."""
+        records = (
+            await self._repository.list_all_by_driver(driver_id)
+            if hasattr(self._repository, "list_all_by_driver")
+            else await self._repository.list_by_driver(driver_id, skip=0, limit=2000)
+        )
+        return build_partner_earnings_stats(
+            records,
+            earning_getter=lambda o: float(getattr(o, "delivery_fee", 0.0) or 0.0),
+            gross_getter=lambda o: float(getattr(o, "total_amount", 0.0) or 0.0),
+            completed_status=FoodOrderStatus.COMPLETED.value,
+            cancelled_status=FoodOrderStatus.CANCELLED.value,
         )
 
     async def list_available_orders(self, skip: int = 0, limit: int = 50) -> List[FoodOrder]:
@@ -622,8 +697,10 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
     async def prepare_order(self, order_id: str) -> FoodOrder:
         """Restaurant marks food order as ready for pickup ('preparing') and notifies drivers."""
         order = await self._repository.get_by_id_or_raise(order_id)
+        prev_status = order.status
         order.mark_preparing()
         saved = await self._repository.save(order)
+        record_order_state_transition("food", prev_status, saved.status)
         event_payload = {
             "order_id": saved.id,
             "customer_id": saved.customer_id,
@@ -645,8 +722,10 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
     async def confirm_order(self, order_id: str) -> FoodOrder:
         """Restaurant confirms a pending food order; transitions to 'confirmed' and emits 'order.confirmed'."""
         order = await self._repository.get_by_id_or_raise(order_id)
+        prev_status = order.status
         order.confirm_by_restaurant()
         saved = await self._repository.save(order)
+        record_order_state_transition("food", prev_status, saved.status)
 
         event_payload = {
             "order_id": saved.id,
@@ -669,8 +748,10 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
     async def assign_driver(self, order_id: str, driver_id: str) -> FoodOrder:
         """Assign a delivery driver concurrently (while pending/confirmed) or start delivering if preparing."""
         order = await self._repository.get_by_id_or_raise(order_id)
+        prev_status = order.status
         order.assign_driver(driver_id=driver_id)
         saved = await self._repository.save(order)
+        record_order_state_transition("food", prev_status, saved.status)
 
         await self._ws_manager.broadcast_to_order(
             order_id=saved.id,
@@ -686,8 +767,10 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
     async def pickup_order(self, order_id: str, driver_id: str) -> FoodOrder:
         """Driver picks up prepared food at the restaurant and starts delivery."""
         order = await self._repository.get_by_id_or_raise(order_id)
+        prev_status = order.status
         order.start_delivery(driver_id=driver_id)
         saved = await self._repository.save(order)
+        record_order_state_transition("food", prev_status, saved.status)
 
         await self._ws_manager.broadcast_to_order(
             order_id=saved.id,
@@ -703,8 +786,10 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
     async def complete_order(self, order_id: str) -> FoodOrder:
         """Mark food delivery as completed and emit 'order.completed'."""
         order = await self._repository.get_by_id_or_raise(order_id)
+        prev_status = order.status
         order.complete_delivery()
         saved = await self._repository.save(order)
+        record_order_state_transition("food", prev_status, saved.status)
 
         event_payload = {
             "order_id": saved.id,
@@ -738,8 +823,10 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         if self._auto_dispatcher is not None and rejecting_driver_id:
             excluded = await self._auto_dispatcher.record_rejection(f"food:{order.id}", rejecting_driver_id)
 
+        prev_status = order.status
         order.release_driver_for_reassign()
         saved = await self._repository.save(order)
+        record_order_state_transition("food", prev_status, saved.status)
 
         payload = {
             "order_id": saved.id,
@@ -773,8 +860,10 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         """Cancel a food order and emit 'order.cancelled'."""
         order = await self._repository.get_by_id_or_raise(order_id)
         assigned_driver_id = order.driver_id
+        prev_status = order.status
         order.cancel_order(reason=reason, by_customer=by_customer)
         saved = await self._repository.save(order)
+        record_order_state_transition("food", prev_status, saved.status)
         if self._auto_dispatcher is not None and assigned_driver_id:
             await self._auto_dispatcher.release_driver_lock(assigned_driver_id)
 

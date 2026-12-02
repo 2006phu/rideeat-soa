@@ -178,6 +178,7 @@ async def list_users(
     role: Optional[str] = Query(default=None, description="Filter by role"),
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
     service: AuthApplicationService = Depends(get_auth_service),
 ) -> List[UserAccountResponse]:
     """List user accounts with optional role filtering."""

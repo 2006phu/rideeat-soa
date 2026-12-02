@@ -3,22 +3,22 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RideEat · ERD Chuẩn Thường (Crow's Foot)</title>
+  <title>RideEat · ERD Chuẩn Thường (Crow's Foot · 15 Bảng)</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: 'Inter', 'Segoe UI', Roboto, Arial, sans-serif;
       background: #ffffff;
-      color: #1e293b;
+      color: #000000;
       min-height: 100vh;
       display: flex;
       align-items: center;
       justify-content: center;
       padding: 16px;
     }
-    .diagram-container { width: 100%; max-width: 1700px; overflow-x: auto; }
-    svg { width: 100%; min-width: 1680px; display: block; }
+    .diagram-container { width: 100%; max-width: 1860px; overflow-x: auto; }
+    svg { width: 100%; min-width: 1840px; display: block; }
     @media print {
       body { padding: 0; }
       .diagram-container { overflow-x: visible; }
@@ -28,323 +28,341 @@
 </head>
 <body>
   <div class="diagram-container">
-    <svg viewBox="0 0 1680 1136" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="erd-reg-title erd-reg-desc">
-      <title id="erd-reg-title">RideEat Normalized Relational ERD</title>
-      <desc id="erd-reg-desc">Crow's Foot entity-relationship diagram for RideEat unified relational database.</desc>
+    <svg viewBox="0 0 1840 1265" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="erd-reg-title erd-reg-desc">
+      <title id="erd-reg-title">RideEat Normalized Relational ERD (15 Tables)</title>
+      <desc id="erd-reg-desc">Crow's Foot entity-relationship diagram for RideEat unified logical relational model across all 15 SQL entities.</desc>
       <defs>
-        <!-- Crow's Foot Notation Markers -->
-        <!-- One and only one (||) -->
         <marker id="cf-one" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto-start-reverse">
-          <line x1="6" y1="2" x2="6" y2="12" stroke="#475569" stroke-width="1.4"/>
-          <line x1="10" y1="2" x2="10" y2="12" stroke="#475569" stroke-width="1.4"/>
+          <line x1="6" y1="2" x2="6" y2="12" stroke="#000000" stroke-width="1.4"/>
+          <line x1="10" y1="2" x2="10" y2="12" stroke="#000000" stroke-width="1.4"/>
         </marker>
-        <!-- Zero or one (o|) -->
         <marker id="cf-zero-one" markerWidth="18" markerHeight="14" refX="16" refY="7" orient="auto-start-reverse">
-          <circle cx="6" cy="7" r="3.5" fill="#ffffff" stroke="#475569" stroke-width="1.3"/>
-          <line x1="12" y1="2" x2="12" y2="12" stroke="#475569" stroke-width="1.4"/>
+          <circle cx="6" cy="7" r="3.5" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+          <line x1="12" y1="2" x2="12" y2="12" stroke="#000000" stroke-width="1.4"/>
         </marker>
-        <!-- Zero or many (o<) -->
         <marker id="cf-zero-many" markerWidth="20" markerHeight="14" refX="18" refY="7" orient="auto-start-reverse">
-          <circle cx="5" cy="7" r="3.2" fill="#ffffff" stroke="#475569" stroke-width="1.3"/>
-          <path d="M 10,7 L 18,2 M 10,7 L 18,7 M 10,7 L 18,12" fill="none" stroke="#475569" stroke-width="1.3"/>
+          <circle cx="5" cy="7" r="3.2" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+          <path d="M 10,7 L 18,2 M 10,7 L 18,7 M 10,7 L 18,12" fill="none" stroke="#000000" stroke-width="1.3"/>
         </marker>
-        <!-- Zero or many accent -->
         <marker id="cf-zero-many-accent" markerWidth="20" markerHeight="14" refX="18" refY="7" orient="auto-start-reverse">
-          <circle cx="5" cy="7" r="3.2" fill="#ffffff" stroke="#b91c1c" stroke-width="1.3"/>
-          <path d="M 10,7 L 18,2 M 10,7 L 18,7 M 10,7 L 18,12" fill="none" stroke="#b91c1c" stroke-width="1.3"/>
+          <circle cx="5" cy="7" r="3.2" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+          <path d="M 10,7 L 18,2 M 10,7 L 18,7 M 10,7 L 18,12" fill="none" stroke="#000000" stroke-width="1.3"/>
         </marker>
         <marker id="cf-one-accent" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto-start-reverse">
-          <line x1="6" y1="2" x2="6" y2="12" stroke="#b91c1c" stroke-width="1.4"/>
-          <line x1="10" y1="2" x2="10" y2="12" stroke="#b91c1c" stroke-width="1.4"/>
+          <line x1="6" y1="2" x2="6" y2="12" stroke="#000000" stroke-width="1.4"/>
+          <line x1="10" y1="2" x2="10" y2="12" stroke="#000000" stroke-width="1.4"/>
         </marker>
       </defs>
 
-      <!-- Canvas -->
       <rect width="100%" height="100%" fill="#ffffff"/>
 
-      <!-- Diagram Title Inside Image -->
-      <text x="40" y="34" fill="#0f172a" font-size="18" font-weight="700" font-family="'Inter', sans-serif">ERD · MÔ HÌNH CƠ SỞ DỮ LIỆU QUAN HỆ THỐNG NHẤT (RIDEEAT RDBMS - 3NF)</text>
-      <line x1="40" y1="48" x2="1640" y2="48" stroke="#e2e8f0" stroke-width="1"/>
+      <text x="40" y="34" fill="#000000" font-size="19.5" font-weight="700">ERD — MÔ HÌNH CƠ SỞ DỮ LIỆU QUAN HỆ THỐNG NHẤT (RIDEEAT)</text>
+      <line x1="40" y1="50" x2="1800" y2="50" stroke="#555555" stroke-width="1"/>
 
-      <!-- ==================== CROW'S FOOT CONNECTORS (DRAWN BEFORE ENTITIES) ==================== -->
-      <!-- 1. user_accounts (690..990, 388..596) <-> user_profiles (40..320, 68..220) [1 : 1] -->
-      <path d="M 732,388 V 296 Q 732,288 724,288 H 188 Q 180,288 180,280 V 220" fill="none" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-one)"/>
+      <!-- ==================== CROW'S FOOT CONNECTORS ==================== -->
+      <!-- 1. user_accounts <-> user_profiles [1 : 0..1] -->
+      <path d="M 800,400 V 326 Q 800,318 792,318 H 188 Q 180,318 180,310 V 242" fill="none" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-one)"/>
 
-      <!-- 2. user_profiles (40..320, 68..220) -> saved_addresses (360..640, 68..260) [1 : N] -->
-      <line x1="320" y1="144" x2="360" y2="144" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
+      <!-- 2. user_profiles -> saved_addresses [1 : N] -->
+      <line x1="316" y1="166" x2="364" y2="166" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
 
-      <!-- 3. user_accounts (690..990, 388..596) <-> driver_profiles (690..990, 68..272) [1 : 0..1] -->
-      <line x1="840" y1="388" x2="840" y2="272" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-one)"/>
+      <!-- 3. user_accounts <-> driver_profiles [1 : 0..1] -->
+      <line x1="900" y1="400" x2="900" y2="306" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-one)"/>
 
-      <!-- 4. user_accounts <-> wallets (1040..1316, 68..204) [1 : 1] -->
-      <path d="M 912,388 V 308 Q 912,300 920,300 H 1170 Q 1178,300 1178,292 V 204" fill="none" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-one)"/>
+      <!-- 4. user_accounts <-> wallets [1 : 0..1] -->
+      <path d="M 970,400 V 332 Q 970,324 978,324 H 1264 Q 1272,324 1272,316 V 224" fill="none" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-one)"/>
 
-      <!-- 5. user_accounts <-> loyalty_accounts (1356..1640, 68..204) [1 : 1] -->
-      <path d="M 956,388 V 324 Q 956,316 964,316 H 1490 Q 1498,316 1498,308 V 204" fill="none" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-one)"/>
+      <!-- 5. user_accounts <-> loyalty_accounts [1 : 0..1] -->
+      <path d="M 1016,400 V 348 Q 1016,340 1024,340 H 1640 Q 1648,340 1648,332 V 224" fill="none" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-one)"/>
 
-      <!-- 6. user_accounts -> rides (360..656, 388..716) [1 : N customer_id & driver_id] -->
-      <line x1="690" y1="456" x2="656" y2="456" stroke="#b91c1c" stroke-width="1.4" marker-start="url(#cf-one-accent)" marker-end="url(#cf-zero-many-accent)"/>
-      <line x1="690" y1="476" x2="656" y2="476" stroke="#b91c1c" stroke-width="1.4" marker-start="url(#cf-zero-one)" marker-end="url(#cf-zero-many-accent)"/>
+      <!-- 6. user_accounts -> rides [1 : N customer_id & 0..1 : N driver_id] -->
+      <line x1="756" y1="468" x2="704" y2="468" stroke="#000000" stroke-width="1.4" marker-start="url(#cf-one-accent)" marker-end="url(#cf-zero-many-accent)"/>
+      <line x1="756" y1="490" x2="704" y2="490" stroke="#000000" stroke-width="1.4" marker-start="url(#cf-zero-one)" marker-end="url(#cf-zero-many-accent)"/>
 
-      <!-- 7. vouchers (40..320, 412..668) -> rides.promo_code [1 : N] -->
-      <line x1="320" y1="648" x2="360" y2="648" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-zero-one)" marker-end="url(#cf-zero-many)"/>
+      <!-- 7. rides -> ride_messages [1 : N] -->
+      <line x1="384" y1="744" x2="328" y2="744" stroke="#000000" stroke-width="1.4" marker-start="url(#cf-one-accent)" marker-end="url(#cf-zero-many-accent)"/>
 
-      <!-- 8. user_accounts -> restaurants (1040..1320, 388..640) [1 : N owner_id] -->
-      <line x1="990" y1="456" x2="1040" y2="456" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
+      <!-- 8. vouchers -> rides.promo_code [0..1 : N] -->
+      <line x1="328" y1="534" x2="384" y2="534" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-zero-one)" marker-end="url(#cf-zero-many)"/>
 
-      <!-- 9. restaurants -> menu_items (1360..1640, 388..600) [1 : N] -->
-      <line x1="1320" y1="456" x2="1360" y2="456" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
+      <!-- 9. user_accounts -> restaurants [1 : N owner_id] -->
+      <line x1="1056" y1="470" x2="1136" y2="470" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
 
-      <!-- 10. user_accounts -> payment_transactions (40..340, 800..1040) [1 : N] -->
-      <path d="M 732,596 V 752 Q 732,760 724,760 H 198 Q 190,760 190,768 V 800" fill="none" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
+      <!-- 10. restaurants -> menu_items [1 : N] -->
+      <line x1="1424" y1="470" x2="1512" y2="470" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
 
-      <!-- 11. user_accounts -> reviews (380..660, 800..1020) [1 : N] -->
-      <path d="M 784,596 V 736 Q 784,744 776,744 H 528 Q 520,744 520,752 V 800" fill="none" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
+      <!-- 11. user_accounts -> payment_transactions [1 : N] -->
+      <path d="M 800,612 V 892 Q 800,900 792,900 H 198 Q 190,900 190,908 V 932" fill="none" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
 
-      <!-- 12. user_accounts -> notifications (700..980, 800..1000) [1 : N] -->
-      <line x1="840" y1="596" x2="840" y2="800" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
+      <!-- 12. user_accounts -> reviews [1 : N] -->
+      <path d="M 852,612 V 872 Q 852,880 844,880 H 542 Q 534,880 534,888 V 932" fill="none" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
 
-      <!-- 13. restaurants -> food_orders (1040..1360, 772..1068) [1 : N] -->
-      <line x1="1180" y1="640" x2="1180" y2="772" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
+      <!-- 13. user_accounts -> notifications [1 : N] -->
+      <line x1="900" y1="612" x2="900" y2="932" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
 
-      <!-- 14. user_accounts -> food_orders [1 : N customer_id & driver_id] -->
-      <path d="M 940,596 V 720 Q 940,728 948,728 H 1104 Q 1112,728 1112,736 V 772" fill="none" stroke="#475569" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
+      <!-- 14. restaurants -> food_orders [1 : N] -->
+      <line x1="1280" y1="686" x2="1280" y2="856" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
 
-      <!-- 15. vouchers -> food_orders (via bottom routing corridor y=1100) [0..1 : N] -->
-      <path d="M 180,668 V 776 Q 180,784 188,784 H 348 Q 356,784 356,792 V 1084 Q 356,1092 364,1092 H 1192 Q 1200,1092 1200,1084 V 1068" fill="none" stroke="#475569" stroke-width="1.2" stroke-dasharray="4,3" marker-start="url(#cf-zero-one)" marker-end="url(#cf-zero-many)"/>
+      <!-- 15. user_accounts -> food_orders [1 : N customer_id & driver_id] -->
+      <path d="M 1012,612 V 820 Q 1012,828 1020,828 H 1184 Q 1192,828 1192,836 V 856" fill="none" stroke="#000000" stroke-width="1.3" marker-start="url(#cf-one)" marker-end="url(#cf-zero-many)"/>
 
-      <!-- ==================== ENTITY TABLES ==================== -->
+      <!-- 16. vouchers -> food_orders.promo_code [0..1 : N] via bottom corridor y=1246 -->
+      <path d="M 40,564 H 20 Q 14,564 14,570 V 1240 Q 14,1246 20,1246 H 1336 Q 1344,1246 1344,1238 V 1222" fill="none" stroke="#000000" stroke-width="1.2" stroke-dasharray="4,3" marker-start="url(#cf-zero-one)" marker-end="url(#cf-zero-many)"/>
+
+      <!-- ==================== ROW 1 ENTITIES ==================== -->
       <!-- 1. user_profiles -->
-      <g transform="translate(40,68)">
-        <rect width="280" height="152" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
-        <rect width="280" height="30" rx="4" fill="#f1f5f9"/>
-        <line x1="0" y1="30" x2="280" y2="30" stroke="#cbd5e1" stroke-width="1"/>
-        <text x="12" y="20" fill="#0f172a" font-size="12" font-weight="700">user_profiles</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="268" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="70" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  user_id</text><text x="268" y="70" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) UQ</text>
-        <text x="12" y="90" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    full_name</text><text x="268" y="90" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
-        <text x="12" y="110" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    phone</text><text x="268" y="110" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="130" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    avatar_url</text><text x="268" y="130" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(500)</text>
+      <g transform="translate(40,84)">
+        <rect width="276" height="158" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+        <rect width="276" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="276" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">user_profiles</text>
+        <text x="12" y="50" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="264" y="50" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="70" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  user_id</text><text x="264" y="70" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) UQ</text>
+        <text x="12" y="90" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    full_name</text><text x="264" y="90" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
+        <text x="12" y="110" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    phone</text><text x="264" y="110" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="130" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    avatar_url</text><text x="264" y="130" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(500)</text>
       </g>
 
       <!-- 2. saved_addresses -->
-      <g transform="translate(360,68)">
-        <rect width="280" height="192" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
-        <rect width="280" height="30" rx="4" fill="#f1f5f9"/>
-        <line x1="0" y1="30" x2="280" y2="30" stroke="#cbd5e1" stroke-width="1"/>
-        <text x="12" y="20" fill="#0f172a" font-size="12" font-weight="700">saved_addresses</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="268" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="70" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  profile_id</text><text x="268" y="70" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="90" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    label</text><text x="268" y="90" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="110" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    full_address</text><text x="268" y="110" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(500)</text>
-        <text x="12" y="130" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    latitude</text><text x="268" y="130" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="150" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    longitude</text><text x="268" y="150" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="170" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    is_default</text><text x="268" y="170" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
+      <g transform="translate(364,84)">
+        <rect width="296" height="218" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+        <rect width="296" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="296" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">saved_addresses</text>
+        <text x="12" y="50" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="284" y="50" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="70" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  profile_id</text><text x="284" y="70" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) NULL</text>
+        <text x="12" y="90" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  user_id</text><text x="284" y="90" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="110" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    label</text><text x="284" y="110" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="130" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    full_address</text><text x="284" y="130" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(500)</text>
+        <text x="12" y="150" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    latitude</text><text x="284" y="150" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="170" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    longitude</text><text x="284" y="170" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="190" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    is_default</text><text x="284" y="190" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
       </g>
 
       <!-- 3. driver_profiles -->
-      <g transform="translate(690,68)">
-        <rect width="300" height="204" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
-        <rect width="300" height="30" rx="4" fill="#f1f5f9"/>
-        <line x1="0" y1="30" x2="300" y2="30" stroke="#cbd5e1" stroke-width="1"/>
-        <text x="12" y="20" fill="#0f172a" font-size="12" font-weight="700">driver_profiles</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="288" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="70" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  user_id</text><text x="288" y="70" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) UQ</text>
-        <text x="12" y="90" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    vehicle_type</text><text x="288" y="90" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="110" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    license_plate</text><text x="288" y="110" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="130" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    license_image_url</text><text x="288" y="130" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(500)</text>
-        <text x="12" y="150" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    status</text><text x="288" y="150" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="170" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    rejection_reason</text><text x="288" y="170" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(500)</text>
-        <text x="12" y="190" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    is_online</text><text x="288" y="190" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
+      <g transform="translate(756,84)">
+        <rect width="300" height="222" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+        <rect width="300" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="300" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">driver_profiles</text>
+        <text x="12" y="50" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="288" y="50" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="70" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  user_id</text><text x="288" y="70" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) UQ</text>
+        <text x="12" y="90" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    vehicle_type</text><text x="288" y="90" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="110" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    license_plate</text><text x="288" y="110" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="130" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    license_image_url</text><text x="288" y="130" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(500)</text>
+        <text x="12" y="150" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    status</text><text x="288" y="150" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="170" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    rejection_reason</text><text x="288" y="170" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(500)</text>
+        <text x="12" y="190" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    is_online</text><text x="288" y="190" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
       </g>
 
       <!-- 4. wallets -->
-      <g transform="translate(1040,68)">
-        <rect width="276" height="136" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
-        <rect width="276" height="30" rx="4" fill="#f1f5f9"/>
-        <line x1="0" y1="30" x2="276" y2="30" stroke="#cbd5e1" stroke-width="1"/>
-        <text x="12" y="20" fill="#0f172a" font-size="12" font-weight="700">wallets</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="264" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="70" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  user_id</text><text x="264" y="70" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) UQ</text>
-        <text x="12" y="90" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    balance</text><text x="264" y="90" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="110" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    currency</text><text x="264" y="110" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(16)</text>
+      <g transform="translate(1136,84)">
+        <rect width="288" height="140" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+        <rect width="288" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="288" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">wallets</text>
+        <text x="12" y="50" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="276" y="50" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="70" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  user_id</text><text x="276" y="70" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) UQ</text>
+        <text x="12" y="90" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    balance</text><text x="276" y="90" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="110" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    currency</text><text x="276" y="110" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(16)</text>
       </g>
 
       <!-- 5. loyalty_accounts -->
-      <g transform="translate(1356,68)">
-        <rect width="284" height="136" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
-        <rect width="284" height="30" rx="4" fill="#f1f5f9"/>
-        <line x1="0" y1="30" x2="284" y2="30" stroke="#cbd5e1" stroke-width="1"/>
-        <text x="12" y="20" fill="#0f172a" font-size="12" font-weight="700">loyalty_accounts</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="272" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="70" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  user_id</text><text x="272" y="70" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) UQ</text>
-        <text x="12" y="90" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    points</text><text x="272" y="90" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">integer</text>
-        <text x="12" y="110" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    tier</text><text x="272" y="110" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+      <g transform="translate(1512,84)">
+        <rect width="288" height="140" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+        <rect width="288" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="288" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">loyalty_accounts</text>
+        <text x="12" y="50" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="276" y="50" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="70" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  user_id</text><text x="276" y="70" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) UQ</text>
+        <text x="12" y="90" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    points</text><text x="276" y="90" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">integer</text>
+        <text x="12" y="110" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    tier</text><text x="276" y="110" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
       </g>
 
-      <!-- 6. vouchers (Row 2, Col 1) -->
-      <g transform="translate(40,412)">
-        <rect width="280" height="256" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
-        <rect width="280" height="30" rx="4" fill="#f1f5f9"/>
-        <line x1="0" y1="30" x2="280" y2="30" stroke="#cbd5e1" stroke-width="1"/>
-        <text x="12" y="20" fill="#0f172a" font-size="12" font-weight="700">vouchers</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="268" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="70" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#0f766e">UQ</tspan>  code</text><text x="268" y="70" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="90" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    title</text><text x="268" y="90" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(128)</text>
-        <text x="12" y="110" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    discount_type</text><text x="268" y="110" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="130" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    discount_value</text><text x="268" y="130" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="150" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    min_order_value</text><text x="268" y="150" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="170" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    max_discount</text><text x="268" y="170" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="190" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    usage_limit</text><text x="268" y="190" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">integer</text>
-        <text x="12" y="210" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    used_count</text><text x="268" y="210" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">integer</text>
-        <text x="12" y="230" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    is_active</text><text x="268" y="230" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
-        <text x="12" y="250" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    expires_at</text><text x="268" y="250" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">timestamptz</text>
+      <!-- ==================== ROW 2 ENTITIES ==================== -->
+      <!-- 6. vouchers -->
+      <g transform="translate(40,400)">
+        <rect width="288" height="252" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+        <rect width="288" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="288" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">vouchers</text>
+        <text x="12" y="50" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="276" y="50" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="68" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">UQ</tspan>  code</text><text x="276" y="68" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="86" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    title</text><text x="276" y="86" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(128)</text>
+        <text x="12" y="104" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    discount_type</text><text x="276" y="104" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="122" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    discount_value</text><text x="276" y="122" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="140" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    min_order_value</text><text x="276" y="140" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="158" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    max_discount</text><text x="276" y="158" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="176" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    usage_limit / used</text><text x="276" y="176" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">integer</text>
+        <text x="12" y="194" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    is_active</text><text x="276" y="194" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
+        <text x="12" y="212" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    expires_at</text><text x="276" y="212" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">timestamptz</text>
       </g>
 
-      <!-- 7. rides (Row 2, Col 2) -->
-      <g transform="translate(360,388)">
-        <rect width="296" height="328" rx="4" fill="#ffffff" stroke="#b91c1c" stroke-width="1.3"/>
-        <rect width="296" height="30" rx="4" fill="#fef2f2"/>
-        <line x1="0" y1="30" x2="296" y2="30" stroke="#fecaca" stroke-width="1"/>
-        <text x="12" y="20" fill="#991b1b" font-size="12" font-weight="700">rides</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="284" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="68" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  customer_id</text><text x="284" y="68" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="86" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  driver_id</text><text x="284" y="86" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) NULL</text>
-        <text x="12" y="104" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    pickup_address</text><text x="284" y="104" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
-        <text x="12" y="122" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    pickup_lat / lng</text><text x="284" y="122" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="140" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    dropoff_address</text><text x="284" y="140" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
-        <text x="12" y="158" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    dropoff_lat / lng</text><text x="284" y="158" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="176" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    vehicle_type</text><text x="284" y="176" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="194" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    distance_km</text><text x="284" y="194" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="212" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    estimated_price</text><text x="284" y="212" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="230" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    final_price</text><text x="284" y="230" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="248" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    status</text><text x="284" y="248" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="266" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  promo_code</text><text x="284" y="266" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="284" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    verification_otp</text><text x="284" y="284" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(16)</text>
-        <text x="12" y="302" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    current_lat / lng</text><text x="284" y="302" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="320" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    share_token</text><text x="284" y="320" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) UQ</text>
+      <!-- 7. ride_messages (below vouchers, connected to rides) -->
+      <g transform="translate(40,676)">
+        <rect width="288" height="172" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+        <rect width="288" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="288" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">ride_messages</text>
+        <text x="12" y="50" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="276" y="50" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="70" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  ride_id</text><text x="276" y="70" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="90" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  sender_id</text><text x="276" y="90" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="110" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    sender_role / name</text><text x="276" y="110" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar</text>
+        <text x="12" y="130" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    content</text><text x="276" y="130" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(1000)</text>
       </g>
 
-      <!-- 8. user_accounts (Center Root, Row 2, Col 3) -->
-      <g transform="translate(690,388)">
-        <rect width="300" height="208" rx="4" fill="#ffffff" stroke="#b91c1c" stroke-width="1.6"/>
-        <rect width="300" height="32" rx="4" fill="#fef2f2"/>
-        <line x1="0" y1="32" x2="300" y2="32" stroke="#fecaca" stroke-width="1"/>
-        <text x="12" y="21" fill="#991b1b" font-size="12.5" font-weight="700">user_accounts</text>
-        <text x="12" y="52" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="288" y="52" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="72" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#0f766e">UQ</tspan>  email</text><text x="288" y="72" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
-        <text x="12" y="92" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#0f766e">UQ</tspan>  phone</text><text x="288" y="92" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="112" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    full_name</text><text x="288" y="112" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
-        <text x="12" y="132" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    password_hash</text><text x="288" y="132" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
-        <text x="12" y="152" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    role</text><text x="288" y="152" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="172" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    is_active</text><text x="288" y="172" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
-        <text x="12" y="192" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#0f766e">UQ</tspan>  firebase_uid</text><text x="288" y="192" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(128)</text>
+      <!-- 8. rides -->
+      <g transform="translate(384,400)">
+        <rect width="320" height="448" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.4"/>
+        <rect width="320" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="320" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">rides</text>
+        <text x="12" y="48" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="308" y="48" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="65" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  customer_id</text><text x="308" y="65" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="82" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  driver_id</text><text x="308" y="82" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) NULL</text>
+        <text x="12" y="99" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    pickup_address / lat / lng</text><text x="308" y="99" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar / float</text>
+        <text x="12" y="116" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    dropoff_address / lat / lng</text><text x="308" y="116" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar / float</text>
+        <text x="12" y="133" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    vehicle_type</text><text x="308" y="133" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="150" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    distance_km / duration_min</text><text x="308" y="150" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="167" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    estimated_price / discount</text><text x="308" y="167" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="184" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    final_price</text><text x="308" y="184" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="201" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    status</text><text x="308" y="201" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="218" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  promo_code</text><text x="308" y="218" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="235" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    payment_method</text><text x="308" y="235" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="252" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    verification_otp</text><text x="308" y="252" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(16)</text>
+        <text x="12" y="269" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">UQ</tspan>  share_token</text><text x="308" y="269" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="286" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    scheduled_at / arrived_at</text><text x="308" y="286" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">timestamptz</text>
+        <text x="12" y="303" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    handover_requested</text><text x="308" y="303" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
+        <text x="12" y="320" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    handover_reason</text><text x="308" y="320" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
+        <text x="12" y="337" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    assignment_score / reason</text><text x="308" y="337" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">float / varchar</text>
+        <text x="12" y="354" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    cancel_reason</text><text x="308" y="354" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
+        <text x="12" y="371" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    current_lat / current_lng</text><text x="308" y="371" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="388" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    customer_lat / customer_lng</text><text x="308" y="388" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
       </g>
 
-      <!-- 9. restaurants (Row 2, Col 4) -->
-      <g transform="translate(1040,388)">
-        <rect width="280" height="252" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
-        <rect width="280" height="30" rx="4" fill="#f1f5f9"/>
-        <line x1="0" y1="30" x2="280" y2="30" stroke="#cbd5e1" stroke-width="1"/>
-        <text x="12" y="20" fill="#0f172a" font-size="12" font-weight="700">restaurants</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="268" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="70" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  owner_id</text><text x="268" y="70" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="90" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    name</text><text x="268" y="90" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(180)</text>
-        <text x="12" y="110" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    address</text><text x="268" y="110" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
-        <text x="12" y="130" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    latitude</text><text x="268" y="130" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="150" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    longitude</text><text x="268" y="150" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="170" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    category</text><text x="268" y="170" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="190" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    open_time</text><text x="268" y="190" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(16)</text>
-        <text x="12" y="210" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    close_time</text><text x="268" y="210" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(16)</text>
-        <text x="12" y="230" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    is_open</text><text x="268" y="230" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
-        <text x="12" y="248" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    rating</text><text x="268" y="248" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+      <!-- 9. user_accounts (Center Root) -->
+      <g transform="translate(756,400)">
+        <rect width="300" height="212" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+        <rect width="300" height="32" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="32" x2="300" y2="32" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="21" fill="#000000" font-size="14" font-weight="700">user_accounts</text>
+        <text x="12" y="52" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="288" y="52" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="72" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">UQ</tspan>  email</text><text x="288" y="72" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
+        <text x="12" y="92" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">UQ</tspan>  phone</text><text x="288" y="92" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32) NULL</text>
+        <text x="12" y="112" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    full_name</text><text x="288" y="112" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
+        <text x="12" y="132" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    password_hash</text><text x="288" y="132" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
+        <text x="12" y="152" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    role</text><text x="288" y="152" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="172" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    is_active</text><text x="288" y="172" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
+        <text x="12" y="192" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">UQ</tspan>  firebase_uid</text><text x="288" y="192" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(128)</text>
       </g>
 
-      <!-- 10. menu_items (Row 2, Col 5) -->
-      <g transform="translate(1360,388)">
-        <rect width="280" height="212" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
-        <rect width="280" height="30" rx="4" fill="#f1f5f9"/>
-        <line x1="0" y1="30" x2="280" y2="30" stroke="#cbd5e1" stroke-width="1"/>
-        <text x="12" y="20" fill="#0f172a" font-size="12" font-weight="700">menu_items</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="268" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="70" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  restaurant_id</text><text x="268" y="70" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="90" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    name</text><text x="268" y="90" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(180)</text>
-        <text x="12" y="110" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    description</text><text x="268" y="110" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">text</text>
-        <text x="12" y="130" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    price</text><text x="268" y="130" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="150" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    category</text><text x="268" y="150" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="170" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    image_url</text><text x="268" y="170" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(500)</text>
-        <text x="12" y="190" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    is_available</text><text x="268" y="190" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
+      <!-- 10. restaurants -->
+      <g transform="translate(1136,400)">
+        <rect width="288" height="286" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+        <rect width="288" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="288" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">restaurants</text>
+        <text x="12" y="50" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="276" y="50" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="70" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  owner_id</text><text x="276" y="70" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="90" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    name</text><text x="276" y="90" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(180)</text>
+        <text x="12" y="110" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    address</text><text x="276" y="110" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
+        <text x="12" y="130" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    latitude / longitude</text><text x="276" y="130" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="150" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    category</text><text x="276" y="150" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="170" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    open_time / close_time</text><text x="276" y="170" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(16)</text>
+        <text x="12" y="190" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    is_open</text><text x="276" y="190" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
+        <text x="12" y="210" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    banner_url</text><text x="276" y="210" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(500)</text>
+        <text x="12" y="230" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    rating</text><text x="276" y="230" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
       </g>
 
-      <!-- 11. payment_transactions (Row 3, Col 1) -->
-      <g transform="translate(40,800)">
-        <rect width="300" height="236" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
-        <rect width="300" height="30" rx="4" fill="#f1f5f9"/>
-        <line x1="0" y1="30" x2="300" y2="30" stroke="#cbd5e1" stroke-width="1"/>
-        <text x="12" y="20" fill="#0f172a" font-size="12" font-weight="700">payment_transactions</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="288" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="70" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  user_id</text><text x="288" y="70" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="90" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    reference_id</text><text x="288" y="90" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="110" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    reference_type</text><text x="288" y="110" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="130" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    transaction_type</text><text x="288" y="130" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="150" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    payment_method</text><text x="288" y="150" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="170" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    amount</text><text x="288" y="170" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="190" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    status</text><text x="288" y="190" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="210" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    description</text><text x="288" y="210" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
+      <!-- 11. menu_items -->
+      <g transform="translate(1512,400)">
+        <rect width="288" height="218" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+        <rect width="288" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="288" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">menu_items</text>
+        <text x="12" y="50" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="276" y="50" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="70" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  restaurant_id</text><text x="276" y="70" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="90" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    name</text><text x="276" y="90" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(180)</text>
+        <text x="12" y="110" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    description</text><text x="276" y="110" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">text</text>
+        <text x="12" y="130" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    price</text><text x="276" y="130" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="150" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    category</text><text x="276" y="150" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="170" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    image_url</text><text x="276" y="170" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(500)</text>
+        <text x="12" y="190" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    is_available</text><text x="276" y="190" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
       </g>
 
-      <!-- 12. reviews (Row 3, Col 2) -->
-      <g transform="translate(380,800)">
-        <rect width="280" height="216" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
-        <rect width="280" height="30" rx="4" fill="#f1f5f9"/>
-        <line x1="0" y1="30" x2="280" y2="30" stroke="#cbd5e1" stroke-width="1"/>
-        <text x="12" y="20" fill="#0f172a" font-size="12" font-weight="700">reviews</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="268" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="70" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  reviewer_id</text><text x="268" y="70" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="90" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    target_id</text><text x="268" y="90" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="110" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    target_type</text><text x="268" y="110" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="130" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    reference_id</text><text x="268" y="130" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="150" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    stars</text><text x="268" y="150" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">integer (1..5)</text>
-        <text x="12" y="170" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    comment</text><text x="268" y="170" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">text</text>
-        <text x="12" y="190" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    image_url</text><text x="268" y="190" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(512)</text>
+      <!-- ==================== ROW 3 ENTITIES ==================== -->
+      <!-- 12. payment_transactions -->
+      <g transform="translate(40,932)">
+        <rect width="310" height="240" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+        <rect width="310" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="310" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">payment_transactions</text>
+        <text x="12" y="50" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="298" y="50" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="70" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  user_id</text><text x="298" y="70" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="90" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    reference_id</text><text x="298" y="90" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="110" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    reference_type</text><text x="298" y="110" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="130" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    transaction_type</text><text x="298" y="130" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="150" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    payment_method</text><text x="298" y="150" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="170" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    amount</text><text x="298" y="170" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="190" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    status</text><text x="298" y="190" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="210" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    description</text><text x="298" y="210" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
       </g>
 
-      <!-- 13. notifications (Row 3, Col 3) -->
-      <g transform="translate(700,800)">
-        <rect width="280" height="196" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
-        <rect width="280" height="30" rx="4" fill="#f1f5f9"/>
-        <line x1="0" y1="30" x2="280" y2="30" stroke="#cbd5e1" stroke-width="1"/>
-        <text x="12" y="20" fill="#0f172a" font-size="12" font-weight="700">notifications</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="268" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="70" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  recipient_id</text><text x="268" y="70" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="90" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    title</text><text x="268" y="90" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(160)</text>
-        <text x="12" y="110" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    body</text><text x="268" y="110" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">text</text>
-        <text x="12" y="130" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    channel</text><text x="268" y="130" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="150" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    event_topic</text><text x="268" y="150" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="170" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    is_read</text><text x="268" y="170" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
+      <!-- 13. reviews -->
+      <g transform="translate(390,932)">
+        <rect width="290" height="220" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+        <rect width="290" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="290" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">reviews</text>
+        <text x="12" y="50" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="278" y="50" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="70" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  reviewer_id</text><text x="278" y="70" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="90" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    target_id</text><text x="278" y="90" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="110" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    target_type</text><text x="278" y="110" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="130" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    reference_id</text><text x="278" y="130" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="150" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    stars</text><text x="278" y="150" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">integer (1..5)</text>
+        <text x="12" y="170" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    comment</text><text x="278" y="170" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">text</text>
+        <text x="12" y="190" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    image_url</text><text x="278" y="190" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(512)</text>
       </g>
 
-      <!-- 14. food_orders (Row 3, Col 4-5) -->
-      <g transform="translate(1040,772)">
-        <rect width="320" height="296" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
-        <rect width="320" height="30" rx="4" fill="#f1f5f9"/>
-        <line x1="0" y1="30" x2="320" y2="30" stroke="#cbd5e1" stroke-width="1"/>
-        <text x="12" y="20" fill="#0f172a" font-size="12" font-weight="700">food_orders</text>
-        <text x="12" y="50" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#b91c1c">PK</tspan>  id</text><text x="308" y="50" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="68" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  customer_id</text><text x="308" y="68" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="86" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  restaurant_id</text><text x="308" y="86" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
-        <text x="12" y="104" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  driver_id</text><text x="308" y="104" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) NULL</text>
-        <text x="12" y="122" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    items_json</text><text x="308" y="122" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">text</text>
-        <text x="12" y="140" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    subtotal</text><text x="308" y="140" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="158" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    delivery_fee</text><text x="308" y="158" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="176" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    discount_amount</text><text x="308" y="176" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="194" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    total_amount</text><text x="308" y="194" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="212" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    delivery_address</text><text x="308" y="212" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
-        <text x="12" y="230" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    delivery_lat / lng</text><text x="308" y="230" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
-        <text x="12" y="248" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    status</text><text x="308" y="248" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="266" fill="#334155" font-size="10.5" font-family="'IBM Plex Mono', monospace">    payment_method</text><text x="308" y="266" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
-        <text x="12" y="284" fill="#0f172a" font-size="10.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#1d4ed8">FK</tspan>  promo_code</text><text x="308" y="284" fill="#64748b" font-size="9.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+      <!-- 14. notifications -->
+      <g transform="translate(740,932)">
+        <rect width="316" height="200" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+        <rect width="316" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="316" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">notifications</text>
+        <text x="12" y="50" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="304" y="50" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="70" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  recipient_id</text><text x="304" y="70" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="90" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    title</text><text x="304" y="90" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(160)</text>
+        <text x="12" y="110" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    body</text><text x="304" y="110" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">text</text>
+        <text x="12" y="130" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    channel</text><text x="304" y="130" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="150" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    event_topic</text><text x="304" y="150" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="170" fill="#000000" font-size="11.5" font-family="'IBM Plex Mono', monospace">    is_read</text><text x="304" y="170" fill="#000000" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="end">boolean</text>
       </g>
+
+      <!-- 15. food_orders -->
+      <g transform="translate(1136,856)">
+        <rect width="420" height="366" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+        <rect width="420" height="30" rx="4" fill="#eaeaea"/>
+        <line x1="0" y1="30" x2="420" y2="30" stroke="#555555" stroke-width="1"/>
+        <text x="12" y="20" fill="#000000" font-size="13.5" font-weight="700">food_orders</text>
+        <text x="12" y="48" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">PK</tspan>  id</text><text x="408" y="48" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="66" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  customer_id</text><text x="408" y="66" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="84" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  restaurant_id</text><text x="408" y="84" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="102" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  driver_id</text><text x="408" y="102" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64) NULL</text>
+        <text x="12" y="120" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    items_json</text><text x="408" y="120" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">text (JSON)</text>
+        <text x="12" y="138" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    subtotal / delivery_fee</text><text x="408" y="138" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="156" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    discount_amount</text><text x="408" y="156" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="174" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    total_amount</text><text x="408" y="174" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="192" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    delivery_address</text><text x="408" y="192" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
+        <text x="12" y="210" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    delivery_lat / delivery_lng</text><text x="408" y="210" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="228" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    status</text><text x="408" y="228" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="246" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    payment_method</text><text x="408" y="246" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(32)</text>
+        <text x="12" y="264" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    cancel_reason</text><text x="408" y="264" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
+        <text x="12" y="282" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace"><tspan font-weight="700" fill="#000000">FK</tspan>  promo_code</text><text x="408" y="282" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(64)</text>
+        <text x="12" y="300" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    assignment_score</text><text x="408" y="300" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">float</text>
+        <text x="12" y="318" fill="#000000" font-size="11" font-family="'IBM Plex Mono', monospace">    assignment_reason</text><text x="408" y="318" fill="#000000" font-size="10" font-family="'IBM Plex Mono', monospace" text-anchor="end">varchar(255)</text>
+      </g>
+
     </svg>
   </div>
 </body>

@@ -23,7 +23,7 @@ function Show-Menu {
     Write-Host "  [1] Khoi chay toan bo he thong bang Docker Compose (Khuyen Dung)" -ForegroundColor White
     Write-Host "      - 9 Microservices + PostgreSQL + Redis + Kafka KRaft + Web Admin" -ForegroundColor DarkGray
     Write-Host ""
-    Write-Host "  [2] Chay Bo Kiem thu OOP & Kien truc Toan dien (31 Tests)" -ForegroundColor White
+    Write-Host "  [2] Chay Bo Kiem thu OOP & Kien truc Toan dien (49 Tests)" -ForegroundColor White
     Write-Host "      - Python 3.11/3.14 Unit Tests, State Machines, Factories, Adapters" -ForegroundColor DarkGray
     Write-Host ""
     Write-Host "  [3] Khoi chay Moi truong Phat trien Frontend (Web Admin - Vite)" -ForegroundColor White
@@ -82,12 +82,12 @@ do {
         }
         "2" {
             Show-Banner
-            Write-Host "  Dang thuc thi Bo Kiem thu OOP & Kien truc SOA (31 Tests)..." -ForegroundColor Cyan
+            Write-Host "  Dang thuc thi Bo Kiem thu OOP & Kien truc SOA (49 Tests)..." -ForegroundColor Cyan
             Write-Host ""
-            python tests/test_oop_core.py -v
+            python -m pytest tests -v
             Write-Host ""
             if ($LASTEXITCODE -eq 0) {
-                Write-Host "  + TOAN BO 31/31 TESTS DA DAT (100% PASS)!" -ForegroundColor Green
+                Write-Host "  + TOAN BO 49/49 TESTS DA DAT (100% PASS)!" -ForegroundColor Green
             } else {
                 Write-Host "  ! Co loi xay ra trong qua trinh kiem thu." -ForegroundColor Red
             }

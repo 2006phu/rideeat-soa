@@ -39,7 +39,7 @@
 
 ```text
 rideeat-soa/
-├── docker-compose.yml              # Điều phối 15 containers (Postgres, Redis, Kafka, 9 Services, Gateway, UI, Prometheus, Grafana)
+├── docker-compose.yml              # Điều phối 17 containers (Postgres, Redis, Kafka, 9 Services, Gateway, UI, Prometheus, Grafana, Ngrok/Cloudflared)
 ├── .env.example                    # File mẫu cấu hình biến môi trường
 ├── config/
 │   └── firebase/
@@ -68,11 +68,12 @@ rideeat-soa/
 │   ├── rating-service/             # Port 8007
 │   ├── promo-service/              # Port 8008
 │   └── notification-service/       # Port 8009
-├── tests/                          # Bộ kiểm thử tự động toàn diện (31 tests)
-│   ├── test_oop_core.py            # Test Runner tổng hợp
+├── tests/                          # Bộ kiểm thử tự động toàn diện (49 tests)
+│   ├── test_oop_core.py            # Kiểm thử OOP Core & tổng hợp toàn bộ 49 tests
 │   ├── test_auth_service.py        # Kiểm thử Xác thực & Phân quyền RBAC
 │   ├── test_domain_services.py     # Kiểm thử Nghiệp vụ lõi Ride, Food, Map
-│   └── test_integration_services.py # Kiểm thử Tích hợp Payment, Promo, Rating, Notification
+│   ├── test_integration_services.py # Kiểm thử Tích hợp Payment, Promo, Rating, Notification
+│   └── test_admin_management.py    # Kiểm thử Quản trị Admin, Stats UTC+7 & RBAC endpoint
 └── web-admin/                      # Giao diện Super-App React 18 + Vite (:3000)
 ```
 
@@ -95,7 +96,7 @@ chmod +x ./scripts/setup-wizard.sh
 
 Menu Wizard sẽ hướng dẫn bạn từng bước:
 1. `[1]` Khởi chạy toàn bộ hệ thống bằng Docker Compose (9 services + Postgres + Redis + Kafka + Web Admin).
-2. `[2]` Chạy toàn bộ 31 bài kiểm thử tự động (OOP Core & Domain Architecture).
+2. `[2]` Chạy toàn bộ 49 bài kiểm thử tự động (OOP Core, Domain & Admin RBAC).
 3. `[3]` Khởi chạy môi trường phát triển Frontend Web Admin (React Vite).
 4. `[4]` Mở ứng dụng Live trên GitHub Pages.
 5. `[5]` Kiểm tra cú pháp Docker Compose & Postman Collection.
@@ -130,9 +131,10 @@ Menu Wizard sẽ hướng dẫn bạn từng bước:
 ### 1. Bộ Kiểm Thử Kiến Trúc OOP & Nghiệp Vụ (Python)
 Chạy bộ kiểm thử tự động bao quát toàn bộ 9 microservices:
 ```bash
-python tests/test_oop_core.py -v
+python -m pytest tests -v
+# hoặc: python tests/test_oop_core.py -v
 ```
-*Kết quả: **31/31 tests PASS (100%)** trong ~2.1 giây.*
+*Kết quả: **49/49 tests PASS (100%)** trên cả 5 file kiểm thử.*
 
 ### 2. Kiểm Thử API Bằng Postman Newman CLI
 Bộ sưu tập API chuẩn Postman v2.1 tích hợp kiểm tra mã trạng thái HTTP, hợp đồng dữ liệu JSON và lưu trữ JWT token tự động:
@@ -145,13 +147,14 @@ npx newman run postman/rideeat-collection.json
 ## 🌐 Triển Khai Trực Tuyến & CI/CD Pipeline
 
 Hệ thống được cấu hình **GitHub Actions Workflow** tự động chạy kiểm thử và triển khai mỗi khi có commit lên nhánh `main`:
-- 🧪 **Job 1 (Backend OOP Tests):** Chạy linting và 31 unit tests trên Python 3.11.
+- 🧪 **Job 1 (Backend OOP Tests):** Chạy linting (`flake8`) và toàn bộ 49 unit/integration tests trên Python 3.11.
 - ⚛️ **Job 2 (Web Admin Build):** Đóng gói mã nguồn React 18 / Vite thành production bundle.
 - 🐳 **Job 3 (Docker & Postman Verification):** Xác thực cú pháp `docker-compose.yml` và schema `postman/rideeat-collection.json`.
 - 🚀 **Job 4 (GitHub Pages Deployment):** Tự động deploy web tĩnh lên [https://2006phu.github.io/rideeat-soa/](https://2006phu.github.io/rideeat-soa/).
 
 ---
 
-## 📖 Tài Liệu Kiến Trúc Chi Tiết
-Xem phân tích chuyên sâu về kiến trúc và các mẫu thiết kế OOP tại:  
-👉 [docs/OOP_SOA_ARCHITECTURE.md](./docs/OOP_SOA_ARCHITECTURE.md)
+## 📖 Tài Liệu Kiến Trúc & Bộ Lược Đồ Chi Tiết
+Xem phân tích chuyên sâu về kiến trúc, OOP và giải thích đầy đủ 12 lược đồ (Use Case, ERD, Architecture, Service Communication, Sequence, State Machine, Class Diagram):  
+👉 [docs/OOP_SOA_ARCHITECTURE.md](./docs/OOP_SOA_ARCHITECTURE.md)  
+👉 [docs/GIAI_THICH_CHI_TIET_SO_DO.md](./docs/GIAI_THICH_CHI_TIET_SO_DO.md)

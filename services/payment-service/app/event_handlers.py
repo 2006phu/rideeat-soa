@@ -120,6 +120,8 @@ class OrderCompletedPaymentHandler(BasePaymentEventHandler):
         async with self._session_factory() as session:
             tx_repo = PaymentTransactionRepository(session)
             existing = await tx_repo.get_by_reference(order_id, ReferenceType.FOOD_ORDER.value)
+            if existing is None:
+                existing = await tx_repo.get_by_reference(order_id, "food")
             if existing is not None and existing.status == TransactionStatus.SUCCESS.value:
                 logger.info(f"[OrderCompletedPaymentHandler] Payment already settled for order={order_id}")
                 return

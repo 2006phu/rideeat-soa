@@ -15,8 +15,9 @@ Tài liệu này giải thích rõ ý nghĩa từng mục trong **Phiếu Chấm
   3. **Thiết kế CSDL (ERD)** thể hiện đúng các thực thể, khóa chính/ngoại, kiểu quan hệ (1-1, 1-n, n-n) và đặc biệt phải **nhất quán với kiến trúc Microservices** (phân tách schema/CSDL theo từng miền nghiệp vụ thay vì gộp chung một cục không ranh giới).
 - **Minh chứng của RideEat SOA:**
   - Use Case tổng quát & chi tiết: `docs/diagrams/usecase-overview.png` (`.html`), `docs/diagrams/usecase-detail.png` (`.html`).
-  - Thiết kế ERD truyền thống & ERD tách theo SOA (Database-per-Service): `docs/diagrams/erd-regular.png`, `docs/diagrams/erd-soa.png`, mã nguồn sơ đồ tại `docs/diagrams/source-plantuml-mermaid-dbml.md`.
-  - Kiến trúc luồng nghiệp vụ tổng thể: `docs/diagrams/rideeat-workflow.html`, tài liệu phân tích chi tiết `docs/ke_hoach_chi_tiet_soa.md`.
+  - Thiết kế ERD truyền thống & ERD tách theo SOA (Database-per-Service — 15 bảng SQL + Redis 7): `docs/diagrams/erd-regular.png`, `docs/diagrams/erd-soa.png`, mã nguồn sơ đồ tại `docs/diagrams/source-plantuml-mermaid-dbml.md`.
+  - Bộ sơ đồ Kiến trúc, Giao tiếp 9 Microservices, Sequence (3 luồng), State Machine (4 FSM), Class Diagram Backend OOP & Workflow: `docs/diagrams/rideeat-architecture.png`, `service-communication.png`, `sequence-*.png`, `state-machines.png`, `class-diagram-backend.png`, `rideeat-workflow.png`.
+  - Tài liệu giải thích chi tiết từng lược đồ & đối chiếu mã nguồn: `docs/GIAI_THICH_CHI_TIET_SO_DO.md`.
 
 ---
 
@@ -72,7 +73,7 @@ Tài liệu này giải thích rõ ý nghĩa từng mục trong **Phiếu Chấm
   - **Cache / Geo-Spatial tốc độ cao (Redis)**: `services/common/cache/redis_client.py` (`RedisManager` + `haversine_km`).
   - **Tích hợp dịch vụ bên ngoài (Adapter / Strategy Pattern + Fallback)**:
     - Bản đồ & định tuyến: **Nominatim** & **OSRM** trong `services/map-service/app/adapters.py` (kèm fallback Haversine/landmark nếu API công cộng lỗi).
-    - Thanh toán: **VNPay Sandbox** trong `services/payment-service/app/payment_strategy.py` (`VNPayPaymentStrategy`).
+    - Thanh toán: **VNPay Sandbox** trong `services/payment-service/app/payment_strategy.py` (`VNPayPaymentAdapter`) và `services/payment-service/app/service.py` (HMAC-SHA512 IPN).
     - Xác thực & Media & AI: **Firebase Auth** (`services/common/security/firebase_auth.py`), **Cloudinary** (upload ảnh phía frontend `web-admin`), và **AI Recommender** (`services/food-service/app/ai_recommender.py`).
   - **Xử lý lỗi chuẩn hóa (OOP Exception Hierarchy)**: `services/common/exceptions.py` với lớp gốc `DomainException` và các lớp con `EntityNotFoundException` (404), `InvalidStateTransitionException` (409), `BusinessRuleViolationException` (422), `InsufficientBalanceException` (422), `ForbiddenAccessException` (403), `UnauthorizedAccessException` (401), `ExternalServiceException`.
 
@@ -87,7 +88,7 @@ Tài liệu này giải thích rõ ý nghĩa từng mục trong **Phiếu Chấm
   3. **Phân quyền (Authorization - RBAC)**: Phân rõ quyền theo vai trò (`customer`, `driver`, `restaurant`, `admin`) và chặn truy cập trái phép (`401` / `403`).
   4. **Bảo vệ API**: Rate limiting / chống spam / bảo vệ endpoint nhạy cảm.
 - **Minh chứng của RideEat SOA:**
-  - **Cô lập dữ liệu (Logical Database-per-Service)**: `monitoring/init-db.sql` khởi tạo 9 PostgreSQL schema tách biệt hoàn toàn (`auth_schema`, `user_schema`, `ride_schema`, `food_schema`, `map_schema`, `payment_schema`, `rating_schema`, `promo_schema`, `notification_schema`). Dữ liệu chia sẻ giữa các service chỉ qua REST DTO hoặc Kafka Event.
+  - **Cô lập dữ liệu (Logical Database-per-Service)**: `monitoring/init-db.sql` khởi tạo 9 PostgreSQL schema tách biệt hoàn toàn (`auth_schema`, `user_schema`, `ride_schema`, `food_schema`, `map_schema`, `payment_schema`, `rating_schema`, `promo_schema`, `notification_schema` — trong đó 8 schema lưu 15 bảng SQL, còn `map_schema` làm placeholder vì `map-service` lưu tọa độ thời gian thực trên Redis Geo). Dữ liệu chia sẻ giữa các service chỉ qua REST DTO hoặc Kafka Event.
   - **Xác thực & RBAC**: `services/common/security/firebase_auth.py` xác thực JWT + Firebase Admin SDK, định nghĩa `UserRole` (`customer`, `driver`, `restaurant`, `admin`), guard `RequireRole(...)`, đồng thời kiểm tra **phân quyền theo phương tiện** (`normalize_vehicle_category`: xe máy vs ô tô 4/7 chỗ).
   - **Bảo vệ tại API Gateway**: `nginx/nginx.conf` cấu hình `limit_req_zone` chống DDoS/brute-force (`auth_limit`: `10r/s` cho `/api/auth`, `api_limit`: `50r/s` cho các API nghiệp vụ) và không mở thẳng port nội bộ ra Internet khi chạy qua Cloudflare Tunnel.
 
@@ -139,14 +140,15 @@ Tài liệu này giải thích rõ ý nghĩa từng mục trong **Phiếu Chấm
   2. Code tổ chức phân tầng rõ ràng (routes -> service/domain -> repository -> model/schema), dùng chung code nền (`services/common`) thay vì copy-paste lộn xộn.
   3. Có CI/CD hoặc quy trình kiểm tra tự động càng tốt.
 - **Minh chứng của RideEat SOA:**
-  - **Unit & Integration Tests (`tests/`):**
-    - `tests/test_oop_core.py`: Kiểm tra cây kế thừa Exception, Auth guard, Redis, Kafka bus, Pricing/Promo Strategy, cấu trúc OOP của đủ 9 service.
+  - **Unit & Integration Tests (`tests/` — 49 tests):**
+    - `tests/test_oop_core.py`: Kiểm tra cây kế thừa Exception, Auth guard, Redis, Kafka bus, Pricing/Promo Strategy, Telemetry Prometheus labels, cấu trúc OOP của đủ 9 service.
     - `tests/test_auth_service.py`: Hash password, JWT lifecycle, Refresh token, Google OAuth guard, từ chối token giả/hết hạn.
     - `tests/test_domain_services.py`: State Machine của Ride & Food Order, Strategy tính giá/surge, Haversine, quy tắc hủy đơn và chuẩn hóa loại xe.
-    - `tests/test_integration_services.py`: Payment Strategy/VNPay, bất biến số dư ví, Voucher/Loyalty, Rating invariants, Notification dispatcher.
+    - `tests/test_integration_services.py`: Payment Strategy/VNPay, bất biến số dư ví, idempotency `food_order` qua Kafka, Voucher/Loyalty, Rating invariants, Notification dispatcher.
+    - `tests/test_admin_management.py`: Thống kê Admin UTC+7 cho Ride & Food (`completed`), vòng đời Voucher Admin và bảo vệ RBAC cho các endpoint quản trị.
   - **API E2E Automated Testing (Postman + Newman):** `postman/rideeat-collection.json` + `postman/environment.domain.json` quét 37 requests / 39 assertions qua đủ 9 microservices trên AWS thật (`0` lỗi).
   - **Frontend Smoke Verification:** `web-admin/verify-build.js`, `web-admin/verify-live-site.js`.
-  - **CI/CD Pipeline:** `.github/workflows/main.yml` tự động lint (`flake8`), chạy `test_oop_core.py`, build React (`npm run build`), và kiểm tra cú pháp `docker compose config` & Postman collection.
+  - **CI/CD Pipeline:** `.github/workflows/main.yml` tự động lint (`flake8`), chạy toàn bộ 49 tests qua `python -m pytest tests -v`, build React (`npm run build`), và kiểm tra cú pháp `docker compose config` & Postman collection.
 
 ---
 
@@ -155,7 +157,26 @@ Tài liệu này giải thích rõ ý nghĩa từng mục trong **Phiếu Chấm
 
 - **Giảng viên chấm gì?**
   1. Hệ thống demo mượt, không lúng túng, chứng minh được sự phối hợp giữa nhiều vai trò và nhìn thấy metrics nhảy thật trên Grafana.
-  2. Nhóm hiểu rõ **code do mình làm**: giải thích được luồng dữ liệu, tại sao chọn Kafka/Redis/Nginx/Cloudflare/Schema riêng, và biết hệ thống hiện tại giới hạn ở đâu nếu mở rộng lớn hơn (ví dụ 10.000 người dùng).
+  2. Nhóm hiểu rõ **code do mình làm**: giải thích được **thiết kế**, **kiến trúc** và **kỹ thuật triển khai** dưới góc độ kỹ sư hệ thống chứ không chỉ đọc lại slide.
+
+- **Cách giải thích chi tiết 3 trụ cột khi hội đồng hỏi:**
+  1. **Giải thích Thiết kế (Design & OOP):**
+     - **Phân tách CSDL theo miền (Database-per-Service)**: Giải thích lý do tách 9 schema độc lập (`auth_schema`..`notification_schema` trong `monitoring/init-db.sql`) thay vì `JOIN` chéo bảng — giúp từng service độc lập nâng cấp schema, tránh khóa bảng chéo nhau và dễ tách sang DB riêng khi scale.
+     - **OOP & Design Patterns thực chiến**:
+       - *Strategy + Factory Pattern*: Dùng để tính giá cước đa loại xe (`motorbike`, `car4`, `car7`, `luxury`) + giờ cao điểm (`pricing_strategy.py`), xử lý nhiều cổng thanh toán (`Wallet`, `Cash`, `VNPay` trong `payment_strategy.py`), và tính mã giảm giá (`promo-service`).
+       - *Adapter Pattern*: Bọc API bên ngoài (`Nominatim`, `OSRM` trong `map-service/app/adapters.py`) để khi dịch vụ công cộng chậm/lỗi có thể fallback sang Haversine mà không ảnh hưởng lõi nghiệp vụ.
+       - *State Machine & Domain Invariants*: Chặn chuyển trạng thái sai (`InvalidStateTransitionException`), giữ bất biến số dư ví, chặn tài xế ô tô nhận đơn đồ ăn/xe máy (`403`).
+  2. **Giải thích Kiến trúc (Architecture & Communication):**
+     - **Mô hình giao tiếp lai (Hybrid Sync + Async)**:
+       - *Đồng bộ (HTTP/REST nội bộ)* qua `InterServiceHttpClient` (`X-Correlation-ID`) cho các tác vụ cần kết quả ngay: tính tuyến đường (`map-service`), áp voucher (`promo-service`), trừ ví/tạo URL VNPay (`payment-service`).
+       - *Bất đồng bộ (Event-Driven)* qua **Apache Kafka** (`ride.created`, `ride.accepted`, `ride.completed`, `order.created`, `payment.success`...) để `notification-service` tự đẩy thông báo mà không làm chậm luồng chính.
+       - *Real-time & Cache*: **Redis** lưu vị trí GPS tài xế (tính Haversine nhanh) & OTP đặt lại mật khẩu; **WebSocket** qua Nginx đẩy tọa độ 2 chiều và trạng thái đơn tức thì.
+     - **Mở rộng lên 10.000 người dùng cùng lúc**: Chỉ rõ điểm nghẽn hiện tại là 17 container chạy trên 1 node EC2, và phương án nâng cấp lên **Amazon ECS** (scale ngang stateless services sau ALB), **Amazon RDS** (Read Replica + PgBouncer), **Amazon ElastiCache**, và **Amazon MSK** (tăng partition Kafka).
+  3. **Giải thích Kỹ thuật triển khai (Deployment, Security & Observability):**
+     - **API Gateway (`nginx/nginx.conf`)**: Là điểm vào duy nhất (`:8080`), định tuyến `/api/*` và `/ws/*`, bật `limit_req_zone` chống spam (`10r/s` cho Auth, `50r/s` cho API) và dùng Docker DNS `resolver 127.0.0.11 valid=5s` để tránh lỗi `502 Bad Gateway` khi rebuild container.
+     - **Đóng gói & Public Internet an toàn**: Dùng `docker-compose.yml` + `docker-compose.domain.yml` trên AWS EC2 kết nối **Cloudflare Tunnel (`cloudflared`)** ra HTTPS `rideeat.lephuu.id.vn` và `grafana.lephuu.id.vn` mà không cần mở trực tiếp các port nội bộ ra ngoài Internet.
+     - **Giám sát & Kiểm thử tự động**: Cả 9 service dùng `ObservabilityManager` expose `/metrics` cho **Prometheus** scrape mỗi 10s và hiển thị trên **Grafana**; kiểm thử bằng 4 bộ unit/integration test Python, **Postman/Newman** (37 requests / 39 assertions), và CI/CD GitHub Actions (`.github/workflows/main.yml`).
+
 - **Minh chứng & công cụ chuẩn bị sẵn của nhóm:**
   - Kịch bản phân vai, timeline 20 phút, phương án rút gọn 10 phút, backup plan và bộ câu hỏi phản biện Q&A (kèm phần mở rộng 10.000 request với Amazon ECS/RDS/MSK/ElastiCache) đã được soạn sẵn tại `docs/DEMO_PRESENTATION_PLAN.md`.
 

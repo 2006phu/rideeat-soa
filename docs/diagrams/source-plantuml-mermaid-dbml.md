@@ -1,6 +1,6 @@
-# Mã nguồn Sơ đồ UML Use Case & ERD (PlantUML / Mermaid / DBML)
+# Mã nguồn Sơ đồ UML Use Case & ERD (PlantUML / DBML)
 
-Tài liệu này đi kèm với 4 bản đồ họa SVG/HTML chuẩn học thuật tại `docs/diagrams/`:
+Tài liệu này đồng bộ 100% với mã nguồn thực tế (`services/*/app/models.py`, `routes.py`) và đi kèm bộ sơ đồ SVG/HTML chuẩn học thuật tại `docs/diagrams/`:
 - [usecase-overview.html](file:///d:/University/SOA/Dự%20án%20cuối%20kỳ%20SOA/rideeat-soa/docs/diagrams/usecase-overview.html)
 - [usecase-detail.html](file:///d:/University/SOA/Dự%20án%20cuối%20kỳ%20SOA/rideeat-soa/docs/diagrams/usecase-detail.html)
 - [erd-soa.html](file:///d:/University/SOA/Dự%20án%20cuối%20kỳ%20SOA/rideeat-soa/docs/diagrams/erd-soa.html)
@@ -15,60 +15,101 @@ Tài liệu này đi kèm với 4 bản đồ họa SVG/HTML chuẩn học thu�
 left to right direction
 skinparam packageStyle rectangle
 
-actor "Khách hàng\n(Customer)" as Customer
-actor "Tài xế đối tác\n(Driver)" as Driver
-actor "Chủ quán ăn\n(Merchant)" as Merchant
-actor "Quản trị viên\n(Admin)" as Admin
+actor "Người dùng\n<<abstract>>" as User
+actor "Khách hàng" as Customer
+actor "Tài xế đối tác" as Driver
+actor "Chủ quán ăn" as Merchant
+actor "Quản trị viên" as Admin
 
-actor "Firebase / Google OAuth" as Google <<Secondary>>
-actor "OSRM / OpenStreetMap" as OSM <<Secondary>>
-actor "VNPay / MoMo Gateway" as Gateway <<Secondary>>
+Customer -|> User
+Driver -|> User
+Merchant -|> User
+Admin -|> User
 
-rectangle "RideEat SOA Super-App" {
-  usecase "UC1. Đăng nhập & Xác thực RBAC" as UC1
-  usecase "UC2. Đặt xe & Theo dõi GPS" as UC2
-  usecase "UC3. Đặt đồ ăn & Giỏ hàng" as UC3
-  usecase "UC4. Quản lý Ví & Thanh toán" as UC4
-  usecase "UC5. Áp Voucher & Đổi điểm" as UC5
-  usecase "UC6. Nhận cuốc & Điều hướng GPS" as UC6
-  usecase "UC7. Quản lý Quán & Đơn Kanban" as UC7
-  usecase "UC8. Duyệt KYC & Giám sát SOA" as UC8
-  usecase "UC9. Đánh giá & Thông báo" as UC9
+actor "Google / Firebase Auth\n& Gmail SMTP" as Google <<Supporting>>
+actor "OSRM / Nominatim\n& WeatherAPI" as OSM <<Supporting>>
+actor "VNPay / MoMo Gateway" as Gateway <<Supporting>>
+actor "Google Gemini AI\n& Cloudinary" as AI <<Supporting>>
+actor "Kafka / WS / FCM\nNotification" as Notify <<Supporting>>
+
+rectangle "RideEat SOA Super-App (9 Microservices)" {
+  usecase "Đăng nhập hệ thống (JWT)" as UC_Login
+  usecase "Đăng nhập Google / Firebase" as UC_OAuth
+  usecase "Quên mật khẩu qua OTP Email" as UC_Forgot
+  usecase "Quản lý hồ sơ & sổ địa chỉ" as UC_Profile
+  usecase "Đăng ký tài khoản" as UC_Register
+
+  usecase "Đặt chuyến xe / Đặt lịch" as UC_Ride
+  usecase "Tính lộ trình & cước (OSRM + Surge)" as UC_Route
+  usecase "Đặt đồ ăn theo bán kính km" as UC_Food
+  usecase "Quản lý giỏ hàng (Redis)" as UC_Cart
+  usecase "Áp Voucher & Loyalty" as UC_Promo
+  usecase "Thanh toán & Đối soát (Ví/VNPay/VAT)" as UC_Pay
+  usecase "Quản lý ví (Nạp/Rút) & Đánh giá" as UC_WalletRate
+  usecase "Trợ lý AI hành trình & gợi ý món" as UC_AI
+  usecase "Theo dõi GPS 2 chiều & Chat" as UC_Track
+
+  usecase "Bật/tắt sẵn sàng & định vị Geo" as UC_Online
+  usecase "Nhận & thực hiện cuốc / giao đồ ăn\n(Auto-Dispatch · Reassign · Handover)" as UC_Exec
+  usecase "Đẩy thông báo đa kênh" as UC_Notify
+
+  usecase "Quản lý thực đơn & mở/đóng quán" as UC_Menu
+  usecase "Xác nhận & chế biến đơn đồ ăn" as UC_MerchantOrder
+
+  usecase "Duyệt KYC tài xế & Tài khoản" as UC_AdminUsers
+  usecase "Quản lý Voucher & Flash Sale" as UC_AdminPromo
+  usecase "Thống kê 7 ngày & Giám sát SOA" as UC_AdminStats
 }
 
-Customer --> UC1
-Customer --> UC2
-Customer --> UC3
-Customer --> UC4
+User -- UC_Login
+User -- UC_Profile
 
-Driver --> UC1
-Driver --> UC4
-Driver --> UC6
+Customer -- UC_Register
+Customer -- UC_Ride
+Customer -- UC_Food
+Customer -- UC_WalletRate
+Customer -- UC_AI
+Customer -- UC_Track
 
-Merchant --> UC1
-Merchant --> UC7
+Driver -- UC_Track
+Driver -- UC_Online
+Driver -- UC_Exec
 
-Admin --> UC8
+Merchant -- UC_Menu
+Merchant -- UC_MerchantOrder
 
-UC2 ..> UC4 : <<include>>
-UC3 ..> UC4 : <<include>>
-UC6 ..> UC9 : <<include>>
+Admin -- UC_AdminUsers
+Admin -- UC_AdminPromo
+Admin -- UC_AdminStats
 
-UC5 ..> UC2 : <<extend>>
-UC5 ..> UC3 : <<extend>>
-UC9 ..> UC2 : <<extend>>
-UC9 ..> UC3 : <<extend>>
+UC_OAuth ..> UC_Login : <<extend>>
+UC_Forgot ..> UC_Login : <<extend>>
 
-UC1 --> Google
-UC2 --> OSM
-UC6 --> OSM
-UC4 --> Gateway
+UC_Ride ..> UC_Route : <<include>>
+UC_Ride ..> UC_Pay : <<include>>
+UC_Food ..> UC_Cart : <<include>>
+UC_Food ..> UC_Pay : <<include>>
+UC_Promo ..> UC_Ride : <<extend>>
+UC_Promo ..> UC_Food : <<extend>>
+
+UC_Exec ..> UC_Track : <<include>>
+UC_Exec ..> UC_Notify : <<include>>
+UC_MerchantOrder ..> UC_Notify : <<include>>
+
+UC_OAuth -- Google
+UC_Forgot -- Google
+UC_Route -- OSM
+UC_Pay -- Gateway
+UC_AI -- AI
+UC_Notify -- Notify
 @enduml
 ```
 
 ---
 
-## 2. ERD Chuẩn Thường — Monolithic 3NF (DBML cho dbdiagram.io)
+## 2. ERD Chuẩn Thường — Mô hình Quan hệ Logic 15 Bảng (DBML cho dbdiagram.io)
+
+> Tất cả 15 bảng đều kế thừa `BaseORMModel` + `TimestampMixin` (`created_at`, `updated_at` kiểu `timestamptz`).
 
 ```dbml
 Table user_accounts {
@@ -80,126 +121,216 @@ Table user_accounts {
   role varchar(32) [not null]
   is_active boolean [not null]
   firebase_uid varchar(128) [unique]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table user_profiles {
   id varchar(64) [pk]
-  user_id varchar(64) [unique, ref: - user_accounts.id]
-  full_name varchar(255)
+  user_id varchar(64) [unique, not null, ref: - user_accounts.id]
+  full_name varchar(255) [not null]
   phone varchar(32)
   avatar_url varchar(500)
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table saved_addresses {
   id varchar(64) [pk]
   profile_id varchar(64) [ref: > user_profiles.id]
-  label varchar(64)
-  full_address varchar(500)
-  latitude float
-  longitude float
-  is_default boolean
+  user_id varchar(64) [not null, ref: > user_accounts.id]
+  label varchar(64) [not null]
+  full_address varchar(500) [not null]
+  latitude float [not null]
+  longitude float [not null]
+  is_default boolean [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table driver_profiles {
   id varchar(64) [pk]
-  user_id varchar(64) [unique, ref: - user_accounts.id]
-  vehicle_type varchar(32)
-  license_plate varchar(32)
-  status varchar(32)
-  is_online boolean
+  user_id varchar(64) [unique, not null, ref: - user_accounts.id]
+  vehicle_type varchar(32) [not null]
+  license_plate varchar(32) [not null]
+  license_image_url varchar(500)
+  status varchar(32) [not null]
+  rejection_reason varchar(500)
+  is_online boolean [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table wallets {
   id varchar(64) [pk]
-  user_id varchar(64) [unique, ref: - user_accounts.id]
+  user_id varchar(64) [unique, not null, ref: - user_accounts.id]
   balance float [not null]
-  currency varchar(16)
+  currency varchar(16) [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table loyalty_accounts {
   id varchar(64) [pk]
-  user_id varchar(64) [unique, ref: - user_accounts.id]
-  points int
-  tier varchar(32)
+  user_id varchar(64) [unique, not null, ref: - user_accounts.id]
+  points int [not null]
+  tier varchar(32) [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table vouchers {
   id varchar(64) [pk]
-  code varchar(32) [unique]
-  discount_type varchar(32)
-  discount_value float
-  min_order_value float
-  usage_limit int
-  used_count int
+  code varchar(32) [unique, not null]
+  title varchar(128) [not null]
+  discount_type varchar(32) [not null]
+  discount_value float [not null]
+  min_order_value float [not null]
+  max_discount float
+  usage_limit int [not null]
+  used_count int [not null]
+  is_active boolean [not null]
+  expires_at timestamptz
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table rides {
   id varchar(64) [pk]
-  customer_id varchar(64) [ref: > user_accounts.id]
+  customer_id varchar(64) [not null, ref: > user_accounts.id]
   driver_id varchar(64) [ref: > user_accounts.id]
-  voucher_id varchar(64) [ref: > vouchers.id]
-  pickup_address varchar(255)
-  dropoff_address varchar(255)
-  vehicle_type varchar(32)
-  final_price float
-  status varchar(32)
-  verification_otp varchar(16)
+  pickup_address varchar(255) [not null]
+  pickup_lat float [not null]
+  pickup_lng float [not null]
+  dropoff_address varchar(255) [not null]
+  dropoff_lat float [not null]
+  dropoff_lng float [not null]
+  vehicle_type varchar(32) [not null]
+  distance_km float [not null]
+  duration_minutes float [not null]
+  estimated_price float [not null]
+  discount_amount float [not null]
+  final_price float [not null]
+  status varchar(32) [not null]
+  verification_otp varchar(16) [not null]
+  share_token varchar(64) [unique, not null]
+  scheduled_at timestamptz
+  arrived_at timestamptz
+  handover_requested boolean [not null]
+  handover_reason varchar(255)
+  assignment_score float
+  assignment_reason varchar(255)
+  cancel_reason varchar(255)
   current_lat float
   current_lng float
+  customer_lat float
+  customer_lng float
+  promo_code varchar(64) [ref: > vouchers.code]
+  payment_method varchar(32) [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+}
+
+Table ride_messages {
+  id varchar(64) [pk]
+  ride_id varchar(64) [not null, ref: > rides.id]
+  sender_id varchar(64) [not null, ref: > user_accounts.id]
+  sender_role varchar(24) [not null]
+  sender_name varchar(120) [not null]
+  content varchar(1000) [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table restaurants {
   id varchar(64) [pk]
-  owner_id varchar(64) [ref: > user_accounts.id]
-  name varchar(180)
-  address varchar(255)
-  category varchar(64)
-  is_open boolean
-  rating float
+  owner_id varchar(64) [not null, ref: > user_accounts.id]
+  name varchar(180) [not null]
+  address varchar(255) [not null]
+  latitude float [not null]
+  longitude float [not null]
+  category varchar(64) [not null]
+  open_time varchar(16) [not null]
+  close_time varchar(16) [not null]
+  is_open boolean [not null]
+  banner_url varchar(500)
+  rating float [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table menu_items {
   id varchar(64) [pk]
-  restaurant_id varchar(64) [ref: > restaurants.id]
-  name varchar(180)
-  price float
-  is_available boolean
+  restaurant_id varchar(64) [not null, ref: > restaurants.id]
+  name varchar(180) [not null]
+  description text [not null]
+  price float [not null]
+  category varchar(64) [not null]
+  image_url varchar(500)
+  is_available boolean [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table food_orders {
   id varchar(64) [pk]
-  customer_id varchar(64) [ref: > user_accounts.id]
+  customer_id varchar(64) [not null, ref: > user_accounts.id]
+  restaurant_id varchar(64) [not null, ref: > restaurants.id]
   driver_id varchar(64) [ref: > user_accounts.id]
-  restaurant_id varchar(64) [ref: > restaurants.id]
-  items_json text
-  total_amount float
-  status varchar(32)
+  items_json text [not null]
+  subtotal float [not null]
+  delivery_fee float [not null]
+  discount_amount float [not null]
+  total_amount float [not null]
+  delivery_address varchar(255) [not null]
+  delivery_lat float [not null]
+  delivery_lng float [not null]
+  status varchar(32) [not null]
+  payment_method varchar(32) [not null]
+  cancel_reason varchar(255)
+  promo_code varchar(64) [ref: > vouchers.code]
+  assignment_score float
+  assignment_reason varchar(255)
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table payment_transactions {
   id varchar(64) [pk]
-  user_id varchar(64) [ref: > user_accounts.id]
-  reference_id varchar(64)
-  reference_type varchar(32)
-  amount float
-  status varchar(32)
+  user_id varchar(64) [not null, ref: > user_accounts.id]
+  reference_id varchar(64) [not null]
+  reference_type varchar(32) [not null]
+  transaction_type varchar(32) [not null]
+  payment_method varchar(32) [not null]
+  amount float [not null]
+  status varchar(32) [not null]
+  description varchar(255)
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table reviews {
   id varchar(64) [pk]
-  reviewer_id varchar(64) [ref: > user_accounts.id]
-  target_id varchar(64)
-  reference_id varchar(64)
-  stars int
+  reviewer_id varchar(64) [not null, ref: > user_accounts.id]
+  target_id varchar(64) [not null]
+  target_type varchar(32) [not null]
+  reference_id varchar(64) [not null]
+  stars int [not null]
   comment text
+  image_url varchar(512)
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 
 Table notifications {
   id varchar(64) [pk]
-  recipient_id varchar(64) [ref: > user_accounts.id]
-  title varchar(160)
-  body text
+  recipient_id varchar(64) [not null, ref: > user_accounts.id]
+  title varchar(160) [not null]
+  body text [not null]
+  channel varchar(64) [not null]
   event_topic varchar(64)
-  is_read boolean
+  is_read boolean [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
 }
 ```

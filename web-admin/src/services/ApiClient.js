@@ -465,7 +465,7 @@ export class AuthApiService extends BaseApiClient {
         return {
           access_token: token,
           user: {
-            id: role === 'DRIVER' ? 'drv-partner-001' : 'usr-customer-001',
+            id: role === 'DRIVER' ? 'demo-driver-001' : 'demo-customer-001',
             full_name: role === 'DRIVER' ? 'Trần Minh Tài (Tài Xế 5★)' : 'Nguyễn Văn A (Hạng Vàng)',
             email: normalizedEmail,
             role
@@ -1305,8 +1305,6 @@ export class RideApiService extends BaseApiClient {
     durationMinutes,
     weather = 'CLEAR',
     scheduledAt = null,
-    includeInsurance = true,
-    priorityDispatch = false,
     voucherDiscount = 0,
     promoCode = null
   }) {
@@ -1326,17 +1324,13 @@ export class RideApiService extends BaseApiClient {
         strategyName = 'SurgePricingStrategy (Peak Hour)';
       }
 
-      const insuranceFee = includeInsurance ? 3000 : 0;
-      const priorityFee = priorityDispatch ? 10000 : 0;
       const decorators = [];
-      if (includeInsurance) decorators.push('InsuranceFeeDecorator (+3.000đ)');
-      if (priorityDispatch) decorators.push('PriorityDispatchDecorator (+10.000đ)');
+      if (surgeMultiplier > 1.0) decorators.push(`SurgePricingDecorator (x${surgeMultiplier})`);
 
       const estimates = VEHICLE_CATALOG.map((vehicle) => {
         const rawBase = vehicle.calculateBaseFare(distanceKm, durationMinutes);
         const afterStrategy = Math.round(rawBase * surgeMultiplier);
-        const totalBeforePromo = afterStrategy + insuranceFee + priorityFee;
-        const finalFare = Math.max(10000, Math.round((totalBeforePromo - voucherDiscount) / 1000) * 1000);
+        const finalFare = Math.max(10000, Math.round((afterStrategy - voucherDiscount) / 1000) * 1000);
 
         return {
           code: vehicle.code,
@@ -1349,8 +1343,6 @@ export class RideApiService extends BaseApiClient {
           surgeMultiplier,
           strategyName,
           decorators,
-          insuranceFee,
-          priorityFee,
           voucherDiscount,
           finalFare
         };
@@ -1380,8 +1372,6 @@ export class RideApiService extends BaseApiClient {
           is_raining: null,
           surge_multiplier: 1.0,
           scheduled_at: scheduledAt || null,
-          has_insurance: Boolean(includeInsurance),
-          is_priority: Boolean(priorityDispatch),
           promo_code: promoCode || null
         })
       },
@@ -1444,12 +1434,9 @@ export class RideApiService extends BaseApiClient {
       dropoff_lat: bookingPayload.dropoff_lat ?? bookingPayload.dropoff?.lat ?? 10.795,
       dropoff_lng: bookingPayload.dropoff_lng ?? bookingPayload.dropoff?.lng ?? 106.7218,
       vehicle_type: bookingPayload.vehicle_type || bookingPayload.vehicleCode || 'BIKE',
-      weather: bookingPayload.weather === 'RAIN' ? 'RAINY' : bookingPayload.weather || 'CLEAR',
       auto_weather: true,
       is_raining: null,
       surge_multiplier: 1.0,
-      has_insurance: Boolean(bookingPayload.has_insurance ?? bookingPayload.includeInsurance),
-      is_priority: Boolean(bookingPayload.is_priority ?? bookingPayload.priorityDispatch),
       promo_code: bookingPayload.promo_code || bookingPayload.voucherCode || null,
       payment_method: bookingPayload.payment_method || bookingPayload.paymentMethod || 'WALLET',
       scheduled_at: bookingPayload.scheduled_at || bookingPayload.scheduledAt || null,
@@ -1485,7 +1472,7 @@ export class RideApiService extends BaseApiClient {
           otp_code: otpCode,
           qr_payload: qrSignature,
           driver: {
-            id: 'drv-partner-001',
+            id: 'demo-driver-001',
             name: 'Trần Minh Tài',
             rating: 4.96,
             phone: '0912.345.678',
@@ -1642,6 +1629,10 @@ export class RideApiService extends BaseApiClient {
       return { items: res, _mode: 'LIVE_BACKEND' };
     }
     return res;
+  }
+
+  async getDriverRideStats() {
+    return this.request('/driver/stats', { method: 'GET' }, () => null);
   }
 
   async sendRideMessage(rideId, { content, senderName = null, senderRole = 'CUSTOMER', senderId = 'user' }) {
@@ -1994,6 +1985,15 @@ export class FoodApiService extends BaseApiClient {
 
   async getAdminStats() {
     return this.request('/admin/stats', { method: 'GET', strict: true });
+  }
+
+  async getMerchantStats(restaurantId = null) {
+    const query = restaurantId ? `?restaurant_id=${encodeURIComponent(restaurantId)}` : '';
+    return this.request(`/merchant/stats${query}`, { method: 'GET' }, () => null);
+  }
+
+  async getDriverFoodStats() {
+    return this.request('/driver/stats', { method: 'GET' }, () => null);
   }
 
   async createRestaurant({ name, address, latitude = 10.7726, longitude = 106.698, category = 'Món Việt', ownerId = null }) {
@@ -2412,15 +2412,9 @@ export class RatingApiService extends BaseApiClient {
 
   async getTargetRatingSummary(targetType, targetId) {
     return this.request(
-      `/${targetType}/${targetId}/summary`,
+      `/summary/${encodeURIComponent(targetType)}/${encodeURIComponent(targetId)}`,
       { method: 'GET' },
-      () => ({
-        target_type: targetType,
-        target_id: targetId,
-        average_stars: 4.95,
-        total_reviews: 128,
-        star_breakdown: { '1': 1, '2': 0, '3': 2, '4': 15, '5': 110 }
-      })
+      () => null
     );
   }
 }
@@ -2471,8 +2465,8 @@ export class SystemMonitorService extends BaseApiClient {
         oopHighlights: [
           'Vehicle Hierarchy: AbstractVehicle -> BikeVehicle, Car4Seat, Car7Seat, Luxury',
           'Strategy Pattern: NormalPricing, SurgePricing, RainyWeatherPricing',
-          'Decorator Pattern: InsuranceFeeDecorator, PriorityDispatchDecorator',
-          'State Pattern: Requested -> Assigned -> Arriving -> InProgress -> Completed'
+          'Decorator Pattern: SurgePricingDecorator (Peak Hour & Real Weather)',
+          'State Pattern: searching -> accepted -> in_progress -> completed (or cancelled)'
         ]
       },
       {
@@ -2484,7 +2478,7 @@ export class SystemMonitorService extends BaseApiClient {
         dbSchema: 'food_schema (PostgreSQL) + Redis Cart',
         oopHighlights: [
           'Composite Pattern: MenuComponent -> MenuItemLeaf & ComboMealComposite',
-          'State Pattern: Pending -> Confirmed -> Preparing -> PickingUp -> Delivering -> Delivered',
+          'State Pattern: pending -> confirmed -> preparing -> delivering -> completed (or cancelled)',
           'Strategy Pattern: AI Contextual Food Recommendation Engine'
         ]
       },
@@ -2549,7 +2543,7 @@ export class SystemMonitorService extends BaseApiClient {
         dbSchema: 'notification_schema + WebSocket Hub',
         oopHighlights: [
           'Observer Pattern: Kafka DomainEvent Subscriber across ride/food/payment topics',
-          'Adapter Pattern: WebSocketChannel, EmailChannel, SMSChannel',
+          'Adapter Pattern: WebSocketNotificationChannel, EmailNotificationChannel, FCMNotificationChannel',
           'Template Method: Standardized localized Vietnamese notification formatting'
         ]
       }

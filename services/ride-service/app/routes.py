@@ -204,6 +204,15 @@ async def get_ride_admin_stats(
     return await service.get_admin_stats()
 
 
+@router.get("/api/rides/driver/stats")
+async def get_ride_driver_stats(
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
+    service: RideApplicationService = Depends(get_ride_service),
+) -> Dict[str, Any]:
+    """Return real today & all-time ride earnings and completion counts for the authenticated driver."""
+    return await service.get_driver_stats(driver_id=current_user.uid)
+
+
 @router.get("/api/rides/{ride_id}", response_model=RideResponse)
 async def get_ride_by_id(
     ride_id: str,

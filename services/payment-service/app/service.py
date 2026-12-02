@@ -113,22 +113,34 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
         await self.repository.save(tx)
         return wallet
 
+    @staticmethod
+    def _normalize_reference_type(reference_type: Optional[str]) -> str:
+        val = (reference_type or ReferenceType.RIDE.value).strip().lower()
+        if val in ("food", "food_order", "order"):
+            return ReferenceType.FOOD_ORDER.value
+        if val == "ride":
+            return ReferenceType.RIDE.value
+        if val == "wallet":
+            return ReferenceType.WALLET.value
+        return val
+
     async def process_payment(self, payload: ProcessPaymentRequest) -> PaymentTransaction:
         """Execute a payment polymorphically via PaymentStrategyFactory and emit payment.success."""
         payer_id = payload.user_id or "demo-customer-001"
         method_str = payload.resolved_payment_method
         strategy = PaymentStrategyFactory.get_strategy(method_str)
+        normalized_ref_type = self._normalize_reference_type(payload.reference_type)
 
         tx = PaymentTransaction(
             user_id=payer_id,
             reference_id=payload.reference_id,
-            reference_type=payload.reference_type.lower(),
+            reference_type=normalized_ref_type,
             transaction_type=TransactionType.PAYMENT.value,
             payment_method=method_str,
             amount=payload.amount,
             status=TransactionStatus.PENDING.value,
             description=payload.description
-            or f"Payment for {payload.reference_type} #{payload.reference_id}",
+            or f"Payment for {normalized_ref_type} #{payload.reference_id}",
         )
         tx = await self.repository.save(tx)
 

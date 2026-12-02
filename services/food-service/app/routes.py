@@ -101,7 +101,7 @@ async def list_restaurants(
 )
 async def create_restaurant(
     payload: CreateRestaurantRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(RequireRole(UserRole.RESTAURANT, UserRole.ADMIN)),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> RestaurantResponse:
     """Register a new partner restaurant (Admin may specify owner_id)."""
@@ -252,6 +252,29 @@ async def get_food_admin_stats(
 ) -> Dict[str, Any]:
     """Return daily & weekly food order counts and revenue (Admin RBAC)."""
     return await service.get_admin_stats()
+
+
+@router.get("/api/food/merchant/stats")
+async def get_merchant_food_stats(
+    restaurant_id: Optional[str] = Query(default=None),
+    current_user: CurrentUser = Depends(RequireRole(UserRole.RESTAURANT, UserRole.ADMIN)),
+    service: FoodApplicationService = Depends(get_food_service),
+) -> Dict[str, Any]:
+    """Return real today & all-time revenue and order counts for the authenticated restaurant owner."""
+    return await service.get_merchant_stats(
+        owner_id=current_user.uid,
+        role=current_user.role.value,
+        restaurant_id=restaurant_id,
+    )
+
+
+@router.get("/api/food/driver/stats")
+async def get_driver_food_stats(
+    current_user: CurrentUser = Depends(RequireRole(UserRole.DRIVER, UserRole.ADMIN)),
+    service: FoodApplicationService = Depends(get_food_service),
+) -> Dict[str, Any]:
+    """Return real today & all-time food delivery earnings and counts for the authenticated driver."""
+    return await service.get_driver_stats(driver_id=current_user.uid)
 
 
 @router.get("/api/food/orders", response_model=List[FoodOrderResponse])

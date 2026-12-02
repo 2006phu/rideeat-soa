@@ -152,6 +152,17 @@ class RideRepository(SqlAlchemyRepository[Ride]):
         result = await self._session.execute(stmt)
         return {str(drv): int(cnt) for drv, cnt in result.all() if drv}
 
+    async def list_all_by_driver(self, driver_id: str, limit: int = 2000) -> List[Ride]:
+        """List all rides assigned to a driver for accurate today & all-time earnings stats."""
+        stmt = (
+            select(Ride)
+            .where(Ride.driver_id == driver_id)
+            .order_by(Ride.created_at.desc())
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
     async def list_messages(self, ride_id: str, limit: int = 100) -> List[RideMessage]:
         """List chat messages for a ride in chronological order."""
         stmt = (
