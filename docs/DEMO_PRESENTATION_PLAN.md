@@ -25,7 +25,7 @@
    python -m unittest discover -s tests -p "test_*.py" -v
    ssh -i "$env:USERPROFILE\Downloads\rideeat-key.pem" ubuntu@13.212.222.232 "cd ~/rideeat-soa && docker compose -f docker-compose.yml -f docker-compose.domain.yml ps --format '{{.Name}}: {{.Status}}'"
    ```
-   *(Mốc kiểm chứng: **68/68 Python tests PASS** và **17/17 containers Up**).*
+   *(Mốc kiểm chứng: **76/76 Python tests PASS** và **17/17 containers Up**).*
 3. **Mở sẵn 4 tab làm việc trên trình duyệt & VS Code:**
    - **Tab 1 — Khách hàng:** `https://rideeat.lephuu.id.vn` (`customer@rideeat.vn` / `Password123!`).
    - **Tab 2 — Chủ quán ăn:** `https://rideeat.lephuu.id.vn` (`restaurant@rideeat.vn` / `Password123!`).
@@ -97,7 +97,7 @@ Thay vì kể dàn trải từng màn hình, mở đầu bằng việc cho thầ
 ### Điểm Mạnh 4 — Cloud Production Thật Trên AWS + Giám Sát + Kiểm Thử Tự Động
 - **Hạ tầng thực tế 24/7 trên AWS EC2 (`ap-southeast-1`):** 17 container Docker sau **Cloudflare Tunnel (`rideeat-cloudflared`)**, không cần mở public port ứng dụng/DB/Kafka trên AWS Security Group mà vẫn có HTTPS chuẩn xanh cho GPS trình duyệt và Google Login.
 - **Giám sát Prometheus + Grafana (`https://grafana.lephuu.id.vn`):** Tích hợp `ObservabilityManager` thu `/metrics` mỗi 10s của cả 9 service (RPS, p95 latency, error rate, Kafka events) và gắn `X-Correlation-ID` cho mỗi request.
-- **Kiểm thử & CI/CD thực chứng:** `68/68` Python unit/domain tests, `37/37` Newman API tests (`39/39` assertions), headless Puppeteer kiểm tra build React, và GitHub Actions (`.github/workflows/main.yml`) tự lint/test mỗi khi push.
+- **Kiểm thử & CI/CD thực chứng:** `76/76` Python unit/domain tests, `37/37` Newman API tests (`39/39` assertions), headless Puppeteer kiểm tra build React, và GitHub Actions (`.github/workflows/main.yml`) tự lint/test mỗi khi push.
 
 ---
 
@@ -142,6 +142,74 @@ Thay vì kể dàn trải từng màn hình, mở đầu bằng việc cho thầ
 3. **"Nếu tài xế bận không chạy được sau khi đã được hệ thống gán thì khách có bị hủy mất chuyến không?"**
    - *Trả lời:* Không. Với cuốc thường và đơn đồ ăn chưa lấy món, bấm từ chối sẽ kích hoạt `reject_and_reassign_driver`: đưa tài xế đó vào danh sách loại trừ tạm trên Redis (`TTL 900s`), nhả lock và chuyển ngay sang tài xế tối ưu thứ hai. Riêng chuyến đặt lịch `Ride Later`, tài xế phải xin nhượng (`handover_requested`) và chờ hệ thống/tài xế khác nhận thay.
 4. **"Làm sao các bạn biết thay đổi ở `food-service` hay `App.jsx` không phá vỡ toàn bộ 9 service?"**
-   - *Trả lời:* Nhờ 3 lớp kiểm chứng: `68` unit/domain test Python (chạy `unittest` kiểm tra state machine, pricing, weather cache, auto-dispatch, rejection reassign), script kiểm tra render `verify-build.js` (Headless browser 0 lỗi runtime), và **Newman chạy `37/37` request E2E** quét đủ 9 service qua domain thật `https://rideeat.lephuu.id.vn` chỉ mất ~`8.1` giây.
+   - *Trả lời:* Nhờ 3 lớp kiểm chứng: `76` unit/domain test Python (chạy `unittest` kiểm tra state machine, pricing, weather cache, WebSocket menu-stock push, auto-dispatch, rejection reassign), script kiểm tra render `verify-build.js` (Headless browser 0 lỗi runtime), và **Newman chạy `37/37` request E2E** quét đủ 9 service qua domain thật `https://rideeat.lephuu.id.vn` chỉ mất ~`8.4` giây.
 5. **"Trong hệ thống hiện tại, phần nào vẫn đang mô phỏng mà các bạn chưa làm thật?"**
    - *Trả lời trung thực:* Thanh toán VNPay/MoMo đang xử lý mô phỏng qua `VNPayPaymentAdapter`/`MoMoPaymentAdapter` trên ví nội bộ do chưa có merchant key sandbox doanh nghiệp; log JSON chuẩn ELK và `X-Correlation-ID` đã gắn sẵn ở `telemetry.py` nhưng chưa bật thêm cụm Elasticsearch/Jaeger lên EC2 8 GB để giữ ổn định cho 17 container; và một số thẻ KPI đầu ngày trên Dashboard khởi tạo giá trị mẫu ban đầu trước khi cộng dồn đơn mới.
+
+---
+
+## 7. Giải Thích Chi Tiết Toàn Bộ Công Nghệ Trong Hệ Thống
+
+*(Phần tra cứu nhanh khi Giảng viên hỏi sâu: **"Công nghệ X này các bạn dùng để làm gì trong đồ án, cấu hình ở file nào và vì sao chọn nó?"**)*
+
+### 7.1. Tầng Frontend & Thời Gian Thực Trình Duyệt (`web-admin/`)
+
+| Công nghệ | Phiên bản / Thành phần | Vai trò cụ thể trong dự án & File chứng minh |
+|---|---|---|
+| **React 18** | `react@^18.2.0`, `react-dom@^18.2.0` | Xây dựng toàn bộ giao diện Super-App đa vai trò (**Khách hàng, Tài xế, Chủ quán, Admin Control Center**) dạng SPA (`web-admin/src/App.jsx`, `AdminControlCenter.jsx`, `CustomerHome3D.jsx`). Dùng **`sessionStorage`** lưu JWT riêng từng tab để mở song song 4 vai trò trên cùng trình duyệt mà không đè phiên đăng nhập (`ApiClient.js`). |
+| **Vite** | `vite@^5.1.4`, `@vitejs/plugin-react` | Bundler phát triển siêu nhanh và đóng gói production bundle (`dist/`). Ở bản production (`Dockerfile.prod`), build tĩnh bằng `node:20-alpine` rồi phục vụ qua `nginx:1.25-alpine`, đặt `VITE_API_BASE_URL=""` để dùng **relative path** cùng origin qua Gateway. |
+| **Styled Components & Motion** | `styled-components@^6.6.0`, `motion@^14.9.0`, `lucide-react@^1.61.0` | Thiết kế UI hiện đại, chuyển cảnh mượt 60fps (`MotionSwitch`, `ClickSpark`, `DynamicThemeBackground`, Dark/Light theme) và bộ icon chuẩn hóa. |
+| **WebGL Custom Shader** | GLSL Canvas (`web-admin/src/components/Radar.jsx`) | Vẽ radar tìm tài xế và hiệu ứng trực quan GPU mượt mà không ngốn CPU khi đang tìm chuyến. |
+| **Leaflet + OpenStreetMap** | `leaflet@1.9.4` (`web-admin/index.html`) | Hiển thị bản đồ tương tác, marker Khách/Tài xế/Quán ăn, vẽ tuyến đường polyline, định vị GPS thật (`navigator.geolocation`) và chấm chọn điểm trực tiếp trên bản đồ. |
+| **WebSocket API & BroadcastChannel** | `wss://.../ws/rides/{id}`, `wss://.../ws/orders/menu-stock`, `BroadcastChannel` | Nhận vị trí tài xế, trạng thái chuyến/đơn hàng, và **đồng bộ Hết món / Mở bán tức thì** qua WebSocket Push (`0` polling thừa khi không đổi món). `ClientEventBus` (`BroadcastChannel`) đồng bộ tức thì giữa các tab cùng trình duyệt. |
+
+### 7.2. Tầng Backend Microservices (`services/`)
+
+| Công nghệ | Phiên bản / Thành phần | Vai trò cụ thể trong dự án & File chứng minh |
+|---|---|---|
+| **Python 3.11 + FastAPI** | `python:3.11-slim`, `fastapi>=0.110.0` | Framework chính cho toàn bộ **9 microservices** (`:8001`–`:8009`). Hỗ trợ lập trình bất đồng bộ `async/await` cho I/O-bound (DB, Redis, Kafka, HTTP ngoài), tự sinh tài liệu **OpenAPI / Swagger UI** (`/docs`) và tích hợp sẵn WebSocket endpoint. |
+| **Uvicorn** | `uvicorn[standard]>=0.28.0` | ASGI Server chạy FastAPI hiệu năng cao trong từng container (`uvloop` + `httptools` + WebSocket support). |
+| **Pydantic v2** | `pydantic>=2.6.0`, `pydantic-settings>=2.2.0` | Validate chặt chẽ mọi Request/Response Schema (`schemas.py`), đọc biến môi trường cấu hình (`services/common/config.py`), và chuẩn hóa **Shared Contracts & Event Envelopes** (`services/common/contracts/`). |
+| **SQLAlchemy 2.0 Async** | `sqlalchemy>=2.0.28`, `asyncpg>=0.29.0`, `aiosqlite>=0.20.0` | ORM bất đồng bộ theo **Repository Pattern (`SqlAlchemyRepository`)** tại `services/common/domain/base_repository.py`. Dùng `asyncpg` kết nối PostgreSQL trong production, tự chuyển sang `aiosqlite` (SQLite in-memory) khi chạy unit test; hỗ trợ `atomic_debit()` / `atomic_consume()` cấp SQL chống âm ví/vượt voucher. |
+| **HTTPX** | `httpx>=0.27.0` | Async HTTP Client bọc trong `InterServiceHttpClient` (`services/common/http_client.py`) cho giao tiếp REST đồng bộ nội bộ giữa các service (kèm tự truyền `X-Correlation-ID`) và gọi API ngoài (OSRM, Nominatim, WeatherAPI, Gemini). |
+
+### 7.3. Tầng Dữ Liệu, Cache & Hàng Đợi Sự Kiện (`docker-compose.yml`)
+
+| Công nghệ | Image / Thư viện | Vai trò cụ thể trong dự án & File chứng minh |
+|---|---|---|
+| **PostgreSQL 15** | `postgres:15-alpine` (`monitoring/init-db.sql`) | CSDL quan hệ chính, áp dụng mô hình **Schema-per-Service** tách thành **8 schema độc lập** (`auth_schema`, `user_schema`, `ride_schema`, `food_schema`, `payment_schema`, `rating_schema`, `promo_schema`, `notification_schema`). Không `JOIN` chéo schema để đảm bảo ranh giới SOA. |
+| **Redis 7** | `redis:7-alpine` (`--appendonly yes`), `redis>=5.0.0` | Đảm nhiệm **5 vai trò cốt lõi** (`services/common/cache/redis_client.py`):<br>1. **Redis Geo (`GEOADD`/`GEORADIUS`):** Lập chỉ mục tọa độ tài xế thời gian thực (`map-service`) và tìm kiếm theo 4 nấc bán kính `3 → 5 → 10 → 25 km`.<br>2. **Distributed Lock (`SET NX EX 5`):** Khóa nguyên tử `driver_id` khi điều phối (`DriverAutoDispatcher`), ngăn 2 khách đặt trùng 1 tài xế.<br>3. **Rejection Exclusion Cache (`TTL 900s`):** Loại trừ tạm tài xế vừa từ chối để tự động chuyển sang tài xế tối ưu kế tiếp.<br>4. **Data & Menu Cache:** Cache thực đơn **Cache-First** (`food:menu:{id}`, TTL `600s` — 0 query DB khi cache hit), giỏ hàng (`TTL 30m`), và thời tiết diện rộng (`rideeat:weather:v2:wide:...`, TTL `1800s`).<br>5. **In-Memory Fallback:** Tự động fallback vào bộ nhớ tiến trình khi chạy test cục bộ không có Redis server. |
+| **Apache Kafka 3.6 (KRaft)** | `bitnamilegacy/kafka:3.6`, `aiokafka>=0.10.0` | Event Bus bất đồng bộ chạy chế độ **KRaft** (không cần ZooKeeper, giảm RAM trên EC2). Phát & tiêu thụ sự kiện qua 9 topic domain (`ride.events`, `food.events`, `payment.events`, v.v.) để tách rời nghiệp vụ đặt đơn với gửi thông báo, cập nhật điểm Loyalty và log thống kê (`services/common/messaging/`). |
+
+### 7.4. Tầng Gateway, Cloud Hạ Tầng & Bảo Mật (`nginx/`, `docker-compose.domain.yml`)
+
+| Công nghệ | Thành phần / File | Vai trò cụ thể trong dự án & File chứng minh |
+|---|---|---|
+| **Nginx 1.25 (API Gateway)** | `nginx:1.25-alpine` (`nginx/nginx.conf`) | Cổng vào duy nhất `:8080`: điều hướng `/api/*` tới 9 microservice, proxy WebSocket `/ws/rides`, `/ws/orders` (bao gồm `/ws/orders/menu-stock`), `/ws/notifications`; bật **Rate Limiting** (`auth_limit: 10r/s`, `api_limit: 50r/s`); và cấu hình `resolver 127.0.0.11 valid=5s` để tự phân giải lại IP Docker khi rebuild từng container, triệt tiêu `502 Bad Gateway`. |
+| **Docker & Docker Compose** | `docker-compose.yml`, `docker-compose.domain.yml` | Đóng gói và điều phối **17 container** (9 microservices, PostgreSQL, Redis, Kafka, Nginx Gateway, Web Admin, Prometheus, Grafana, Cloudflared) trên cùng mạng nội bộ `rideeat-net` có `healthcheck` khởi động theo thứ tự phụ thuộc. |
+| **AWS EC2 (`ap-southeast-1`)** | `m7i-flex.large` (`13.212.222.232`, Singapore) | Máy chủ Cloud chạy thật 24/7 cho toàn bộ cụm 17 container, đặt tại Singapore để độ trễ về Việt Nam thấp (`~48–150 ms`). |
+| **Cloudflare Tunnel** | `cloudflare/cloudflared:latest` (`rideeat-cloudflared`) | Tạo đường hầm mã hóa outbound từ EC2 ra Cloudflare Edge, cấp HTTPS chuẩn xanh cho `https://rideeat.lephuu.id.vn` và `https://grafana.lephuu.id.vn` mà **không cần mở port công khai** của DB, Kafka hay các microservice nội bộ trên AWS Security Group. |
+| **JWT + PBKDF2 + RBAC** | `services/common/security/firebase_auth.py`, `auth-service` | Phát hành Access/Refresh Token ký **`HMAC-SHA256`**, băm mật khẩu bằng **PBKDF2-HMAC-SHA256**, và ép kiểm tra vai trò **`RequireRole`** (`CUSTOMER`, `DRIVER`, `RESTAURANT`, `ADMIN`) trên mọi endpoint bảo vệ. |
+| **Firebase Authentication** | `firebase@^13.1.0`, `firebase-admin>=6.5.0` | Hỗ trợ **Google OAuth** ở tab Khách hàng; backend verify Google/Firebase ID Token qua Firebase Admin SDK (`config/firebase/serviceAccountKey.json`) và khóa chặt `HTTP 403` không cho Tài xế/Quán/Admin đăng nhập bằng Google. |
+
+### 7.5. Tích Hợp Dịch Vụ Bên Thứ Ba & AI
+
+| Dịch vụ / API | Vị trí sử dụng | Vai trò & Cơ chế bảo vệ |
+|---|---|---|
+| **OSRM** (`router.project-osrm.org`) | `services/map-service/app/adapters.py`, `ApiClient.js` | Tính khoảng cách đường bộ thực tế, thời gian dự kiến (ETA) và vẽ polyline tọa độ đường đi; tự động fallback về công thức **Haversine + hệ số đường đô thị** nếu API ngoài chậm/lỗi. |
+| **Nominatim OpenStreetMap** | `services/map-service/app/adapters.py`, `ApiClient.js` | Tìm kiếm địa danh Việt Nam (autocomplete địa chỉ) và chuyển ngược tọa độ GPS thành tên đường (*Reverse Geocoding*). |
+| **WeatherAPI.com** | `services/ride-service/app/weather_service.py` | Lấy dữ liệu thời tiết thực tại điểm đón theo ô lưới `~11 km`, cache Redis `30 phút`, chỉ áp hệ số mưa (`x1.25`) khi **lượng mưa đo được `>= 0.3 mm`** hoặc mã mưa thực (loại bỏ các cảnh báo phỏng đoán *"gần đây / lác đác"*). |
+| **Google Gemini API** | `food-service/app/ai_recommender.py`, `ride-service/app/ai_assistant.py`, `App.jsx` | Gợi ý món ăn thông minh theo tâm trạng/thời tiết/ngân sách, hỗ trợ chatbot AI tư vấn đặt xe & giải đáp nhanh (có fallback thông minh khi chưa cấu hình API key). |
+| **Cloudinary** | `web-admin/src/services/cloudStorage.js` | Upload và lưu trữ CDN ảnh đại diện người dùng, ảnh món ăn mới do Chủ quán tải lên. |
+| **Gmail SMTP & VNPay Adapter** | `auth-service`, `notification-service`, `payment-service` | Gửi email OTP khôi phục mật khẩu/thông báo đơn qua `smtp.gmail.com:587`; đóng gói cổng thanh toán qua **Adapter Pattern** (`VNPayPaymentAdapter`, `MoMoPaymentAdapter`) và sinh chuỗi QR cho chuyến xe. |
+
+### 7.6. Giám Sát, Kiểm Thử & Tự Động Hóa (`monitoring/`, `tests/`, `postman/`)
+
+| Công nghệ | Thành phần / File | Vai trò cụ thể trong dự án & File chứng minh |
+|---|---|---|
+| **Prometheus + Grafana** | `prom/prometheus:v2.48.0`, `grafana/grafana:10.2.2`, `telemetry.py` | `ObservabilityManager` (`services/common/observability/telemetry.py`) phơi `/metrics` trên cả 9 service; Prometheus scrape mỗi `10s`; Grafana vẽ dashboard RPS, p95 latency, tỷ lệ lỗi HTTP và sự kiện Kafka tại `https://grafana.lephuu.id.vn`. Hỗ trợ sẵn `X-Correlation-ID` và `ELKJsonLogFormatter`. |
+| **Python `unittest` & `flake8`** | `tests/test_*.py` (`76` tests) | Kiểm thử tự động toàn bộ Domain Invariants, OOP Patterns, State Machine, RBAC, Driver Auto-Dispatcher, Weather Cache, Automatic Peak Hour và WebSocket Menu-Stock Push. |
+| **Postman + Newman CLI** | `postman/rideeat-collection.json`, `environment.domain.json` | Chạy bộ kiểm thử tích hợp E2E **`37` requests / `39` assertions** xuyên suốt cả 9 microservice trên domain thật AWS chỉ trong `~8–9` giây. |
+| **Puppeteer** | `puppeteer@^25.16.0` (`web-admin/verify-build.js`) | Khởi động Chromium headless kiểm tra production bundle (`dist/`), xác nhận trang render đầy đủ DOM và `0` lỗi runtime JS sau mỗi lần `npm run build`. |
+| **GitHub Actions** | `.github/workflows/main.yml` | Pipeline CI/CD tự động chạy `flake8`, kiểm tra OOP core tests, validate `docker compose config` và build React mỗi khi push lên `main`. |
+| **Graphify** | `graphify-out/graph.html`, `GRAPH_REPORT.md` | Sinh đồ thị tri thức từ toàn bộ mã nguồn & tài liệu (`2,927 nodes · 5,885 edges · 0 import cycles`) để kiểm toán phụ thuộc kiến trúc và trình bày trực quan với Giảng viên. |
