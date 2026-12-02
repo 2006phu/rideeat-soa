@@ -1641,19 +1641,53 @@ export default function App() {
   };
 
   // Merchant Stock Toggle
-  const handleToggleDishStock = (dishId, restaurantId = null) => {
+  const handleToggleDishStock = async (dishId, restaurantId = null) => {
     const currentlyAvailable = menuStockStatus[dishId] !== false;
     const nextAvailable = !currentlyAvailable;
-    setMenuStockStatus((prev) => ({
-      ...prev,
-      [dishId]: nextAvailable
-    }));
     const targetRestId = restaurantId || selectedRestaurant?.id;
+
+    const applyLocalStock = (avail) => {
+      setMenuStockStatus((prev) => ({
+        ...prev,
+        [dishId]: avail
+      }));
+      setRestaurants((prev) =>
+        prev.map((r) => ({
+          ...r,
+          menu: (r.menu || []).map((d) =>
+            d.id === dishId ? { ...d, isAvailable: avail } : d
+          )
+        }))
+      );
+      setSelectedRestaurant((prev) =>
+        prev
+          ? {
+              ...prev,
+              menu: (prev.menu || []).map((d) =>
+                d.id === dishId ? { ...d, isAvailable: avail } : d
+              )
+            }
+          : prev
+      );
+    };
+
+    applyLocalStock(nextAvailable);
+
     if (targetRestId && !isSimulationMode) {
-      apiRegistry.food
-        .updateMenuItem(targetRestId, dishId, { isAvailable: nextAvailable })
-        .catch(() => {});
+      try {
+        await apiRegistry.food.updateMenuItem(targetRestId, dishId, { isAvailable: nextAvailable });
+      } catch (err) {
+        applyLocalStock(currentlyAvailable);
+        alert(`⚠️ Không thể cập nhật trạng thái món: ${err?.message || 'Vui lòng thử lại.'}`);
+        return;
+      }
     }
+
+    soaEventBus.publish('FOOD_MENU_STOCK_CHANGED', {
+      restaurantId: targetRestId,
+      dishId,
+      isAvailable: nextAvailable
+    });
   };
 
   // Merchant Add New Dish to Menu
@@ -2435,6 +2469,34 @@ Quy tắc giao tiếp:
       });
     });
 
+    // 2c. Menu Stock Changed -> Instant cross-tab sync so Customer disables sold-out items immediately
+    const unsubMenuStock = soaEventBus.subscribe('FOOD_MENU_STOCK_CHANGED', (evt) => {
+      if (!evt || !evt.dishId) return;
+      const nextAvail = Boolean(evt.isAvailable);
+      setMenuStockStatus((prev) => ({
+        ...prev,
+        [evt.dishId]: nextAvail
+      }));
+      setRestaurants((prev) =>
+        prev.map((r) => ({
+          ...r,
+          menu: (r.menu || []).map((d) =>
+            d.id === evt.dishId ? { ...d, isAvailable: nextAvail } : d
+          )
+        }))
+      );
+      setSelectedRestaurant((prev) =>
+        prev
+          ? {
+              ...prev,
+              menu: (prev.menu || []).map((d) =>
+                d.id === evt.dishId ? { ...d, isAvailable: nextAvail } : d
+              )
+            }
+          : prev
+      );
+    });
+
     // 2b. Food Delivery Requested -> Auto-dispatch pushes straight to assigned Bike driver (no manual accept)
     const unsubFoodDeliveryReq = soaEventBus.subscribe('FOOD_DELIVERY_REQUESTED', (evt) => {
       if (!evt || !evt.orderId) return;
@@ -2448,6 +2510,11 @@ Quy tắc giao tiếp:
         String(evt.backendStatus || '').toLowerCase() === 'preparing'
           ? 'READY'
           : 'WAITING_KITCHEN';
+      const activeDrvObj = {
+        id: currentUserRef.current?.id || 'demo-driver-001',
+        name: currentUserRef.current?.name || 'Tài xế RideEat',
+        plate: currentUserRef.current?.licensePlate || '59-X3 888.99'
+      };
       setActiveFoodDelivery({
         orderId: evt.orderId,
         backendStatus: evt.backendStatus || 'confirmed',
@@ -2464,8 +2531,16 @@ Quy tắc giao tiếp:
         assignmentReason: evt.assignmentReason || '⚡ Tự động điều phối tài xế gần quán nhất',
         state: mappedDriverState,
         pickedUp: false,
+        driver: activeDrvObj,
         fromBackend: Boolean(evt.fromBackend)
       });
+      if (!evt.fromBackend) {
+        soaEventBus.publish('FOOD_ORDER_STATE_CHANGED', {
+          orderId: evt.orderId,
+          nextStatus: null,
+          shipper: activeDrvObj
+        });
+      }
       if (driverSoundEnabledRef.current) {
         playSoundChime('DRIVER');
       }
@@ -2649,6 +2724,7 @@ Quy tắc giao tiếp:
       unsubAll();
       unsubFoodOrder();
       unsubFoodState();
+      unsubMenuStock();
       unsubFoodDeliveryReq();
       unsubRideReq();
       unsubRideAcc();
@@ -3231,9 +3307,24 @@ Quy tắc giao tiếp:
             const mappedStatus = mapStatus(ord.status);
             const matchedRest = restaurants.find((r) => r.id === ord.restaurant_id);
             const existing = mapById.get(ord.id);
+            const matchedDrv = ord.driver_id
+              ? DEMO_DRIVER_ACCOUNTS.find((d) => d.id === ord.driver_id)
+              : null;
             const shipperInfo = ord.driver_id
-              ? existing?.shipper || { name: `Tài xế (${ord.driver_id.slice(0, 8)})`, phone: '0988***456', plate: '59-X3 888.99' }
-              : existing?.shipper || null;
+              ? matchedDrv
+                ? {
+                    id: matchedDrv.id,
+                    name: matchedDrv.name,
+                    phone: matchedDrv.phone || '0988***456',
+                    plate: matchedDrv.licensePlate || '59-X3 888.99'
+                  }
+                : {
+                    id: ord.driver_id,
+                    name: `Tài xế (${ord.driver_id.slice(0, 8)})`,
+                    phone: '0988***456',
+                    plate: '59-X3 888.99'
+                  }
+              : null;
 
             mapById.set(ord.id, {
               orderId: ord.id,
@@ -3619,43 +3710,72 @@ Quy tắc giao tiếp:
     });
   }, []);
 
+  const syncRestaurantListAndStock = (list) => {
+    setRestaurants(list);
+    setMenuStockStatus((prev) => {
+      const next = { ...prev };
+      list.forEach((r) => {
+        (r.menu || []).forEach((d) => {
+          if (d?.id) next[d.id] = d.isAvailable !== false;
+        });
+      });
+      return next;
+    });
+    if (list.length > 0) {
+      setSelectedRestaurant((curr) => {
+        if (curr && list.some((r) => r.id === curr.id)) {
+          return list.find((r) => r.id === curr.id);
+        }
+        return list[0];
+      });
+    } else {
+      setSelectedRestaurant(null);
+    }
+  };
+
   // Load & Search Restaurants (supports live backend ?search=...&lat=...&lng=...&max_distance_km=...)
   useEffect(() => {
     let cancelled = false;
     setFoodSearchLoading(true);
     const userPoint = locationsList.find((l) => l.id === pickupId) || locationsList[0];
+    const fetchCatalog = () =>
+      apiRegistry.food.getRestaurants(foodSearchQuery, {
+        lat: userPoint?.lat ?? 10.7726,
+        lng: userPoint?.lng ?? 106.698,
+        maxDistanceKm: foodMaxDistanceKm
+      });
+
     const timer = setTimeout(() => {
-      apiRegistry.food
-        .getRestaurants(foodSearchQuery, {
-          lat: userPoint?.lat ?? 10.7726,
-          lng: userPoint?.lng ?? 106.698,
-          maxDistanceKm: foodMaxDistanceKm
-        })
+      fetchCatalog()
         .then((res) => {
           if (cancelled) return;
           const list = Array.isArray(res?.restaurants) ? res.restaurants : [];
-          setRestaurants(list);
-          if (list.length > 0) {
-            setSelectedRestaurant((curr) => {
-              if (curr && list.some((r) => r.id === curr.id)) {
-                return list.find((r) => r.id === curr.id);
-              }
-              return list[0];
-            });
-          } else {
-            setSelectedRestaurant(null);
-          }
+          syncRestaurantListAndStock(list);
         })
         .finally(() => {
           if (!cancelled) setFoodSearchLoading(false);
         });
     }, foodSearchQuery ? 260 : 0);
 
+    const stockPollTimer =
+      activeTab === 'FOOD' || activeTab === 'CART' || activeTab === 'MERCHANT'
+        ? setInterval(() => {
+            fetchCatalog()
+              .then((res) => {
+                if (cancelled) return;
+                const list = Array.isArray(res?.restaurants) ? res.restaurants : [];
+                if (list.length > 0) syncRestaurantListAndStock(list);
+              })
+              .catch(() => {});
+          }, 4000)
+        : null;
+
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      if (stockPollTimer) clearInterval(stockPollTimer);
     };
-  }, [foodSearchQuery, foodMaxDistanceKm, pickupId]);
+  }, [foodSearchQuery, foodMaxDistanceKm, pickupId, activeTab]);
 
   const fetchAreaWeather = async (forceRefresh = false) => {
     const pickup = locationsList.find((l) => l.id === pickupId) || locationsList[0];
@@ -3687,7 +3807,8 @@ Quy tắc giao tiếp:
       setDriverStepIndex(0);
 
       const voucherObj = vouchers.find((v) => v.code === selectedVoucherCode);
-      const rawDiscount = voucherObj ? voucherObj.maxDiscount : 0;
+      const approxBase = Math.max(15000, Math.round((routeRes?.distance_km || 3) * 8000));
+      const calcPromo = voucherObj ? apiRegistry.promo.calculateDiscount(voucherObj, approxBase) : null;
 
       apiRegistry.ride
         .estimatePolymorphicFare({
@@ -3700,7 +3821,8 @@ Quy tắc giao tiếp:
           isPeakHour,
           includeInsurance: false,
           priorityDispatch: false,
-          voucherDiscount: selectedVoucherCode ? Math.min(20000, rawDiscount) : 0
+          promoCode: selectedVoucherCode || null,
+          voucherDiscount: calcPromo?.valid ? calcPromo.discountAmount : 0
         })
         .then((estRes) => {
           setFareEstimates(estRes.estimates || []);
@@ -4665,6 +4787,10 @@ Quy tắc giao tiếp:
   };
 
   const addToCart = (dish) => {
+    if (menuStockStatus[dish.id] === false || dish.isAvailable === false) {
+      alert(`⚠️ Món "${dish.name}" hiện đã tạm hết! Vui lòng chọn món khác.`);
+      return;
+    }
     const dishRestId = dish.restaurantId || selectedRestaurant?.id || null;
     setCart((prev) => {
       const sameRestaurant = prev.length === 0 || !prev[0]?.restaurantId || !dishRestId || prev[0].restaurantId === dishRestId;
@@ -4700,10 +4826,22 @@ Quy tắc giao tiếp:
     if (cart.length === 0) return;
     if (isPlacingFoodOrderRef.current) return;
 
-    if (!merchantOnline) {
+    const orderRestId = cart[0]?.restaurantId || selectedRestaurant?.id || 'rest-pho-thin-01';
+    const orderRest = restaurants.find((r) => r.id === orderRestId) || selectedRestaurant;
+    if ((orderRest && orderRest.isOpen === false) || (!orderRest && !merchantOnline)) {
       alert('Quán ăn hiện đang tạm đóng cửa ngưng nhận đơn mới. Vui lòng quay lại sau ít phút!');
       return;
     }
+
+    const soldOutInCart = cart.find((item) => {
+      const liveDish = (orderRest?.menu || []).find((m) => m.id === item.id);
+      return menuStockStatus[item.id] === false || item.isAvailable === false || liveDish?.isAvailable === false;
+    });
+    if (soldOutInCart) {
+      alert(`⚠️ Món "${soldOutInCart.name}" vừa được quán báo hết món! Vui lòng bỏ món này khỏi giỏ hàng trước khi đặt.`);
+      return;
+    }
+
     if (paymentMethod === 'WALLET' && walletBalance < foodFinalTotal) {
       alert(`⚠️ Số dư ví không đủ!\n• Số dư hiện tại: ${Math.max(0, walletBalance).toLocaleString('vi-VN')} đ\n• Tổng tiền món: ${foodFinalTotal.toLocaleString('vi-VN')} đ\nVui lòng nạp thêm tiền vào ví RidePay hoặc chuyển sang thanh toán bằng Tiền mặt.`);
       return;
@@ -4712,8 +4850,6 @@ Quy tắc giao tiếp:
     isPlacingFoodOrderRef.current = true;
     try {
       const deliveryPoint = locationsList.find((l) => l.id === pickupId) || locationsList[0];
-      const orderRestId = cart[0]?.restaurantId || selectedRestaurant?.id || 'rest-pho-thin-01';
-      const orderRest = restaurants.find((r) => r.id === orderRestId) || selectedRestaurant;
       const orderRes = await apiRegistry.food.createOrder({
         restaurantId: orderRestId,
         restaurantName: orderRest?.name || 'Nhà hàng',
@@ -4728,19 +4864,20 @@ Quy tắc giao tiếp:
         autoDispatch: true
       });
 
+      const verifiedTotal = orderRes.total_amount != null ? Math.round(orderRes.total_amount) : foodFinalTotal;
       const payRes = await apiRegistry.payment.processTransaction({
         userId: currentUser?.id || 'usr-customer-001',
-        amount: foodFinalTotal,
+        amount: verifiedTotal,
         method: paymentMethod,
         referenceId: orderRes.order_id,
         referenceType: 'FOOD',
-        description: `Đặt món tại ${selectedRestaurant?.name}`
+        description: `Đặt món tại ${orderRest?.name || selectedRestaurant?.name}`
       });
 
       if (paymentMethod === 'WALLET') {
         setWalletBalance((prev) => {
-          if (prev < foodFinalTotal) return prev;
-          return Math.max(0, prev - foodFinalTotal);
+          if (prev < verifiedTotal) return prev;
+          return Math.max(0, prev - verifiedTotal);
         });
       }
 
@@ -4749,7 +4886,7 @@ Quy tắc giao tiếp:
       : null;
     const assignedFoodShipper = orderRes.driver_id
       ? matchedFoodDrv
-        ? { id: matchedFoodDrv.id, name: matchedFoodDrv.name, plate: matchedFoodDrv.licensePlate }
+        ? { id: matchedFoodDrv.id, name: matchedFoodDrv.name, phone: matchedFoodDrv.phone || '0988***456', plate: matchedFoodDrv.licensePlate }
         : orderRes.shipper || { id: orderRes.driver_id, name: `Tài xế (${orderRes.driver_id})`, plate: '59-X3 888.99' }
       : null;
     const backendFoodSt = String(orderRes.backendStatus || orderRes.status || 'confirmed').toLowerCase();
@@ -4759,9 +4896,9 @@ Quy tắc giao tiếp:
       ...orderRes,
       backendStatus: backendFoodSt,
       paymentMethod,
-      restaurantName: selectedRestaurant?.name,
+      restaurantName: orderRest?.name || selectedRestaurant?.name,
       items: [...cart],
-      total: foodFinalTotal,
+      total: verifiedTotal,
       shipper: assignedFoodShipper,
       assignmentScore: orderRes.assignment_score ?? null,
       assignmentReason: orderRes.assignment_reason || null,
@@ -4771,23 +4908,23 @@ Quy tắc giao tiếp:
     // Push into GrabMerchant real-time orders & revenue (auto-confirmed when merchantOpen)
     const newMerchantOrder = {
       orderId: orderRes.order_id,
-      restaurantName: selectedRestaurant?.name || 'Nhà hàng RideEat',
-      restaurantAddress: selectedRestaurant?.address || 'Quận 1, TP.HCM',
+      restaurantName: orderRest?.name || selectedRestaurant?.name || 'Nhà hàng RideEat',
+      restaurantAddress: orderRest?.address || selectedRestaurant?.address || 'Quận 1, TP.HCM',
       deliveryAddress: deliveryPoint?.address || deliveryPoint?.name || 'Chợ Bến Thành, Quận 1, TP.HCM',
       customerName: currentUser?.name || 'Khách hàng',
       customerPhone: '0908***123',
       orderTime: 'Vừa xong',
       status: backendFoodSt === 'confirmed' ? 'CONFIRMED' : 'PENDING',
       prepMinutes: 15,
-      deliveryFee,
-      pickupPin: Math.floor(1000 + Math.random() * 9000).toString(),
+      deliveryFee: Math.round(orderRes.delivery_fee || deliveryFee),
+      pickupPin: String(orderRes.order_id || '').slice(-4).toUpperCase() || Math.floor(1000 + Math.random() * 9000).toString(),
       shipper: assignedFoodShipper,
       items: cart.map((c) => ({ name: c.name, qty: c.quantity, price: c.price })),
-      total: foodFinalTotal,
+      total: verifiedTotal,
       fromBackend: Boolean(orderRes.fromBackend)
     };
     setMerchantOrders((prev) => [newMerchantOrder, ...prev]);
-    setMerchantTodayRevenue((prev) => prev + foodFinalTotal);
+    setMerchantTodayRevenue((prev) => prev + verifiedTotal);
     if (merchantSoundEnabled) {
       playSoundChime('MERCHANT');
     }
@@ -4795,9 +4932,9 @@ Quy tắc giao tiếp:
     soaEventBus.publish('FOOD_ORDER_CREATED', {
       order: {
         ...orderRes,
-        restaurantName: selectedRestaurant?.name,
+        restaurantName: orderRest?.name || selectedRestaurant?.name,
         items: [...cart],
-        total: foodFinalTotal,
+        total: verifiedTotal,
         customerName: currentUser?.name || 'Khách hàng'
       },
       merchantOrder: newMerchantOrder
@@ -4814,12 +4951,19 @@ Quy tắc giao tiếp:
       customerPhone: newMerchantOrder.customerPhone,
       deliveryAddress: newMerchantOrder.deliveryAddress,
       items: newMerchantOrder.items,
-      total: foodFinalTotal,
-      deliveryFee,
+      total: verifiedTotal,
+      deliveryFee: newMerchantOrder.deliveryFee,
       pickupPin: newMerchantOrder.pickupPin,
       fromBackend: Boolean(orderRes.fromBackend)
     });
     setCart([]);
+    } catch (err) {
+      const msg = err?.message || 'Món ăn hoặc quán ăn hiện không khả dụng.';
+      alert(`⚠️ Không thể đặt món: ${msg}`);
+      apiRegistry.food.getRestaurants(foodSearchQuery).then((res) => {
+        const list = Array.isArray(res?.restaurants) ? res.restaurants : [];
+        if (list.length > 0) syncRestaurantListAndStock(list);
+      }).catch(() => {});
     } finally {
       setTimeout(() => {
         isPlacingFoodOrderRef.current = false;

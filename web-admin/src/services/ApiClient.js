@@ -1783,6 +1783,7 @@ export class FoodApiService extends BaseApiClient {
                     const meta = DISH_META_BY_NAME.get(String(m.name || '').toLowerCase());
                     return {
                       id: m.id,
+                      restaurantId: m.restaurant_id || r.id,
                       categoryCode: meta?.categoryCode || restSeed?.categoryCode || 'ALL',
                       name: m.name,
                       price: Math.round(m.price || 0),
@@ -1853,6 +1854,7 @@ export class FoodApiService extends BaseApiClient {
       '/orders',
       {
         method: 'POST',
+        strict: true,
         body: JSON.stringify(requestBody)
       },
       () => {
@@ -1984,6 +1986,7 @@ export class FoodApiService extends BaseApiClient {
       `/restaurants/${encodeURIComponent(restaurantId)}/menu/${encodeURIComponent(itemId)}`,
       {
         method: 'PATCH',
+        strict: true,
         body: JSON.stringify(body)
       },
       () => ({ id: itemId, restaurant_id: restaurantId, ...body })
@@ -2038,19 +2041,28 @@ export class PromoApiService extends BaseApiClient {
       ]
     });
     const res = await this.request('/vouchers', { method: 'GET' }, defaultVouchers);
-    if (res && !res.vouchers && Array.isArray(res.items) && res.items.length > 0) {
-      const mapped = res.items.map((v) => ({
-        code: v.code,
-        title: v.description || `Ưu đãi ${v.code}`,
-        strategyClass: v.discount_type === 'PERCENTAGE' ? 'PercentageDiscountStrategy' : 'FixedAmountDiscountStrategy',
-        specRule: `MinOrderAmountSpec(>= ${(v.min_order_amount || 0).toLocaleString('vi-VN')}đ)`,
-        type: v.discount_type === 'PERCENTAGE' ? 'PERCENT' : 'FIXED',
-        value: v.discount_value,
-        maxDiscount: v.max_discount_amount || v.discount_value,
-        minOrder: v.min_order_amount || 0,
-        domain: v.applicable_service || 'ALL'
-      }));
-      return { ...res, vouchers: mapped };
+    const rawList = Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : null;
+    if (rawList && rawList.length > 0 && !res?.vouchers) {
+      const mapped = rawList.map((v) => {
+        const isPercent = String(v.discount_type || '').toUpperCase().startsWith('PERCENT');
+        const numericVal = Number(v.discount_value || 0);
+        const minOrd = Number(v.min_order_value ?? v.min_order_amount ?? 0);
+        const maxDisc = Number(
+          v.max_discount ?? v.max_discount_amount ?? (isPercent ? 30000 : numericVal)
+        );
+        return {
+          code: v.code,
+          title: v.title || v.description || `Ưu đãi ${v.code}`,
+          strategyClass: isPercent ? 'PercentageDiscountStrategy' : 'FixedAmountDiscountStrategy',
+          specRule: `MinOrderAmountSpec(>= ${minOrd.toLocaleString('vi-VN')}đ)`,
+          type: isPercent ? 'PERCENT' : 'FIXED',
+          value: numericVal,
+          maxDiscount: maxDisc,
+          minOrder: minOrd,
+          domain: v.applicable_service || 'ALL'
+        };
+      });
+      return { ...(Array.isArray(res) ? {} : res), vouchers: mapped };
     }
     if (res && !res.vouchers) {
       return { ...res, vouchers: defaultVouchers().vouchers };
