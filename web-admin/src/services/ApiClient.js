@@ -620,6 +620,36 @@ export class AuthApiService extends BaseApiClient {
       () => ({ success: true, message: 'Đổi mật khẩu thành công (Demo Simulation).' })
     );
   }
+
+  async listUsers(role = null) {
+    const query = role ? `?role=${encodeURIComponent(role)}&limit=200` : '?limit=200';
+    const res = await this.request(`/users${query}`, { method: 'GET', strict: true });
+    return Array.isArray(res?.items) ? res.items : [];
+  }
+
+  async adminCreateUser({ email, phone = null, fullName, password, role = 'customer' }) {
+    return this.request('/admin/users', {
+      method: 'POST',
+      strict: true,
+      body: JSON.stringify({
+        email: String(email || '').trim(),
+        phone: phone ? String(phone).trim() : null,
+        full_name: String(fullName || '').trim(),
+        password,
+        role: String(role || 'customer').toLowerCase()
+      })
+    });
+  }
+
+  async toggleUserStatus(userId, { isActive, role = null }) {
+    const body = { is_active: Boolean(isActive) };
+    if (role) body.role = String(role).toLowerCase();
+    return this.request(`/users/${encodeURIComponent(userId)}/status`, {
+      method: 'PUT',
+      strict: true,
+      body: JSON.stringify(body)
+    });
+  }
 }
 
 /**
@@ -1436,6 +1466,10 @@ export class RideApiService extends BaseApiClient {
     return res;
   }
 
+  async getAdminStats() {
+    return this.request('/admin/stats', { method: 'GET', strict: true });
+  }
+
   async getRideById(rideId) {
     return this.request(`/${encodeURIComponent(rideId)}`, { method: 'GET' }, () => null);
   }
@@ -1899,6 +1933,25 @@ export class FoodApiService extends BaseApiClient {
     return this.request(`/orders${query}`, { method: 'GET' }, () => []);
   }
 
+  async getAdminStats() {
+    return this.request('/admin/stats', { method: 'GET', strict: true });
+  }
+
+  async createRestaurant({ name, address, latitude = 10.7726, longitude = 106.698, category = 'Món Việt', ownerId = null }) {
+    return this.request('/restaurants', {
+      method: 'POST',
+      strict: true,
+      body: JSON.stringify({
+        name: String(name || '').trim(),
+        address: String(address || '').trim(),
+        latitude: Number(latitude),
+        longitude: Number(longitude),
+        category: String(category || 'Món Việt').trim(),
+        owner_id: ownerId || undefined
+      })
+    });
+  }
+
   async getOrderById(orderId) {
     return this.request(`/orders/${encodeURIComponent(orderId)}`, { method: 'GET' }, () => null);
   }
@@ -2086,6 +2139,45 @@ export class PromoApiService extends BaseApiClient {
       strategyClass: voucher.strategyClass,
       specRule: voucher.specRule
     };
+  }
+
+  async listAllVouchersAdmin() {
+    const res = await this.request('/admin/vouchers', { method: 'GET', strict: true });
+    return Array.isArray(res?.items) ? res.items : [];
+  }
+
+  async createVoucher({
+    code,
+    title,
+    discountType = 'percentage',
+    discountValue,
+    minOrderValue = 0,
+    maxDiscount = null,
+    usageLimit = 500,
+    expiresAt = null
+  }) {
+    return this.request('/vouchers', {
+      method: 'POST',
+      strict: true,
+      body: JSON.stringify({
+        code: String(code || '').trim().toUpperCase(),
+        title: String(title || '').trim(),
+        discount_type: discountType,
+        discount_value: Number(discountValue),
+        min_order_value: Number(minOrderValue || 0),
+        max_discount: maxDiscount !== null && maxDiscount !== '' ? Number(maxDiscount) : null,
+        usage_limit: Number(usageLimit || 500),
+        expires_at: expiresAt || undefined
+      })
+    });
+  }
+
+  async updateVoucher(code, updates) {
+    return this.request(`/vouchers/${encodeURIComponent(code)}`, {
+      method: 'PATCH',
+      strict: true,
+      body: JSON.stringify(updates)
+    });
   }
 }
 
@@ -2394,17 +2486,21 @@ export class UserApiService extends BaseApiClient {
     return this.request('/drivers/me', { method: 'GET' }, () => null);
   }
 
-  async registerDriver({ userId = null, vehicleType = 'motorbike', licensePlate, licenseImageUrl = null }) {
+  async registerDriver({ userId = null, vehicleType = 'motorbike', licensePlate, licenseImageUrl = null, strict = false }) {
+    const rawType = String(vehicleType || 'motorbike').trim().toLowerCase();
     const normalizedVehicle =
-      vehicleType === 'CAR' || vehicleType === 'CAR_4'
-        ? 'car4'
-        : vehicleType === 'CAR_7'
-          ? 'car7'
-          : 'motorbike';
+      rawType === 'car' || rawType === 'car_4' || rawType === 'car4'
+        ? 'car_4'
+        : rawType === 'car_7' || rawType === 'car7'
+          ? 'car_7'
+          : rawType === 'luxury'
+            ? 'luxury'
+            : 'motorbike';
     return this.request(
       '/drivers/register',
       {
         method: 'POST',
+        strict,
         body: JSON.stringify({
           user_id: userId,
           vehicle_type: normalizedVehicle,
@@ -2412,14 +2508,37 @@ export class UserApiService extends BaseApiClient {
           license_image_url: licenseImageUrl || null
         })
       },
-      () => ({
-        user_id: userId,
-        vehicle_type: normalizedVehicle,
-        license_plate: licensePlate,
-        license_image_url: licenseImageUrl,
-        status: 'pending'
-      })
+      strict
+        ? null
+        : () => ({
+            user_id: userId,
+            vehicle_type: normalizedVehicle,
+            license_plate: licensePlate,
+            license_image_url: licenseImageUrl,
+            status: 'pending'
+          })
     );
+  }
+
+  async listDrivers(status = null) {
+    const query = status ? `?status=${encodeURIComponent(status)}&limit=200` : '?limit=200';
+    const res = await this.request(`/drivers${query}`, { method: 'GET', strict: true });
+    return Array.isArray(res?.items) ? res.items : [];
+  }
+
+  async approveDriver(driverId) {
+    return this.request(`/drivers/${encodeURIComponent(driverId)}/approve`, {
+      method: 'POST',
+      strict: true
+    });
+  }
+
+  async rejectDriver(driverId, reason = 'Hồ sơ không đạt yêu cầu kiểm duyệt.') {
+    return this.request(`/drivers/${encodeURIComponent(driverId)}/reject`, {
+      method: 'POST',
+      strict: true,
+      body: JSON.stringify({ reason })
+    });
   }
 }
 

@@ -163,6 +163,16 @@ async def toggle_user_status(
     )
 
 
+@router.post("/admin/users", response_model=UserAccountResponse, status_code=status.HTTP_201_CREATED)
+async def admin_create_user(
+    payload: RegisterRequest,
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
+    service: AuthApplicationService = Depends(get_auth_service),
+) -> UserAccountResponse:
+    """Create a customer, driver, restaurant, or admin account from Admin Control Center."""
+    return await service.admin_create_user(payload)
+
+
 @router.get("/users", response_model=List[UserAccountResponse])
 async def list_users(
     role: Optional[str] = Query(default=None, description="Filter by role"),

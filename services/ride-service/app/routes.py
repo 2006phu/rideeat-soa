@@ -195,6 +195,15 @@ async def ask_ride_ai_support(
     )
 
 
+@router.get("/api/rides/admin/stats")
+async def get_ride_admin_stats(
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
+    service: RideApplicationService = Depends(get_ride_service),
+) -> Dict[str, Any]:
+    """Return daily & weekly ride counts and revenue (Admin RBAC)."""
+    return await service.get_admin_stats()
+
+
 @router.get("/api/rides/{ride_id}", response_model=RideResponse)
 async def get_ride_by_id(
     ride_id: str,

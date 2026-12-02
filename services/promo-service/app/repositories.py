@@ -25,6 +25,12 @@ class VoucherRepository(SqlAlchemyRepository[Voucher]):
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    async def list_all_vouchers(self) -> List[Voucher]:
+        """List every voucher (including inactive/expired) for Admin management."""
+        stmt = select(Voucher).order_by(Voucher.created_at.desc())
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
     async def atomic_consume(self, voucher_id: str) -> bool:
         """Atomically increment used_count only if voucher is active and under usage_limit."""
         stmt = (

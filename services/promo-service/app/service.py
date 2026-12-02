@@ -17,6 +17,7 @@ from app.schemas import (
     FlashSaleConfigRequest,
     LoyaltyEarnRequest,
     LoyaltyRedeemRequest,
+    UpdateVoucherRequest,
 )
 
 
@@ -40,22 +41,38 @@ class PromoApplicationService(BaseApplicationService[VoucherRepository]):
         """Return all active promotional vouchers."""
         return await self.repository.list_active_vouchers()
 
+    async def list_all_vouchers(self) -> List[Voucher]:
+        """Return all vouchers including inactive/expired for Admin dashboard."""
+        return await self.repository.list_all_vouchers()
+
+    @staticmethod
+    def _validate_discount_rule(discount_type: str, discount_value: float) -> str:
+        normalized_type = discount_type.lower().strip()
+        DiscountStrategyFactory.get_strategy(normalized_type)
+        if normalized_type == "percentage" and discount_value > 100:
+            raise BusinessRuleViolationException(
+                "Phần trăm giảm giá phải nằm trong khoảng 1% - 100%.",
+                details={"discount_value": discount_value},
+            )
+        return normalized_type
+
     async def create_voucher(self, payload: CreateVoucherRequest) -> Voucher:
         """Create a new promotional voucher."""
-        code = payload.code.upper().strip()
+        code = payload.code.upper().strip().replace(" ", "")
+        if not code:
+            raise BusinessRuleViolationException("Mã giảm giá không hợp lệ.")
         existing = await self.repository.get_by_code(code)
         if existing is not None:
             raise BusinessRuleViolationException(
                 f"Voucher code '{code}' already exists.",
                 details={"code": code},
             )
-        # Validate strategy type via Factory
-        DiscountStrategyFactory.get_strategy(payload.discount_type)
+        normalized_type = self._validate_discount_rule(payload.discount_type, payload.discount_value)
 
         voucher = Voucher(
             code=code,
-            title=payload.title,
-            discount_type=payload.discount_type.lower().strip(),
+            title=payload.title.strip(),
+            discount_type=normalized_type,
             discount_value=payload.discount_value,
             min_order_value=payload.min_order_value,
             max_discount=payload.max_discount,
@@ -65,6 +82,33 @@ class PromoApplicationService(BaseApplicationService[VoucherRepository]):
             expires_at=payload.expires_at
             or (datetime.now(timezone.utc) + timedelta(days=30)),
         )
+        return await self.repository.save(voucher)
+
+    async def update_voucher(self, code: str, payload: UpdateVoucherRequest) -> Voucher:
+        """Update voucher fields or toggle active status (Admin)."""
+        normalized_code = code.upper().strip()
+        voucher = await self.repository.get_by_code(normalized_code)
+        if voucher is None:
+            raise EntityNotFoundException("Voucher", normalized_code)
+
+        next_type = payload.discount_type if payload.discount_type is not None else voucher.discount_type
+        next_val = payload.discount_value if payload.discount_value is not None else voucher.discount_value
+        voucher.discount_type = self._validate_discount_rule(next_type, next_val)
+        voucher.discount_value = next_val
+
+        if payload.title is not None:
+            voucher.title = payload.title.strip()
+        if payload.min_order_value is not None:
+            voucher.min_order_value = payload.min_order_value
+        if payload.max_discount is not None:
+            voucher.max_discount = payload.max_discount
+        if payload.usage_limit is not None:
+            voucher.usage_limit = payload.usage_limit
+        if payload.is_active is not None:
+            voucher.is_active = bool(payload.is_active)
+        if payload.expires_at is not None:
+            voucher.expires_at = payload.expires_at
+
         return await self.repository.save(voucher)
 
     async def apply_voucher(self, payload: ApplyVoucherRequest) -> ApplyVoucherResponse:

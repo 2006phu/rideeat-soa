@@ -128,20 +128,10 @@ async def seed_demo_vouchers() -> None:
     ]
     async for session in db_manager.get_session():
         voucher_repo = VoucherRepository(session)
-        for item in seed_items:
-            existing = await voucher_repo.get_by_code(item.code)
-            if existing is None:
+        # Only seed initial demo vouchers once when DB is empty so Admin changes persist across restarts.
+        if not await voucher_repo.list_all_vouchers():
+            for item in seed_items:
                 await voucher_repo.save(item)
-            elif item.code == "GIAM20" and (
-                existing.discount_type != item.discount_type
-                or float(existing.discount_value) != float(item.discount_value)
-            ):
-                existing.title = item.title
-                existing.discount_type = item.discount_type
-                existing.discount_value = item.discount_value
-                existing.min_order_value = item.min_order_value
-                existing.max_discount = item.max_discount
-                await voucher_repo.save(existing)
 
         loyalty_repo = LoyaltyAccountRepository(session)
         for uid in ("demo-customer-001", "customer-001", "user-customer-1"):

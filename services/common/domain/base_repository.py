@@ -1,5 +1,6 @@
 """Generic SQLAlchemy Repository Implementation (Inheritance & Generics)."""
 
+from datetime import datetime
 from typing import Any, Generic, List, Optional, Type, TypeVar
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,6 +43,12 @@ class SqlAlchemyRepository(IRepository[ModelType, str], Generic[ModelType]):
         stmt = select(func.count()).select_from(self._model_cls)
         result = await self._session.execute(stmt)
         return int(result.scalar_one() or 0)
+
+    async def list_since(self, since_dt: datetime) -> List[ModelType]:
+        """Return all rows with created_at >= since_dt (used for rolling analytics)."""
+        stmt = select(self._model_cls).where(self._model_cls.created_at >= since_dt)
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
 
     async def save(self, entity: ModelType) -> ModelType:
         self._session.add(entity)

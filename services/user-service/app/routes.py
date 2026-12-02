@@ -150,7 +150,9 @@ async def register_driver_profile(
     current_user: CurrentUser = Depends(get_current_user),
     service: UserApplicationService = Depends(get_user_service),
 ) -> DriverProfileResponse:
-    """Submit a driver onboarding profile in 'pending' status."""
+    """Submit a driver onboarding profile in 'pending' status (Admin may specify target user_id)."""
+    if payload.user_id and payload.user_id.strip() != current_user.uid and current_user.role != UserRole.ADMIN:
+        raise ForbiddenAccessException("Only Admin can register a driver profile for another user.")
     return await service.register_driver(user_id=current_user.uid, payload=payload)
 
 

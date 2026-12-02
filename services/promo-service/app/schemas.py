@@ -6,13 +6,26 @@ from pydantic import BaseModel, Field
 
 
 class CreateVoucherRequest(BaseModel):
-    code: str = Field(..., description="Unique voucher code (e.g. GIAM20)")
-    title: str = Field(..., description="Display title")
+    code: str = Field(..., min_length=2, max_length=32, description="Unique voucher code (e.g. GIAM20)")
+    title: str = Field(..., min_length=2, max_length=128, description="Display title")
     discount_type: str = Field(default="percentage", description="percentage | fixed")
     discount_value: float = Field(..., gt=0, description="Percentage (1..100) or VND amount")
     min_order_value: float = Field(default=0.0, ge=0.0)
-    max_discount: Optional[float] = Field(default=None)
+    max_discount: Optional[float] = Field(default=None, ge=0.0)
     usage_limit: int = Field(default=500, gt=0)
+    expires_at: Optional[datetime] = Field(default=None)
+
+
+class UpdateVoucherRequest(BaseModel):
+    """Admin payload to toggle active state or adjust voucher configuration."""
+
+    title: Optional[str] = Field(default=None, min_length=2, max_length=128)
+    discount_type: Optional[str] = Field(default=None)
+    discount_value: Optional[float] = Field(default=None, gt=0)
+    min_order_value: Optional[float] = Field(default=None, ge=0.0)
+    max_discount: Optional[float] = Field(default=None, ge=0.0)
+    usage_limit: Optional[int] = Field(default=None, gt=0)
+    is_active: Optional[bool] = Field(default=None)
     expires_at: Optional[datetime] = Field(default=None)
 
 

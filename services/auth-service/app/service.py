@@ -59,8 +59,8 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
         self._auth_verifier = auth_verifier
         self._cache = cache_provider
 
-    async def register(self, payload: RegisterRequest) -> AuthTokenResponse:
-        """Register a new user account, hash password, persist, and issue JWT."""
+    async def _create_user_account(self, payload: RegisterRequest) -> UserAccount:
+        """Validate uniqueness, hash password, persist UserAccount, and emit 'user.registered'."""
         normalized_email = payload.email.strip().lower()
         existing_email = await self.repository.get_by_email(normalized_email)
         if existing_email is not None:
@@ -90,6 +90,23 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
         user.change_role(payload.role.strip().lower())
         saved_user = await self.repository.save(user)
 
+        await self.publish_domain_event(
+            topic="user.registered",
+            payload={
+                "user_id": saved_user.id,
+                "email": saved_user.email,
+                "phone": saved_user.phone,
+                "full_name": saved_user.full_name,
+                "role": saved_user.role,
+            },
+            source_service="auth-service",
+        )
+        return saved_user
+
+    async def register(self, payload: RegisterRequest) -> AuthTokenResponse:
+        """Register a new user account, hash password, persist, and issue JWT."""
+        saved_user = await self._create_user_account(payload)
+
         token = self._auth_verifier.create_signed_token(
             uid=saved_user.id,
             email=saved_user.email,
@@ -104,23 +121,16 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
             expires_in_seconds=86400 * 30,
         )
 
-        await self.publish_domain_event(
-            topic="user.registered",
-            payload={
-                "user_id": saved_user.id,
-                "email": saved_user.email,
-                "phone": saved_user.phone,
-                "full_name": saved_user.full_name,
-                "role": saved_user.role,
-            },
-            source_service="auth-service",
-        )
-
         return AuthTokenResponse(
             access_token=token,
             refresh_token=refresh_token,
             user=UserAccountResponse.model_validate(saved_user),
         )
+
+    async def admin_create_user(self, payload: RegisterRequest) -> UserAccountResponse:
+        """Create a new user account of any role on behalf of an Admin without issuing a session token."""
+        saved_user = await self._create_user_account(payload)
+        return UserAccountResponse.model_validate(saved_user)
 
     async def _resolve_driver_vehicle_type(self, user: UserAccount) -> Optional[str]:
         """Resolve vehicle_type ('motorbike' | 'car_4' | etc.) for driver tokens."""

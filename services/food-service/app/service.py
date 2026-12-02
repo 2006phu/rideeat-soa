@@ -20,6 +20,7 @@ from app.schemas import (
 from services.common.cache.redis_client import ICacheProvider, RedisManager
 from services.common.domain.auto_dispatcher import DriverAutoDispatcher
 from services.common.domain.base_service import BaseApplicationService
+from services.common.domain.stats import build_daily_weekly_stats
 from services.common.exceptions import BusinessRuleViolationException, EntityNotFoundException
 from services.common.http_client import InterServiceHttpClient
 from services.common.messaging.interfaces import DomainEvent, IEventPublisher
@@ -561,6 +562,17 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         if role == "admin":
             return await self._repository.list_all(skip=skip, limit=limit)
         return await self._repository.list_by_customer(user_id, skip=skip, limit=limit)
+
+    async def get_admin_stats(self) -> Dict[str, Any]:
+        """Return today & 7-day rolling food order counts and delivered revenue (UTC+7)."""
+        cutoff = datetime.now(timezone.utc) - timedelta(days=8)
+        records = await self._repository.list_since(cutoff)
+        return build_daily_weekly_stats(
+            records,
+            amount_attr="total_amount",
+            completed_status="delivered",
+            cancelled_status="cancelled",
+        )
 
     async def list_available_orders(self, skip: int = 0, limit: int = 50) -> List[FoodOrder]:
         """List confirmed/prepared food orders waiting for a delivery driver."""

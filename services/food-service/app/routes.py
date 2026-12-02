@@ -104,8 +104,13 @@ async def create_restaurant(
     current_user: CurrentUser = Depends(get_current_user),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> RestaurantResponse:
-    """Register a new partner restaurant."""
-    restaurant = await service.create_restaurant(owner_id=current_user.uid, req=payload)
+    """Register a new partner restaurant (Admin may specify owner_id)."""
+    target_owner_id = current_user.uid
+    if payload.owner_id and payload.owner_id.strip() != current_user.uid:
+        if current_user.role != UserRole.ADMIN:
+            raise ForbiddenAccessException("Only Admin can assign a restaurant to another owner.")
+        target_owner_id = payload.owner_id.strip()
+    restaurant = await service.create_restaurant(owner_id=target_owner_id, req=payload)
     return RestaurantResponse.model_validate(restaurant)
 
 
@@ -238,6 +243,15 @@ async def create_food_order(
     """Place a new food delivery order from cart or explicit items."""
     order = await service.create_order(customer_id=current_user.uid, req=payload)
     return FoodOrderResponse.model_validate(order)
+
+
+@router.get("/api/food/admin/stats")
+async def get_food_admin_stats(
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
+    service: FoodApplicationService = Depends(get_food_service),
+) -> Dict[str, Any]:
+    """Return daily & weekly food order counts and revenue (Admin RBAC)."""
+    return await service.get_admin_stats()
 
 
 @router.get("/api/food/orders", response_model=List[FoodOrderResponse])

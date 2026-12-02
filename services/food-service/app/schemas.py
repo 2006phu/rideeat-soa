@@ -17,6 +17,7 @@ class CreateRestaurantRequest(BaseModel):
     close_time: str = Field(default="22:30")
     banner_url: Optional[str] = Field(default=None)
     rating: float = Field(default=4.8, ge=1.0, le=5.0)
+    owner_id: Optional[str] = Field(default=None, description="Admin-only owner user ID override")
 
 
 class ToggleRestaurantOpenRequest(BaseModel):

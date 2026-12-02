@@ -15,6 +15,7 @@ from app.schemas import (
     LoyaltyAccountResponse,
     LoyaltyEarnRequest,
     LoyaltyRedeemRequest,
+    UpdateVoucherRequest,
     VoucherResponse,
 )
 from app.service import PromoApplicationService
@@ -53,6 +54,16 @@ async def list_vouchers(
     return [VoucherResponse.model_validate(v) for v in vouchers]
 
 
+@router.get("/admin/vouchers", response_model=List[VoucherResponse])
+async def list_all_vouchers_admin(
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
+    service: PromoApplicationService = Depends(get_promo_service),
+) -> List[VoucherResponse]:
+    """List all promotional vouchers including inactive/expired ones (Admin RBAC)."""
+    vouchers = await service.list_all_vouchers()
+    return [VoucherResponse.model_validate(v) for v in vouchers]
+
+
 @router.post("/vouchers", response_model=VoucherResponse, status_code=status.HTTP_201_CREATED)
 async def create_voucher(
     payload: CreateVoucherRequest,
@@ -61,6 +72,18 @@ async def create_voucher(
 ) -> VoucherResponse:
     """Create a new promotional voucher (Admin RBAC)."""
     voucher = await service.create_voucher(payload)
+    return VoucherResponse.model_validate(voucher)
+
+
+@router.patch("/vouchers/{code}", response_model=VoucherResponse)
+async def update_voucher(
+    code: str,
+    payload: UpdateVoucherRequest,
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
+    service: PromoApplicationService = Depends(get_promo_service),
+) -> VoucherResponse:
+    """Enable/disable or update an existing promotional voucher (Admin RBAC)."""
+    voucher = await service.update_voucher(code, payload)
     return VoucherResponse.model_validate(voucher)
 
 

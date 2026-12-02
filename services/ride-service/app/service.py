@@ -1,5 +1,6 @@
 """Ride Application Service orchestrating Pricing Strategies, Inter-Service Calls, WebSockets & Kafka Events."""
 
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.ai_assistant import RideAIAssistant
@@ -18,6 +19,7 @@ from app.websocket_manager import RideTrackingWebSocketManager
 from services.common.cache.redis_client import RedisManager
 from services.common.domain.auto_dispatcher import DriverAutoDispatcher
 from services.common.domain.base_service import BaseApplicationService
+from services.common.domain.stats import build_daily_weekly_stats
 from services.common.exceptions import EntityNotFoundException
 from services.common.http_client import InterServiceHttpClient
 from services.common.messaging.interfaces import IEventPublisher
@@ -372,6 +374,17 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         if role == "admin":
             return await self._repository.list_all(skip=skip, limit=limit)
         return await self._repository.list_by_customer(user_id, skip=skip, limit=limit)
+
+    async def get_admin_stats(self) -> Dict[str, Any]:
+        """Return today & 7-day rolling ride counts and completed revenue (UTC+7)."""
+        cutoff = datetime.now(timezone.utc) - timedelta(days=8)
+        records = await self._repository.list_since(cutoff)
+        return build_daily_weekly_stats(
+            records,
+            amount_attr="final_price",
+            completed_status=RideStatus.COMPLETED.value,
+            cancelled_status=RideStatus.CANCELLED.value,
+        )
 
     async def list_available_rides(
         self,
