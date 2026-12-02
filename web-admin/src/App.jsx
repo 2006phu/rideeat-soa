@@ -9,6 +9,7 @@ import WaveInput from './components/WaveInput.jsx';
 import StarRating from './components/StarRating.jsx';
 import LoginForm from './components/LoginForm.jsx';
 import CustomerHome3D from './components/CustomerHome3D.jsx';
+import AdminControlCenter from './components/AdminControlCenter.jsx';
 import iconBike3D from './assets/icons3d/bike.png';
 import iconFood3D from './assets/icons3d/food.png';
 import iconCoin3D from './assets/icons3d/coin.png';
@@ -6279,11 +6280,6 @@ Quy tắc giao tiếp:
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    {trackedRide.assignmentReason && (
-                      <span className="metric-pill" style={{ background: '#eff6ff', color: '#1d4ed8', border: '1px solid #93c5fd', fontWeight: 700 }}>
-                        ⚡ {trackedRide.assignmentReason}
-                      </span>
-                    )}
                     {(trackedRide.scheduledLabel || trackedRide.scheduledAt) && (
                       <span className="metric-pill" style={{ background: '#ecfdf5', color: '#166534', border: '1px solid #86efac', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
                         <Calendar className="w-3.5 h-3.5 text-emerald-600" />
@@ -7024,11 +7020,6 @@ Quy tắc giao tiếp:
                         ? `Tài xế: ${activeFoodOrder.shipper.name}${activeFoodOrder.shipper.plate ? ` (${activeFoodOrder.shipper.plate})` : ''}`
                         : 'Đang chờ quán & điều phối tài xế...'}
                     </div>
-                    {activeFoodOrder.assignmentReason && (
-                      <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#059669', marginTop: '3px' }}>
-                        ⚡ {activeFoodOrder.assignmentReason}
-                      </div>
-                    )}
                   </div>
                   <span className="oop-tag">
                     {activeFoodOrder.state === 'CANCELLED' ? (
@@ -7641,11 +7632,6 @@ Quy tắc giao tiếp:
                   <div className="price-sub" style={{ marginTop: '2px' }}>
                     Khách nhận: <strong>{activeFoodDelivery.customerName}</strong> ({activeFoodDelivery.customerPhone})
                   </div>
-                  {activeFoodDelivery.assignmentReason && (
-                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#059669', marginTop: '3px' }}>
-                      ⚡ {activeFoodDelivery.assignmentReason}
-                    </div>
-                  )}
                 </div>
                 <span
                   className="badge-soa"
@@ -7783,11 +7769,6 @@ Quy tắc giao tiếp:
                   <div className="price-sub" style={{ marginTop: '2px' }}>
                     Khách hàng: <strong>{activeRide.customerName || 'Nguyễn Văn A'}</strong> ({activeRide.customerPhone || '0901***888'})
                   </div>
-                  {activeRide.assignmentReason && (
-                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#059669', marginTop: '3px' }}>
-                      ⚡ {activeRide.assignmentReason}
-                    </div>
-                  )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <button
@@ -8872,45 +8853,28 @@ Quy tắc giao tiếp:
 
       {/* MÀN HÌNH QUẢN TRỊ VIÊN (CHỈ ADMIN MỚI THẤY) */}
       {activeTab === 'ADMIN' && (
-        <div>
-          <div className="grid-3" style={{ marginBottom: '18px' }}>
-            {microservicesCatalog.map((svc) => (
-              <div key={svc.id} className="card">
-                <div className="card-header">
-                  <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Server className="w-4 h-4 text-purple-600" />
-                    <span>{svc.name}</span>
-                  </div>
-                  <span className="oop-tag">:{svc.port}</span>
-                </div>
-                <div className="price-sub">{svc.boundedContext}</div>
-              </div>
-            ))}
-          </div>
-
-          <div className="card">
-            <div className="card-header">
-              <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Radio className="w-4 h-4 text-emerald-500 animate-pulse" />
-                <span>Nhật ký hoạt động hệ thống</span>
-              </div>
-            </div>
-            <div className="event-log">
-              {eventLogs.length === 0 ? (
-                <div className="price-sub">Chưa có sự kiện mới.</div>
-              ) : (
-                eventLogs.map((ev) => (
-                  <div key={ev.id} className="event-row">
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <strong>{ev.eventName || ev.endpoint}</strong>
-                      <span className="price-sub mono">{ev.service}</span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
+        <AdminControlCenter
+          microservicesCatalog={microservicesCatalog}
+          eventLogs={eventLogs}
+          onVouchersChanged={() => {
+            apiRegistry.promo.getVouchers().then((res) => {
+              if (res?.vouchers) setVouchers(res.vouchers);
+            });
+          }}
+          onRestaurantsChanged={() => {
+            const userPoint = locationsList.find((l) => l.id === pickupId) || locationsList[0];
+            apiRegistry.food
+              .getRestaurants(foodSearchQuery, {
+                lat: userPoint?.lat ?? 10.7726,
+                lng: userPoint?.lng ?? 106.698,
+                maxDistanceKm: foodMaxDistanceKm
+              })
+              .then((res) => {
+                const list = Array.isArray(res?.restaurants) ? res.restaurants : [];
+                syncRestaurantListAndStock(list);
+              });
+          }}
+        />
       )}
 
       {/* FLOATING AI CHAT WIDGET */}
