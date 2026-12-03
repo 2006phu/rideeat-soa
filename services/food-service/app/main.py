@@ -97,6 +97,10 @@ async def lifespan(app: FastAPI):
         service_name="rating-service",
         base_url=settings.RATING_SERVICE_URL,
     )
+    payment_client = InterServiceHttpClient(
+        service_name="payment-service",
+        base_url=settings.PAYMENT_SERVICE_URL,
+    )
     auto_dispatcher = DriverAutoDispatcher(
         map_client=map_client,
         user_client=user_client,
@@ -112,6 +116,7 @@ async def lifespan(app: FastAPI):
     app.state.cart_manager = cart_manager
     app.state.event_bus = event_bus
     app.state.promo_client = promo_client
+    app.state.payment_client = payment_client
     app.state.ws_manager = ws_manager
     app.state.ai_recommender = ai_recommender
     app.state.auto_dispatcher = auto_dispatcher
@@ -123,6 +128,7 @@ async def lifespan(app: FastAPI):
                 event_bus=event_bus,
                 ws_manager=ws_manager,
                 max_age_minutes=ORDER_AUTO_CANCEL_MINUTES,
+                payment_client=payment_client,
             )
             break
 

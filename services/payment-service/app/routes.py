@@ -15,6 +15,8 @@ from app.schemas import (
     PaymentTransactionResponse,
     ProcessPaymentRequest,
     RefundPaymentRequest,
+    RollbackPaymentRequest,
+    RollbackPaymentResponse,
     WalletResponse,
     WalletTopupRequest,
     WalletWithdrawRequest,
@@ -98,6 +100,24 @@ async def process_payment(
         raise ForbiddenAccessException("Cannot charge another user's wallet.")
     tx = await service.process_payment(payload)
     return PaymentTransactionResponse.model_validate(tx)
+
+
+@router.post("/rollback", response_model=RollbackPaymentResponse)
+@router.post("/refund-by-reference", response_model=RollbackPaymentResponse)
+async def rollback_payment_by_reference(
+    payload: RollbackPaymentRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    service: PaymentApplicationService = Depends(get_payment_service),
+) -> RollbackPaymentResponse:
+    """Idempotently rollback a settled payment by ride_id/order_id and refund the customer's wallet."""
+    expected_uid = None if current_user.role == UserRole.ADMIN else current_user.uid
+    result = await service.rollback_payment_by_reference(
+        reference_id=payload.reference_id,
+        reference_type=payload.reference_type,
+        reason=payload.reason,
+        expected_user_id=expected_uid,
+    )
+    return RollbackPaymentResponse.model_validate(result)
 
 
 @router.post("/{tx_id}/refund", response_model=PaymentTransactionResponse)

@@ -59,6 +59,7 @@ def get_ride_service(
         ai_assistant=request.app.state.ai_assistant,
         weather_service=getattr(request.app.state, "weather_service", None),
         auto_dispatcher=getattr(request.app.state, "auto_dispatcher", None),
+        payment_client=getattr(request.app.state, "payment_client", None),
     )
 
 

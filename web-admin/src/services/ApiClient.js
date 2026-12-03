@@ -2332,7 +2332,8 @@ export class PaymentApiService extends BaseApiClient {
           amount,
           method,
           reference_id: referenceId,
-          reference_type: referenceType
+          reference_type: referenceType,
+          description
         })
       },
       () => {
@@ -2372,6 +2373,30 @@ export class PaymentApiService extends BaseApiClient {
           timestamp: new Date().toLocaleString('vi-VN')
         };
       }
+    );
+  }
+
+  async rollbackByReference({ referenceId, referenceType = 'ride', reason = 'Cancelled by customer' }) {
+    return this.request(
+      '/rollback',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          reference_id: referenceId,
+          reference_type: referenceType,
+          reason
+        })
+      },
+      () => ({
+        refunded: false,
+        already_refunded: false,
+        status: 'offline_fallback',
+        reference_id: referenceId,
+        reference_type: referenceType,
+        refunded_amount: 0,
+        wallet_balance: null,
+        message: 'Backend payment-service unavailable'
+      })
     );
   }
 }

@@ -157,5 +157,9 @@ class FoodOrderResponse(BaseModel):
     promo_code: Optional[str] = None
     assignment_score: Optional[float] = None
     assignment_reason: Optional[str] = None
+    refund_status: Optional[str] = None
+    refunded_amount: float = 0.0
+    wallet_balance: Optional[float] = None
+    refund_transaction_id: Optional[str] = None
     created_at: datetime
     updated_at: datetime

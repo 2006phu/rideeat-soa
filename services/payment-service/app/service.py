@@ -6,10 +6,10 @@ import os
 import urllib.parse
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from services.common.domain.base_service import BaseApplicationService
-from services.common.exceptions import BusinessRuleViolationException
+from services.common.exceptions import BusinessRuleViolationException, ForbiddenAccessException
 from services.common.messaging.interfaces import IEventPublisher
 from app.invoice_generator import InvoiceGenerator
 from app.models import (
@@ -184,21 +184,10 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
             self.logger.warning(f"Non-fatal Kafka publish error after payment settlement: {exc}")
         return tx
 
-    async def refund_payment(
-        self, tx_id: str, payload: Optional[RefundPaymentRequest] = None
-    ) -> PaymentTransaction:
-        """Refund a settled payment transaction and return funds to the user's wallet."""
-        tx = await self.repository.get_by_id_or_raise(tx_id)
-        if tx.transaction_type != TransactionType.PAYMENT.value:
-            raise BusinessRuleViolationException(
-                f"Only '{TransactionType.PAYMENT.value}' transactions can be refunded.",
-                details={"transaction_id": tx.id, "transaction_type": tx.transaction_type},
-            )
-
-        tx.mark_refunded()
-        tx = await self.repository.save(tx)
-
-        # Credit refunded amount back to user's wallet atomically
+    async def _credit_wallet_and_record_refund(
+        self, tx: PaymentTransaction, refund_reason: str
+    ) -> Tuple[Wallet, PaymentTransaction]:
+        """Atomically credit refunded amount to wallet, record REFUND ledger entry, and emit Kafka event."""
         if hasattr(self._wallet_repo, "atomic_deposit"):
             wallet = await self._wallet_repo.atomic_deposit(tx.user_id, tx.amount)
         else:
@@ -206,9 +195,6 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
             wallet.deposit(tx.amount)
             wallet = await self._wallet_repo.save(wallet)
 
-        refund_reason = (
-            payload.reason if payload and payload.reason else f"Refund for tx {tx.id}"
-        )
         refund_record = PaymentTransaction(
             user_id=tx.user_id,
             reference_id=tx.reference_id,
@@ -219,24 +205,184 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
             status=TransactionStatus.SUCCESS.value,
             description=refund_reason,
         )
-        await self.repository.save(refund_record)
+        saved_refund = await self.repository.save(refund_record)
 
         try:
             await self.publish_domain_event(
                 topic="payment.refunded",
                 payload={
                     "original_transaction_id": tx.id,
-                    "refund_transaction_id": refund_record.id,
+                    "refund_transaction_id": saved_refund.id,
                     "user_id": tx.user_id,
                     "reference_id": tx.reference_id,
+                    "reference_type": tx.reference_type,
                     "amount": tx.amount,
                     "wallet_balance": wallet.balance,
+                    "reason": refund_reason,
                 },
                 source_service="payment-service",
             )
         except Exception as exc:
             self.logger.warning(f"Non-fatal Kafka publish error on payment.refunded: {exc}")
+        return wallet, saved_refund
+
+    async def refund_payment(
+        self, tx_id: str, payload: Optional[RefundPaymentRequest] = None
+    ) -> PaymentTransaction:
+        """Refund a settled payment transaction and return funds to the user's wallet."""
+        tx = await self.repository.get_by_id_or_raise(tx_id)
+        if tx.transaction_type != TransactionType.PAYMENT.value:
+            raise BusinessRuleViolationException(
+                f"Only '{TransactionType.PAYMENT.value}' transactions can be refunded.",
+                details={"transaction_id": tx.id, "transaction_type": tx.transaction_type},
+            )
+        if (tx.payment_method or "").strip().lower() == PaymentMethod.CASH.value:
+            raise BusinessRuleViolationException(
+                "Cash transactions were not debited from wallet and cannot be refunded to wallet.",
+                details={"transaction_id": tx.id, "payment_method": tx.payment_method},
+            )
+
+        if hasattr(self.repository, "atomic_mark_refunded"):
+            claimed = await self.repository.atomic_mark_refunded(tx.id)
+            if not claimed:
+                raise BusinessRuleViolationException(
+                    "Transaction is already refunded or not in a settled state.",
+                    details={"transaction_id": tx.id, "status": tx.status},
+                )
+            tx.status = TransactionStatus.REFUNDED.value
+        else:
+            tx.mark_refunded()
+            tx = await self.repository.save(tx)
+
+        refund_reason = (
+            payload.reason if payload and payload.reason else f"Refund for tx {tx.id}"
+        )
+        await self._credit_wallet_and_record_refund(tx, refund_reason)
         return tx
+
+    async def rollback_payment_by_reference(
+        self,
+        reference_id: str,
+        reference_type: str = "ride",
+        reason: Optional[str] = None,
+        expected_user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Idempotently rollback a settled payment by ride_id/order_id and refund wallet."""
+        normalized_ref_type = self._normalize_reference_type(reference_type)
+
+        async def _find_payment_tx(ref_type: str) -> Optional[PaymentTransaction]:
+            if hasattr(self.repository, "get_payment_by_reference"):
+                return await self.repository.get_payment_by_reference(reference_id, ref_type)
+            candidate = await self.repository.get_by_reference(reference_id, ref_type)
+            if candidate is not None and getattr(candidate, "transaction_type", None) == TransactionType.PAYMENT.value:
+                return candidate
+            return None
+
+        tx = await _find_payment_tx(normalized_ref_type)
+        if tx is None and normalized_ref_type == ReferenceType.FOOD_ORDER.value:
+            tx = await _find_payment_tx("food")
+
+        if tx is None:
+            return {
+                "refunded": False,
+                "already_refunded": False,
+                "status": "no_payment_found",
+                "reference_id": reference_id,
+                "reference_type": normalized_ref_type,
+                "original_transaction_id": None,
+                "refund_transaction_id": None,
+                "payment_method": None,
+                "refunded_amount": 0.0,
+                "wallet_balance": None,
+                "message": "Không tìm thấy giao dịch thanh toán cần hoàn tiền cho mã tham chiếu này.",
+            }
+
+        if expected_user_id and tx.user_id != expected_user_id:
+            raise ForbiddenAccessException("Cannot rollback another user's payment transaction.")
+
+        async def _already_refunded_response() -> Dict[str, Any]:
+            wallet = await self.get_wallet(tx.user_id)
+            existing_refund = (
+                await self.repository.get_refund_by_reference(tx.reference_id, tx.reference_type)
+                if hasattr(self.repository, "get_refund_by_reference")
+                else None
+            )
+            return {
+                "refunded": False,
+                "already_refunded": True,
+                "status": "already_refunded",
+                "reference_id": tx.reference_id,
+                "reference_type": tx.reference_type,
+                "original_transaction_id": tx.id,
+                "refund_transaction_id": existing_refund.id if existing_refund else None,
+                "payment_method": tx.payment_method,
+                "refunded_amount": 0.0,
+                "wallet_balance": wallet.balance,
+                "message": "Giao dịch này đã được hoàn tiền trước đó.",
+            }
+
+        if tx.status == TransactionStatus.REFUNDED.value:
+            return await _already_refunded_response()
+
+        if tx.status != TransactionStatus.SUCCESS.value:
+            return {
+                "refunded": False,
+                "already_refunded": False,
+                "status": "not_applicable",
+                "reference_id": tx.reference_id,
+                "reference_type": tx.reference_type,
+                "original_transaction_id": tx.id,
+                "refund_transaction_id": None,
+                "payment_method": tx.payment_method,
+                "refunded_amount": 0.0,
+                "wallet_balance": None,
+                "message": f"Giao dịch đang ở trạng thái '{tx.status}', chưa trừ tiền nên không cần hoàn.",
+            }
+
+        # Cash Guard: cash orders were never debited from wallet and must NOT credit wallet on cancel
+        if (tx.payment_method or "").strip().lower() == PaymentMethod.CASH.value:
+            return {
+                "refunded": False,
+                "already_refunded": False,
+                "status": "not_applicable",
+                "reference_id": tx.reference_id,
+                "reference_type": tx.reference_type,
+                "original_transaction_id": tx.id,
+                "refund_transaction_id": None,
+                "payment_method": tx.payment_method,
+                "refunded_amount": 0.0,
+                "wallet_balance": None,
+                "message": "Đơn thanh toán tiền mặt chưa thu phí, không phát sinh hoàn tiền vào ví.",
+            }
+
+        if hasattr(self.repository, "atomic_mark_refunded"):
+            claimed = await self.repository.atomic_mark_refunded(tx.id)
+            if not claimed:
+                return await _already_refunded_response()
+            tx.status = TransactionStatus.REFUNDED.value
+        else:
+            tx.mark_refunded()
+            tx = await self.repository.save(tx)
+
+        refund_reason = (
+            reason.strip()
+            if reason and reason.strip()
+            else f"Hoàn tiền hủy {normalized_ref_type} #{tx.reference_id[:8].upper()}"
+        )
+        wallet, refund_record = await self._credit_wallet_and_record_refund(tx, refund_reason)
+        return {
+            "refunded": True,
+            "already_refunded": False,
+            "status": "refunded",
+            "reference_id": tx.reference_id,
+            "reference_type": tx.reference_type,
+            "original_transaction_id": tx.id,
+            "refund_transaction_id": refund_record.id,
+            "payment_method": tx.payment_method,
+            "refunded_amount": tx.amount,
+            "wallet_balance": wallet.balance,
+            "message": f"Đã hoàn {int(round(tx.amount)):,} VND về ví RideEatPay.",
+        }
 
     async def list_user_transactions(
         self, user_id: str, skip: int = 0, limit: int = 50

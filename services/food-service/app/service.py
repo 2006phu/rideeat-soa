@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
 from fastapi import WebSocket
@@ -34,11 +35,54 @@ logger = logging.getLogger(__name__)
 ORDER_AUTO_CANCEL_MINUTES = 5
 
 
+async def _trigger_food_payment_rollback(
+    payment_client: Optional[InterServiceHttpClient],
+    order: FoodOrder,
+    reason: str,
+) -> Dict[str, Any]:
+    """Synchronously trigger idempotent Saga refund on payment-service when a food order is cancelled."""
+    fallback = {
+        "refund_status": "pending_async",
+        "refunded_amount": 0.0,
+        "wallet_balance": None,
+        "refund_transaction_id": None,
+    }
+    if payment_client is None:
+        return fallback
+
+    internal_secret = os.getenv("INTERNAL_SERVICE_SECRET", "rideeat-internal-service-secret-2026")
+    resp = await payment_client.request(
+        method="POST",
+        path="/api/payments/rollback",
+        json_body={
+            "reference_id": order.id,
+            "reference_type": "food_order",
+            "user_id": order.customer_id,
+            "reason": f"Hoàn tiền hủy đơn #{order.id[:8].upper()}: {reason}",
+        },
+        headers={
+            "X-Internal-Service-Key": internal_secret,
+            "X-User-ID": order.customer_id,
+            "X-User-Role": "admin",
+        },
+        raise_on_error=False,
+    )
+    if not resp or not isinstance(resp, dict):
+        return fallback
+    return {
+        "refund_status": str(resp.get("status") or "pending_async"),
+        "refunded_amount": float(resp.get("refunded_amount") or 0.0),
+        "wallet_balance": resp.get("wallet_balance"),
+        "refund_transaction_id": resp.get("refund_transaction_id"),
+    }
+
+
 async def expire_stale_food_orders(
     session,
     event_bus: Optional[IEventPublisher] = None,
     ws_manager: Optional["OrderTrackingWebSocketManager"] = None,
     max_age_minutes: int = ORDER_AUTO_CANCEL_MINUTES,
+    payment_client: Optional[InterServiceHttpClient] = None,
 ) -> List[FoodOrder]:
     """Auto-cancel pending/confirmed/preparing orders older than max_age_minutes."""
     repo = FoodOrderRepository(session=session)
@@ -54,6 +98,13 @@ async def expire_stale_food_orders(
         order.cancel_order(reason=reason)
         saved = await repo.save(order)
         record_order_state_transition("food", prev_status, saved.status)
+        refund_info = await _trigger_food_payment_rollback(
+            payment_client, saved, saved.cancel_reason or reason
+        )
+        saved.refund_status = refund_info["refund_status"]
+        saved.refunded_amount = refund_info["refunded_amount"]
+        saved.wallet_balance = refund_info["wallet_balance"]
+        saved.refund_transaction_id = refund_info["refund_transaction_id"]
         cancelled_orders.append(saved)
 
         event_payload = {
@@ -62,6 +113,9 @@ async def expire_stale_food_orders(
             "restaurant_id": saved.restaurant_id,
             "reason": saved.cancel_reason,
             "status": saved.status,
+            "total_amount": saved.total_amount,
+            "payment_method": saved.payment_method,
+            **refund_info,
         }
         if event_bus is not None:
             try:
@@ -139,6 +193,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         ws_manager: OrderTrackingWebSocketManager,
         ai_recommender: FoodAIRecommender,
         auto_dispatcher: Optional[DriverAutoDispatcher] = None,
+        payment_client: Optional[InterServiceHttpClient] = None,
     ) -> None:
         super().__init__(repository=order_repository, event_publisher=event_publisher)
         self._restaurant_repo = restaurant_repository
@@ -149,6 +204,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         self._ws_manager = ws_manager
         self._ai_recommender = ai_recommender
         self._auto_dispatcher = auto_dispatcher
+        self._payment_client = payment_client
 
     @staticmethod
     def _menu_cache_key(restaurant_id: str) -> str:
@@ -578,6 +634,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
             event_bus=self._event_publisher,
             ws_manager=self._ws_manager,
             max_age_minutes=max_age_minutes,
+            payment_client=self._payment_client,
         )
 
     async def get_order(self, order_id: str, retry_auto_dispatch: bool = False) -> FoodOrder:
@@ -857,7 +914,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         return saved
 
     async def cancel_order(self, order_id: str, reason: str, by_customer: bool = False) -> FoodOrder:
-        """Cancel a food order and emit 'order.cancelled'."""
+        """Cancel a food order, trigger Saga payment rollback, and emit 'order.cancelled'."""
         order = await self._repository.get_by_id_or_raise(order_id)
         assigned_driver_id = order.driver_id
         prev_status = order.status
@@ -867,12 +924,23 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         if self._auto_dispatcher is not None and assigned_driver_id:
             await self._auto_dispatcher.release_driver_lock(assigned_driver_id)
 
+        refund_info = await _trigger_food_payment_rollback(
+            self._payment_client, saved, saved.cancel_reason or reason
+        )
+        saved.refund_status = refund_info["refund_status"]
+        saved.refunded_amount = refund_info["refunded_amount"]
+        saved.wallet_balance = refund_info["wallet_balance"]
+        saved.refund_transaction_id = refund_info["refund_transaction_id"]
+
         event_payload = {
             "order_id": saved.id,
             "customer_id": saved.customer_id,
             "restaurant_id": saved.restaurant_id,
             "reason": saved.cancel_reason,
             "status": saved.status,
+            "total_amount": saved.total_amount,
+            "payment_method": saved.payment_method,
+            **refund_info,
         }
         await self.publish_domain_event(
             topic="order.cancelled",

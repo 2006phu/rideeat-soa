@@ -150,6 +150,7 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
+      - INTERNAL_SERVICE_SECRET=${INTERNAL_SERVICE_SECRET:-rideeat-internal-service-secret-2026}
       - MAP_SERVICE_URL=http://map-service:8005
       - PAYMENT_SERVICE_URL=http://payment-service:8006
       - PROMO_SERVICE_URL=http://promo-service:8008
@@ -184,6 +185,7 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
+      - INTERNAL_SERVICE_SECRET=${INTERNAL_SERVICE_SECRET:-rideeat-internal-service-secret-2026}
       - MAP_SERVICE_URL=http://map-service:8005
       - PAYMENT_SERVICE_URL=http://payment-service:8006
       - PROMO_SERVICE_URL=http://promo-service:8008
@@ -239,6 +241,7 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-rideeat-super-secret-jwt-key-2026-soa-enterprise}
+      - INTERNAL_SERVICE_SECRET=${INTERNAL_SERVICE_SECRET:-rideeat-internal-service-secret-2026}
       - VNPAY_TMN_CODE=${VNPAY_TMN_CODE:-}
       - VNPAY_HASH_SECRET=${VNPAY_HASH_SECRET:-}
       - VNPAY_URL=${VNPAY_URL:-https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html}

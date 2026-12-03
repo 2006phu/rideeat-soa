@@ -412,6 +412,324 @@ class TestIntegrationServices(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(saved_calls), 0)
 
+    async def test_10_rollback_payment_idempotency_and_cash_guard(self) -> None:
+        """Verifies rollback_payment_by_reference refunds wallet once, emits payment.refunded, and skips cash."""
+        wallet_entity = payment_models.Wallet(
+            id="wal-rb-1",
+            user_id="demo-customer-001",
+            balance=420_000.0,
+            currency="VND",
+        )
+        tx_store = [
+            payment_models.PaymentTransaction(
+                id="tx-wallet-ride-1",
+                user_id="demo-customer-001",
+                reference_id="ride-rb-001",
+                reference_type=payment_models.ReferenceType.RIDE.value,
+                transaction_type=payment_models.TransactionType.PAYMENT.value,
+                payment_method=payment_models.PaymentMethod.WALLET.value,
+                amount=80_000.0,
+                status=payment_models.TransactionStatus.SUCCESS.value,
+                description="Ride payment",
+            ),
+            payment_models.PaymentTransaction(
+                id="tx-cash-ride-2",
+                user_id="demo-customer-001",
+                reference_id="ride-cash-002",
+                reference_type=payment_models.ReferenceType.RIDE.value,
+                transaction_type=payment_models.TransactionType.PAYMENT.value,
+                payment_method=payment_models.PaymentMethod.CASH.value,
+                amount=50_000.0,
+                status=payment_models.TransactionStatus.SUCCESS.value,
+                description="Cash ride payment",
+            ),
+        ]
+        published_events = []
+
+        class _StubTxRepo:
+            async def get_payment_by_reference(self, ref_id: str, ref_type=None):
+                for item in reversed(tx_store):
+                    if item.reference_id == ref_id and item.transaction_type == "payment":
+                        if not ref_type or item.reference_type == ref_type:
+                            return item
+                return None
+
+            async def get_refund_by_reference(self, ref_id: str, ref_type=None):
+                for item in reversed(tx_store):
+                    if item.reference_id == ref_id and item.transaction_type == "refund":
+                        if not ref_type or item.reference_type == ref_type:
+                            return item
+                return None
+
+            async def atomic_mark_refunded(self, tx_id: str) -> bool:
+                for item in tx_store:
+                    if item.id == tx_id and item.transaction_type == "payment" and item.status == "success":
+                        item.status = "refunded"
+                        return True
+                return False
+
+            async def save(self, entity):
+                if not getattr(entity, "id", None):
+                    entity.id = f"tx-refund-{len(tx_store) + 1}"
+                if entity not in tx_store:
+                    tx_store.append(entity)
+                return entity
+
+        class _StubWalletRepo:
+            async def get_or_create_wallet(self, user_id: str, initial_balance: float = 500_000.0):
+                return wallet_entity
+
+            async def atomic_deposit(self, user_id: str, amount: float):
+                wallet_entity.deposit(amount)
+                return wallet_entity
+
+        class _StubPublisher:
+            async def publish(self, event):
+                published_events.append(event)
+
+        service = payment_service.PaymentApplicationService(
+            tx_repository=_StubTxRepo(),
+            wallet_repository=_StubWalletRepo(),
+            event_publisher=_StubPublisher(),
+        )
+
+        # 1. First rollback credits wallet back to 500,000 VND and emits payment.refunded
+        res1 = await service.rollback_payment_by_reference(
+            reference_id="ride-rb-001",
+            reference_type="ride",
+            reason="Khách hủy chuyến",
+            expected_user_id="demo-customer-001",
+        )
+        self.assertTrue(res1["refunded"])
+        self.assertFalse(res1["already_refunded"])
+        self.assertEqual(res1["status"], "refunded")
+        self.assertEqual(res1["refunded_amount"], 80_000.0)
+        self.assertEqual(res1["wallet_balance"], 500_000.0)
+        self.assertEqual(tx_store[0].status, "refunded")
+        self.assertEqual(len(published_events), 1)
+        self.assertEqual(published_events[0].topic, "payment.refunded")
+
+        # 2. Second rollback is idempotent: no double credit, no extra event
+        res2 = await service.rollback_payment_by_reference(
+            reference_id="ride-rb-001",
+            reference_type="ride",
+            reason="Duplicate cancel webhook/event",
+        )
+        self.assertFalse(res2["refunded"])
+        self.assertTrue(res2["already_refunded"])
+        self.assertEqual(res2["status"], "already_refunded")
+        self.assertEqual(res2["refunded_amount"], 0.0)
+        self.assertEqual(wallet_entity.balance, 500_000.0)
+        self.assertEqual(len(published_events), 1)
+
+        # 3. Cash guard: cash transactions are never refunded into wallet
+        res_cash = await service.rollback_payment_by_reference(
+            reference_id="ride-cash-002",
+            reference_type="ride",
+            reason="Cancel cash ride",
+        )
+        self.assertFalse(res_cash["refunded"])
+        self.assertEqual(res_cash["status"], "not_applicable")
+        self.assertEqual(res_cash["refunded_amount"], 0.0)
+        self.assertEqual(wallet_entity.balance, 500_000.0)
+
+    async def test_11_kafka_cancel_event_handlers_trigger_refund(self) -> None:
+        """Verifies RideCancelledRefundHandler and OrderCancelledRefundHandler execute rollback on Kafka cancel events."""
+        from services.common.messaging.interfaces import DomainEvent
+
+        rollback_calls = []
+
+        class _DummySessionCtx:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        orig_tx_repo = payment_handlers.PaymentTransactionRepository
+        orig_wal_repo = payment_handlers.WalletRepository
+        orig_svc_cls = payment_handlers.PaymentApplicationService
+
+        class _FakePaymentSvc:
+            def __init__(self, tx_repository, wallet_repository, event_publisher=None) -> None:
+                pass
+
+            async def rollback_payment_by_reference(self, **kwargs):
+                rollback_calls.append(kwargs)
+                return {"status": "refunded", "refunded_amount": 65_000.0}
+
+        payment_handlers.PaymentTransactionRepository = lambda _s: object()
+        payment_handlers.WalletRepository = lambda _s: object()
+        payment_handlers.PaymentApplicationService = _FakePaymentSvc
+        try:
+            ride_handler = payment_handlers.RideCancelledRefundHandler(
+                session_factory=lambda: _DummySessionCtx(),
+                event_publisher=None,
+            )
+            order_handler = payment_handlers.OrderCancelledRefundHandler(
+                session_factory=lambda: _DummySessionCtx(),
+                event_publisher=None,
+            )
+            self.assertEqual(ride_handler.subscribed_topic, "ride.cancelled")
+            self.assertEqual(order_handler.subscribed_topic, "order.cancelled")
+
+            await ride_handler.handle(
+                DomainEvent(
+                    topic="ride.cancelled",
+                    source_service="ride-service",
+                    payload={"ride_id": "ride-evt-1", "reason": "Customer cancelled"},
+                )
+            )
+            await order_handler.handle(
+                DomainEvent(
+                    topic="order.cancelled",
+                    source_service="food-service",
+                    payload={"order_id": "ord-evt-1", "reason": "Customer cancelled food"},
+                )
+            )
+        finally:
+            payment_handlers.PaymentTransactionRepository = orig_tx_repo
+            payment_handlers.WalletRepository = orig_wal_repo
+            payment_handlers.PaymentApplicationService = orig_svc_cls
+
+        self.assertEqual(len(rollback_calls), 2)
+        self.assertEqual(rollback_calls[0]["reference_id"], "ride-evt-1")
+        self.assertEqual(rollback_calls[0]["reference_type"], "ride")
+        self.assertEqual(rollback_calls[1]["reference_id"], "ord-evt-1")
+        self.assertEqual(rollback_calls[1]["reference_type"], "food_order")
+
+    async def test_12_ride_and_food_cancel_trigger_sync_rollback_and_enrich_events(self) -> None:
+        """Verifies RideApplicationService.cancel_ride & FoodApplicationService.cancel_order call payment /rollback."""
+        from services.common.db.base import BaseORMModel
+
+        def _safe_load(service_name: str, mod_names: list[str], table_names: list[str]):
+            for tbl in table_names:
+                existing = BaseORMModel.metadata.tables.get(tbl)
+                if existing is not None:
+                    BaseORMModel.metadata.remove(existing)
+            return load_service(service_name, mod_names)
+
+        ride_models, ride_svc_mod = _safe_load("ride-service", ["models", "service"], ["rides", "ride_messages"])
+        food_models, food_svc_mod = _safe_load(
+            "food-service", ["models", "service"], ["restaurants", "menu_items", "food_orders"]
+        )
+
+        class _StubWs:
+            async def broadcast_to_ride(self, ride_id, payload):
+                return 0
+
+            async def broadcast_to_order(self, order_id, payload):
+                return 0
+
+        class _StubEventBus:
+            def __init__(self) -> None:
+                self.events = []
+
+            async def publish(self, event):
+                self.events.append(event)
+
+        class _StubPaymentClient:
+            def __init__(self) -> None:
+                self.calls = []
+
+            async def request(self, method, path, json_body=None, params=None, headers=None, raise_on_error=False):
+                self.calls.append({"method": method, "path": path, "json_body": json_body, "headers": headers})
+                return {
+                    "status": "refunded",
+                    "refunded_amount": 45_000.0 if json_body["reference_type"] == "ride" else 75_000.0,
+                    "wallet_balance": 500_000.0,
+                    "refund_transaction_id": "tx-rfn-123",
+                }
+
+        ride_entity = ride_models.Ride(
+            id="ride-cancel-sync-1",
+            customer_id="demo-customer-001",
+            pickup_address="Cho Ben Thanh",
+            pickup_lat=10.77,
+            pickup_lng=106.69,
+            dropoff_address="Landmark 81",
+            dropoff_lat=10.79,
+            dropoff_lng=106.72,
+            final_price=45_000.0,
+            payment_method="wallet",
+            status=ride_models.RideStatus.SEARCHING.value,
+        )
+
+        class _StubRideRepo:
+            async def get_by_id_or_raise(self, ride_id: str):
+                return ride_entity
+
+            async def save(self, entity):
+                return entity
+
+        ride_bus = _StubEventBus()
+        ride_pay_client = _StubPaymentClient()
+        ride_svc = ride_svc_mod.RideApplicationService(
+            repository=_StubRideRepo(),
+            event_publisher=ride_bus,
+            map_client=None,
+            promo_client=None,
+            ws_manager=_StubWs(),
+            ai_assistant=None,
+            payment_client=ride_pay_client,
+        )
+        cancelled_ride = await ride_svc.cancel_ride("ride-cancel-sync-1", "Đổi kế hoạch")
+        self.assertEqual(cancelled_ride.status, "cancelled")
+        self.assertEqual(cancelled_ride.refund_status, "refunded")
+        self.assertEqual(cancelled_ride.refunded_amount, 45_000.0)
+        self.assertEqual(cancelled_ride.wallet_balance, 500_000.0)
+        self.assertEqual(ride_pay_client.calls[0]["path"], "/api/payments/rollback")
+        self.assertEqual(ride_bus.events[0].topic, "ride.cancelled")
+        self.assertEqual(ride_bus.events[0].payload["refund_status"], "refunded")
+        self.assertEqual(ride_bus.events[0].payload["refunded_amount"], 45_000.0)
+
+        order_entity = food_models.FoodOrder(
+            id="ord-cancel-sync-1",
+            customer_id="demo-customer-001",
+            restaurant_id="rest-pho-thin-01",
+            items_json="[]",
+            subtotal=60_000.0,
+            delivery_fee=15_000.0,
+            discount_amount=0.0,
+            total_amount=75_000.0,
+            delivery_address="120 Nguyen Thi Minh Khai",
+            delivery_lat=10.77,
+            delivery_lng=106.69,
+            payment_method="wallet",
+            status=food_models.FoodOrderStatus.PENDING.value,
+        )
+
+        class _StubOrderRepo:
+            async def get_by_id_or_raise(self, order_id: str):
+                return order_entity
+
+            async def save(self, entity):
+                return entity
+
+        food_bus = _StubEventBus()
+        food_pay_client = _StubPaymentClient()
+        food_svc = food_svc_mod.FoodApplicationService(
+            order_repository=_StubOrderRepo(),
+            restaurant_repository=None,
+            menu_repository=None,
+            cache_provider=None,
+            cart_manager=None,
+            event_publisher=food_bus,
+            promo_client=None,
+            ws_manager=_StubWs(),
+            ai_recommender=None,
+            payment_client=food_pay_client,
+        )
+        cancelled_order = await food_svc.cancel_order("ord-cancel-sync-1", "Đặt nhầm món", by_customer=True)
+        self.assertEqual(cancelled_order.status, "cancelled")
+        self.assertEqual(cancelled_order.refund_status, "refunded")
+        self.assertEqual(cancelled_order.refunded_amount, 75_000.0)
+        self.assertEqual(cancelled_order.wallet_balance, 500_000.0)
+        self.assertEqual(food_pay_client.calls[0]["path"], "/api/payments/rollback")
+        self.assertEqual(food_bus.events[0].topic, "order.cancelled")
+        self.assertEqual(food_bus.events[0].payload["refund_status"], "refunded")
+        self.assertEqual(food_bus.events[0].payload["refunded_amount"], 75_000.0)
+
 
 if __name__ == "__main__":
     unittest.main()

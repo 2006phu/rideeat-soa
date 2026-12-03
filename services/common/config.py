@@ -24,11 +24,12 @@ class BaseServiceSettings(BaseSettings):
     KAFKA_BOOTSTRAP_SERVERS: str = "localhost:9092"
     KAFKA_ENABLED: bool = True
 
-    # Firebase
+    # Firebase & Internal Auth
     FIREBASE_CREDENTIALS_PATH: Optional[str] = None
     FIREBASE_STORAGE_BUCKET: str = "rideeat-soa.appspot.com"
     JWT_SECRET_KEY: str = "rideeat-super-secret-jwt-key-2026-soa-enterprise"
     JWT_ALGORITHM: str = "HS256"
+    INTERNAL_SERVICE_SECRET: str = "rideeat-internal-service-secret-2026"
 
     # Inter-service URLs
     AUTH_SERVICE_URL: str = "http://auth-service:8001"

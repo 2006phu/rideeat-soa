@@ -167,6 +167,10 @@ class RideResponse(BaseModel):
     customer_lng: Optional[float] = None
     promo_code: Optional[str] = None
     payment_method: str = "wallet"
+    refund_status: Optional[str] = None
+    refunded_amount: float = 0.0
+    wallet_balance: Optional[float] = None
+    refund_transaction_id: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

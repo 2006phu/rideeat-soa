@@ -18,7 +18,12 @@ from services.common.db.base import DatabaseManager
 from services.common.exceptions import register_exception_handlers
 from services.common.messaging.kafka_bus import KafkaEventBus
 from services.common.observability.telemetry import ObservabilityManager
-from app.event_handlers import OrderCompletedPaymentHandler, RideCompletedPaymentHandler
+from app.event_handlers import (
+    OrderCancelledRefundHandler,
+    OrderCompletedPaymentHandler,
+    RideCancelledRefundHandler,
+    RideCompletedPaymentHandler,
+)
 from app.repositories import WalletRepository
 from app.routes import router as payment_router
 
@@ -74,12 +79,18 @@ async def lifespan(app: FastAPI):
     await db_manager.create_tables()
     await seed_demo_wallets()
 
-    # Register Observer Event Handlers for ride.completed and order.completed
+    # Register Observer Event Handlers for completion settlement & cancellation refund rollback
     kafka_bus.register_handler(
         RideCompletedPaymentHandler(db_manager._session_factory, kafka_bus)
     )
     kafka_bus.register_handler(
         OrderCompletedPaymentHandler(db_manager._session_factory, kafka_bus)
+    )
+    kafka_bus.register_handler(
+        RideCancelledRefundHandler(db_manager._session_factory, kafka_bus)
+    )
+    kafka_bus.register_handler(
+        OrderCancelledRefundHandler(db_manager._session_factory, kafka_bus)
     )
     await kafka_bus.start()
     yield

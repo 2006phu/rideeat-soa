@@ -1,5 +1,6 @@
 """Ride Application Service orchestrating Pricing Strategies, Inter-Service Calls, WebSockets & Kafka Events."""
 
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -42,6 +43,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         ai_assistant: RideAIAssistant,
         weather_service: Optional[WeatherAdvisoryService] = None,
         auto_dispatcher: Optional[DriverAutoDispatcher] = None,
+        payment_client: Optional[InterServiceHttpClient] = None,
     ) -> None:
         super().__init__(repository=repository, event_publisher=event_publisher)
         self._map_client = map_client
@@ -50,6 +52,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         self._ai_assistant = ai_assistant
         self._weather_service = weather_service
         self._auto_dispatcher = auto_dispatcher
+        self._payment_client = payment_client
 
     @classmethod
     def is_peak_hour_at(cls, target_dt: Optional[datetime] = None) -> bool:
@@ -698,8 +701,45 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             )
         return saved
 
+    async def _trigger_payment_rollback(self, ride: Ride, reason: str) -> Dict[str, Any]:
+        """Synchronously trigger idempotent Saga refund on payment-service when a ride is cancelled."""
+        fallback = {
+            "refund_status": "pending_async",
+            "refunded_amount": 0.0,
+            "wallet_balance": None,
+            "refund_transaction_id": None,
+        }
+        if self._payment_client is None:
+            return fallback
+
+        internal_secret = os.getenv("INTERNAL_SERVICE_SECRET", "rideeat-internal-service-secret-2026")
+        resp = await self._payment_client.request(
+            method="POST",
+            path="/api/payments/rollback",
+            json_body={
+                "reference_id": ride.id,
+                "reference_type": "ride",
+                "user_id": ride.customer_id,
+                "reason": f"Hoàn tiền hủy chuyến xe #{ride.id[:8].upper()}: {reason}",
+            },
+            headers={
+                "X-Internal-Service-Key": internal_secret,
+                "X-User-ID": ride.customer_id,
+                "X-User-Role": "admin",
+            },
+            raise_on_error=False,
+        )
+        if not resp or not isinstance(resp, dict):
+            return fallback
+        return {
+            "refund_status": str(resp.get("status") or "pending_async"),
+            "refunded_amount": float(resp.get("refunded_amount") or 0.0),
+            "wallet_balance": resp.get("wallet_balance"),
+            "refund_transaction_id": resp.get("refund_transaction_id"),
+        }
+
     async def cancel_ride(self, ride_id: str, reason: str) -> Ride:
-        """Cancel a ride and publish 'ride.cancelled' event."""
+        """Cancel a ride, trigger Saga payment rollback, and publish 'ride.cancelled' event."""
         ride = await self._repository.get_by_id_or_raise(ride_id)
         assigned_driver_id = ride.driver_id
         prev_status = ride.status
@@ -709,12 +749,21 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         if self._auto_dispatcher is not None and assigned_driver_id:
             await self._auto_dispatcher.release_driver_lock(assigned_driver_id)
 
+        refund_info = await self._trigger_payment_rollback(saved, saved.cancel_reason or reason)
+        saved.refund_status = refund_info["refund_status"]
+        saved.refunded_amount = refund_info["refunded_amount"]
+        saved.wallet_balance = refund_info["wallet_balance"]
+        saved.refund_transaction_id = refund_info["refund_transaction_id"]
+
         event_payload = {
             "ride_id": saved.id,
             "customer_id": saved.customer_id,
             "driver_id": saved.driver_id,
             "reason": saved.cancel_reason,
             "status": saved.status,
+            "final_price": saved.final_price,
+            "payment_method": saved.payment_method,
+            **refund_info,
         }
         await self.publish_domain_event(
             topic="ride.cancelled",

@@ -157,3 +157,63 @@ class OrderCompletedPaymentHandler(BasePaymentEventHandler):
                         description=f"Fallback cash settlement for completed food order #{order_id}",
                     )
                 )
+
+
+class RideCancelledRefundHandler(BasePaymentEventHandler):
+    """Subscribes to 'ride.cancelled' and idempotently refunds settled ride payments."""
+
+    @property
+    def subscribed_topic(self) -> str:
+        return "ride.cancelled"
+
+    async def handle(self, event: DomainEvent) -> None:
+        payload = event.payload or {}
+        ride_id = str(payload.get("ride_id") or payload.get("id") or "").strip()
+        if not ride_id:
+            logger.warning(f"[RideCancelledRefundHandler] Skipping incomplete ride.cancelled event: {payload}")
+            return
+        reason = str(payload.get("reason") or "Cancelled by user").strip()
+        async with self._session_factory() as session:
+            service = PaymentApplicationService(
+                tx_repository=PaymentTransactionRepository(session),
+                wallet_repository=WalletRepository(session),
+                event_publisher=self._event_publisher,
+            )
+            res = await service.rollback_payment_by_reference(
+                reference_id=ride_id,
+                reference_type=ReferenceType.RIDE.value,
+                reason=f"Hoàn tiền hủy chuyến xe #{ride_id[:8].upper()}: {reason}",
+            )
+            logger.info(
+                f"[RideCancelledRefundHandler] ride={ride_id} status={res.get('status')} refunded_amount={res.get('refunded_amount')}"
+            )
+
+
+class OrderCancelledRefundHandler(BasePaymentEventHandler):
+    """Subscribes to 'order.cancelled' and idempotently refunds settled food order payments."""
+
+    @property
+    def subscribed_topic(self) -> str:
+        return "order.cancelled"
+
+    async def handle(self, event: DomainEvent) -> None:
+        payload = event.payload or {}
+        order_id = str(payload.get("order_id") or payload.get("id") or "").strip()
+        if not order_id:
+            logger.warning(f"[OrderCancelledRefundHandler] Skipping incomplete order.cancelled event: {payload}")
+            return
+        reason = str(payload.get("reason") or "Cancelled by customer").strip()
+        async with self._session_factory() as session:
+            service = PaymentApplicationService(
+                tx_repository=PaymentTransactionRepository(session),
+                wallet_repository=WalletRepository(session),
+                event_publisher=self._event_publisher,
+            )
+            res = await service.rollback_payment_by_reference(
+                reference_id=order_id,
+                reference_type=ReferenceType.FOOD_ORDER.value,
+                reason=f"Hoàn tiền hủy đơn #{order_id[:8].upper()}: {reason}",
+            )
+            logger.info(
+                f"[OrderCancelledRefundHandler] order={order_id} status={res.get('status')} refunded_amount={res.get('refunded_amount')}"
+            )

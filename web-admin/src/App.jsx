@@ -5124,11 +5124,36 @@ Quy tắc giao tiếp:
   const handleCancelCustomerRide = async (rideId) => {
     if (!rideId) return;
     const targetRide = customerRidesRef.current.find((r) => r.ride_id === rideId);
+    let cancelRes = null;
     if (targetRide?.fromBackend && !isSimulationMode) {
       try {
-        await apiRegistry.ride.cancelRide(rideId, 'Cancelled by customer');
-      } catch (_) {}
+        cancelRes = await apiRegistry.ride.cancelRide(rideId, 'Cancelled by customer');
+      } catch (err) {
+        alert(`⚠️ Không thể hủy chuyến xe: ${err?.message || 'Vui lòng thử lại.'}`);
+        return;
+      }
+      if (cancelRes?.wallet_balance != null) {
+        setWalletBalance(Math.round(cancelRes.wallet_balance));
+      }
+      await syncBackendWallet(currentUser?.id);
+      if (cancelRes?.refund_status === 'pending_async') {
+        setTimeout(() => syncBackendWallet(currentUser?.id), 1500);
+      }
+    } else if (String(targetRide?.paymentMethod || '').toUpperCase() === 'WALLET' && (targetRide?.fare || 0) > 0) {
+      setWalletBalance((prev) => prev + targetRide.fare);
+      const refundTxn = {
+        transaction_id: `RFN-${Date.now().toString().slice(-6)}`,
+        invoice_number: `INV-RFN-${Math.floor(1000 + Math.random() * 9000)}`,
+        amount: targetRide.fare,
+        type: 'CREDIT',
+        method: 'WALLET',
+        description: `Hoàn tiền hủy chuyến #${String(rideId).slice(0, 8).toUpperCase()}`,
+        timestamp: new Date().toLocaleTimeString('vi-VN')
+      };
+      setTransactions((txs) => [refundTxn, ...txs]);
+      cancelRes = { refunded_amount: targetRide.fare, refund_status: 'refunded' };
     }
+
     const ws = customerRideWsMapRef.current.get(rideId);
     if (ws) {
       try { ws.close(); } catch (_) {}
@@ -5138,6 +5163,12 @@ Quy tắc giao tiếp:
     if (focusedCustomerRideIdRef.current === rideId) {
       setFocusedCustomerRideId(null);
       setRideBookingStep('LOCATION');
+    }
+
+    if ((cancelRes?.refunded_amount || 0) > 0) {
+      alert(`✅ Đã hủy chuyến xe và hoàn ${Math.round(cancelRes.refunded_amount).toLocaleString('vi-VN')} đ về ví RideEatPay!`);
+    } else if (cancelRes?.refund_status === 'pending_async') {
+      alert('✅ Đã hủy chuyến xe. Hệ thống đang đồng bộ hoàn tiền về ví RideEatPay...');
     }
   };
 
@@ -5364,16 +5395,22 @@ Quy tắc giao tiếp:
     }
 
     const reason = 'Khách hàng hủy trước khi quán & tài xế nhận đơn';
+    let cancelRes = null;
     if (order.fromBackend && !String(order.order_id).startsWith('ORD-')) {
       try {
-        await apiRegistry.food.cancelOrder(order.order_id, reason);
+        cancelRes = await apiRegistry.food.cancelOrder(order.order_id, reason);
       } catch (err) {
         alert(`⚠️ Không thể hủy đơn: ${err?.message || 'Quán hoặc tài xế đã nhận đơn.'}`);
         return;
       }
-    }
-
-    if (String(order.paymentMethod || '').toUpperCase() === 'WALLET' && (order.total || 0) > 0) {
+      if (cancelRes?.wallet_balance != null) {
+        setWalletBalance(Math.round(cancelRes.wallet_balance));
+      }
+      await syncBackendWallet(currentUser?.id);
+      if (cancelRes?.refund_status === 'pending_async') {
+        setTimeout(() => syncBackendWallet(currentUser?.id), 1500);
+      }
+    } else if (String(order.paymentMethod || '').toUpperCase() === 'WALLET' && (order.total || 0) > 0) {
       setWalletBalance((prev) => prev + order.total);
       const refundTxn = {
         transaction_id: `RFN-${Date.now().toString().slice(-6)}`,
@@ -5385,6 +5422,7 @@ Quy tắc giao tiếp:
         timestamp: new Date().toLocaleTimeString('vi-VN')
       };
       setTransactions((txs) => [refundTxn, ...txs]);
+      cancelRes = { refunded_amount: order.total, refund_status: 'refunded' };
     }
 
     setActiveFoodOrder((curr) =>
@@ -5396,6 +5434,9 @@ Quy tắc giao tiếp:
       orderId: order.order_id,
       nextStatus: 'CANCELLED'
     });
+    if ((cancelRes?.refunded_amount || 0) > 0) {
+      alert(`✅ Đã hủy đơn đồ ăn và hoàn ${Math.round(cancelRes.refunded_amount).toLocaleString('vi-VN')} đ về ví RideEatPay!`);
+    }
   };
 
   const syncBackendWallet = async (userId) => {
@@ -5417,7 +5458,7 @@ Quy tắc giao tiếp:
             amount: Math.round(t.amount || 0),
             type: isCredit ? 'CREDIT' : 'DEBIT',
             method: String(t.payment_method || 'WALLET').toUpperCase(),
-            description: `${t.description || t.transaction_type}${t.status === 'pending' ? ' (Đang chờ)' : t.status === 'failed' ? ' (Thất bại)' : ''}`,
+            description: `${t.description || t.transaction_type}${t.status === 'pending' ? ' (Đang chờ)' : t.status === 'failed' ? ' (Thất bại)' : t.status === 'refunded' ? ' (Đã hoàn tiền)' : ''}`,
             timestamp: t.created_at ? new Date(t.created_at).toLocaleString('vi-VN') : 'Hôm nay'
           };
         });

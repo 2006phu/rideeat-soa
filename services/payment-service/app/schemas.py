@@ -35,6 +35,27 @@ class RefundPaymentRequest(BaseModel):
     reason: Optional[str] = Field(default="Customer requested refund")
 
 
+class RollbackPaymentRequest(BaseModel):
+    reference_id: str = Field(..., min_length=1, description="Ride ID or Food Order ID")
+    reference_type: str = Field(default="ride", description="ride | food_order")
+    user_id: Optional[str] = Field(default=None, description="Optional customer user ID")
+    reason: Optional[str] = Field(default="Automatic rollback refund on cancellation")
+
+
+class RollbackPaymentResponse(BaseModel):
+    refunded: bool
+    already_refunded: bool = False
+    status: str
+    reference_id: str
+    reference_type: str
+    original_transaction_id: Optional[str] = None
+    refund_transaction_id: Optional[str] = None
+    payment_method: Optional[str] = None
+    refunded_amount: float = 0.0
+    wallet_balance: Optional[float] = None
+    message: str
+
+
 class CreateVnpayUrlRequest(BaseModel):
     amount: float = Field(..., ge=10000, description="Amount in VND (>= 10,000 VND)")
     purpose: str = Field(default="wallet_topup", description="wallet_topup | ride | food_order")

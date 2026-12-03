@@ -140,6 +140,12 @@ class KafkaTopicNotificationHandler(IEventHandler):
         )
         title = title_tpl.format(ref=ref)
         body = body_tpl.format(ref=ref)
+        if self._topic == "payment.refunded" and payload.get("amount"):
+            try:
+                amount_vnd = int(round(float(payload["amount"])))
+                body = f"Đã hoàn {amount_vnd:,} VND về ví RideEatPay cho đơn #{ref}."
+            except (TypeError, ValueError):
+                pass
 
         async with self._session_factory() as session:
             repo = NotificationRepository(session)

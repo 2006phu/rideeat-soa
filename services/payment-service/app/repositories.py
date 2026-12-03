@@ -4,9 +4,10 @@ from typing import List, Optional
 from sqlalchemy import desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from services.common.db.base import utc_now
 from services.common.domain.base_repository import SqlAlchemyRepository
 from services.common.exceptions import BusinessRuleViolationException, InsufficientBalanceException
-from app.models import PaymentTransaction, TransactionStatus, Wallet
+from app.models import PaymentTransaction, TransactionStatus, TransactionType, Wallet
 
 
 class WalletRepository(SqlAlchemyRepository[Wallet]):
@@ -107,3 +108,49 @@ class PaymentTransactionRepository(SqlAlchemyRepository[PaymentTransaction]):
         stmt = stmt.order_by(desc(PaymentTransaction.created_at))
         result = await self._session.execute(stmt)
         return result.scalars().first()
+
+    async def get_payment_by_reference(
+        self, reference_id: str, reference_type: Optional[str] = None
+    ) -> Optional[PaymentTransaction]:
+        """Fetch the original PAYMENT ledger transaction for a ride or food order."""
+        stmt = select(PaymentTransaction).where(
+            PaymentTransaction.reference_id == reference_id,
+            PaymentTransaction.transaction_type == TransactionType.PAYMENT.value,
+        )
+        if reference_type:
+            stmt = stmt.where(PaymentTransaction.reference_type == reference_type)
+        stmt = stmt.order_by(desc(PaymentTransaction.created_at))
+        result = await self._session.execute(stmt)
+        return result.scalars().first()
+
+    async def get_refund_by_reference(
+        self, reference_id: str, reference_type: Optional[str] = None
+    ) -> Optional[PaymentTransaction]:
+        """Fetch the REFUND ledger transaction for a ride or food order if one was created."""
+        stmt = select(PaymentTransaction).where(
+            PaymentTransaction.reference_id == reference_id,
+            PaymentTransaction.transaction_type == TransactionType.REFUND.value,
+        )
+        if reference_type:
+            stmt = stmt.where(PaymentTransaction.reference_type == reference_type)
+        stmt = stmt.order_by(desc(PaymentTransaction.created_at))
+        result = await self._session.execute(stmt)
+        return result.scalars().first()
+
+    async def atomic_mark_refunded(self, tx_id: str) -> bool:
+        """Atomically transition a settled PAYMENT transaction from SUCCESS to REFUNDED."""
+        stmt = (
+            update(PaymentTransaction)
+            .where(
+                PaymentTransaction.id == tx_id,
+                PaymentTransaction.transaction_type == TransactionType.PAYMENT.value,
+                PaymentTransaction.status == TransactionStatus.SUCCESS.value,
+            )
+            .values(
+                status=TransactionStatus.REFUNDED.value,
+                updated_at=utc_now(),
+            )
+        )
+        result = await self._session.execute(stmt)
+        await self._session.commit()
+        return (result.rowcount or 0) > 0

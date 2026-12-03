@@ -84,6 +84,10 @@ async def lifespan(app: FastAPI):
         service_name="rating-service",
         base_url=settings.RATING_SERVICE_URL,
     )
+    payment_client = InterServiceHttpClient(
+        service_name="payment-service",
+        base_url=settings.PAYMENT_SERVICE_URL,
+    )
     ws_manager = RideTrackingWebSocketManager()
     ai_assistant = RideAIAssistant(gemini_api_key=settings.GEMINI_API_KEY)
     redis_manager = RedisManager(settings.REDIS_URL)
@@ -106,6 +110,7 @@ async def lifespan(app: FastAPI):
     app.state.event_bus = event_bus
     app.state.map_client = map_client
     app.state.promo_client = promo_client
+    app.state.payment_client = payment_client
     app.state.ws_manager = ws_manager
     app.state.ai_assistant = ai_assistant
     app.state.redis_manager = redis_manager
