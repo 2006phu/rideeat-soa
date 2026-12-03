@@ -5124,6 +5124,11 @@ Quy tắc giao tiếp:
   const handleCancelCustomerRide = async (rideId) => {
     if (!rideId) return;
     const targetRide = customerRidesRef.current.find((r) => r.ride_id === rideId);
+    const rideStageVal = String(targetRide?.stage || targetRide?.state || '').toUpperCase();
+    if (rideStageVal === 'IN_PROGRESS' || rideStageVal === 'COMPLETED') {
+      alert('⚠️ Chuyến xe đang di chuyển hoặc đã hoàn thành, không thể hủy!');
+      return;
+    }
     let cancelRes = null;
     if (targetRide?.fromBackend && !isSimulationMode) {
       try {
@@ -6818,7 +6823,18 @@ Quy tắc giao tiếp:
 
                 {/* TRACKING FOOTER ACTION */}
                 <div style={{ marginTop: '14px' }}>
-                  {trackedStage !== 'COMPLETED' ? (
+                  {trackedStage === 'IN_PROGRESS' ? (
+                    <button
+                      type="button"
+                      className="uiv-btn-danger"
+                      disabled
+                      style={{ width: '100%', opacity: 0.55, cursor: 'not-allowed' }}
+                      title="Không thể hủy khi chuyến xe đang di chuyển"
+                    >
+                      <X className="w-4 h-4" />
+                      <span>Đang di chuyển — Không thể hủy</span>
+                    </button>
+                  ) : trackedStage !== 'COMPLETED' ? (
                     <button
                       type="button"
                       className="uiv-btn-danger"
