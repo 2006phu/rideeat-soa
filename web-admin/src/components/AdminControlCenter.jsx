@@ -7,11 +7,13 @@ import {
   Plus,
   Power,
   Radio,
+  RefreshCw,
   Server,
   ShieldCheck,
   Store,
   TicketPercent,
   User,
+  Wallet,
   XCircle
 } from 'lucide-react';
 import { apiRegistry, HCMC_GAZETTEER } from '../services/ApiClient.js';
@@ -1355,10 +1357,10 @@ export default function AdminControlCenter({
                   <div
                     key={cfg.vehicle_type}
                     style={{
-                      border: '1px solid #e2e8f0',
+                      border: '1px solid rgba(148, 163, 184, 0.3)',
                       borderRadius: '12px',
                       padding: '12px',
-                      background: '#f8fafc'
+                      background: 'rgba(148, 163, 184, 0.08)'
                     }}
                   >
                     <div style={{ fontWeight: 700, marginBottom: '10px', fontSize: '0.92rem' }}>
