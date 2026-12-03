@@ -1,7 +1,7 @@
 """Polymorphic Ride Pricing Strategies, Surge Decorator, and Strategy Factory."""
 
 from abc import ABC, abstractmethod
-from typing import Dict, Type
+from typing import Any, Dict, List, Optional, Type
 
 from services.common.exceptions import BusinessRuleViolationException
 
@@ -188,6 +188,86 @@ class RidePricingFactory:
         "limousine": LuxuryPricingStrategy,
     }
 
+    _CANONICAL_TYPES: List[str] = ["motorbike", "car_4", "car_7", "luxury"]
+    _OVERRIDES: Dict[str, Dict[str, float]] = {}
+
+    @classmethod
+    def get_all_pricing_configs(cls) -> List[Dict[str, Any]]:
+        """Return active base_fare, per_km_rate, and per_minute_rate for all canonical vehicle types."""
+        configs: List[Dict[str, Any]] = []
+        for v_type in cls._CANONICAL_TYPES:
+            strat = cls.create_strategy(v_type, surge_multiplier=1.0)
+            configs.append(
+                {
+                    "vehicle_type": strat.vehicle_type,
+                    "base_fare": strat.base_fare,
+                    "per_km_rate": strat.per_km_rate,
+                    "per_minute_rate": strat.per_minute_rate,
+                }
+            )
+        return configs
+
+    @classmethod
+    def update_pricing_config(
+        cls,
+        vehicle_type: str,
+        base_fare: Optional[float] = None,
+        per_km_rate: Optional[float] = None,
+        per_minute_rate: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Update dynamic base pricing overrides for a vehicle type."""
+        normalized = (vehicle_type or "").strip().lower()
+        strategy_cls = cls._STRATEGY_REGISTRY.get(normalized)
+        if strategy_cls is None:
+            raise BusinessRuleViolationException(
+                f"Unsupported vehicle_type '{vehicle_type}'. Supported types: motorbike, car_4, car_7, luxury.",
+                details={"vehicle_type": vehicle_type},
+            )
+        default_strat = strategy_cls()
+        canonical = default_strat.vehicle_type
+        current = dict(
+            cls._OVERRIDES.get(
+                canonical,
+                {
+                    "base_fare": default_strat.base_fare,
+                    "per_km_rate": default_strat.per_km_rate,
+                    "per_minute_rate": default_strat.per_minute_rate,
+                },
+            )
+        )
+        if base_fare is not None:
+            if float(base_fare) < 0:
+                raise BusinessRuleViolationException("base_fare must be >= 0.")
+            current["base_fare"] = round(float(base_fare), 0)
+        if per_km_rate is not None:
+            if float(per_km_rate) < 0:
+                raise BusinessRuleViolationException("per_km_rate must be >= 0.")
+            current["per_km_rate"] = round(float(per_km_rate), 0)
+        if per_minute_rate is not None:
+            if float(per_minute_rate) < 0:
+                raise BusinessRuleViolationException("per_minute_rate must be >= 0.")
+            current["per_minute_rate"] = round(float(per_minute_rate), 0)
+
+        cls._OVERRIDES[canonical] = current
+        return {"vehicle_type": canonical, **current}
+
+    @classmethod
+    def load_overrides(cls, overrides: Optional[Dict[str, Dict[str, float]]]) -> None:
+        """Bulk-load persisted pricing overrides (e.g., from Redis on startup)."""
+        if not overrides or not isinstance(overrides, dict):
+            return
+        for v_type, cfg in overrides.items():
+            if isinstance(cfg, dict):
+                try:
+                    cls.update_pricing_config(
+                        v_type,
+                        base_fare=cfg.get("base_fare"),
+                        per_km_rate=cfg.get("per_km_rate"),
+                        per_minute_rate=cfg.get("per_minute_rate"),
+                    )
+                except BusinessRuleViolationException:
+                    pass
+
     @classmethod
     def create_strategy(
         cls,
@@ -202,4 +282,9 @@ class RidePricingFactory:
                 details={"vehicle_type": vehicle_type},
             )
         base_strategy = strategy_cls()
+        override = cls._OVERRIDES.get(base_strategy.vehicle_type)
+        if override and isinstance(base_strategy, BaseVehiclePricingStrategy):
+            base_strategy._base_fare = float(override.get("base_fare", base_strategy._base_fare))
+            base_strategy._per_km_rate = float(override.get("per_km_rate", base_strategy._per_km_rate))
+            base_strategy._per_minute_rate = float(override.get("per_minute_rate", base_strategy._per_minute_rate))
         return SurgePricingDecorator(base_strategy, surge_multiplier=surge_multiplier)

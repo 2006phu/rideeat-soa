@@ -32,6 +32,9 @@ export default function AdminControlCenter({
   onRestaurantsChanged
 }) {
   const [subTab, setSubTab] = useState('OVERVIEW'); // 'OVERVIEW' | 'PROMOS' | 'ACCOUNTS' | 'SYSTEM'
+  const [pricingConfigs, setPricingConfigs] = useState([]);
+  const [pricingLoading, setPricingLoading] = useState(false);
+  const [savingVehicleType, setSavingVehicleType] = useState('');
 
   // --- Analytics State ---
   const [statsLoading, setStatsLoading] = useState(false);
@@ -130,11 +133,26 @@ export default function AdminControlCenter({
     }
   }, []);
 
+  const loadPricingConfigs = useCallback(async () => {
+    setPricingLoading(true);
+    try {
+      const res = await apiRegistry.ride.getPricingConfigs();
+      if (Array.isArray(res)) {
+        setPricingConfigs(res);
+      }
+    } catch (_) {
+      // ignore
+    } finally {
+      setPricingLoading(false);
+    }
+  }, [apiRegistry]);
+
   useEffect(() => {
     if (subTab === 'OVERVIEW') loadAnalytics();
     if (subTab === 'PROMOS') loadAdminVouchers();
     if (subTab === 'ACCOUNTS') loadAccountsAndDrivers();
-  }, [subTab, loadAnalytics, loadAdminVouchers, loadAccountsAndDrivers]);
+    if (subTab === 'SYSTEM') loadPricingConfigs();
+  }, [subTab, loadAnalytics, loadAdminVouchers, loadAccountsAndDrivers, loadPricingConfigs]);
 
   // --- Combined Analytics Calculations ---
   const combinedStats = useMemo(() => {
@@ -1303,6 +1321,135 @@ export default function AdminControlCenter({
       {/* 4. SYSTEM: MICROSERVICES & EVENT LOGS */}
       {subTab === 'SYSTEM' && (
         <div>
+          <div className="card" style={{ marginBottom: '18px' }}>
+            <div className="card-header">
+              <div
+                className="card-title"
+                style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+              >
+                <Wallet className="w-4 h-4 text-emerald-600" />
+                <span>Cấu hình Giá cước Cơ bản (Base Fare)</span>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={loadPricingConfigs}
+                disabled={pricingLoading}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${pricingLoading ? 'animate-spin' : ''}`} />
+                <span>Làm mới</span>
+              </button>
+            </div>
+            <div className="price-sub" style={{ marginBottom: '12px' }}>
+              Chỉnh sửa giá mở cửa, giá mỗi km và giá mỗi phút áp dụng trực tiếp cho tính cước đặt xe (lưu bền vững trong Redis).
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
+              {pricingConfigs.map((cfg) => {
+                const labelMap = {
+                  motorbike: '🛵 Xe máy (Bike)',
+                  car_4: '🚗 Ô tô 4 chỗ',
+                  car_7: '🚙 Ô tô 7 chỗ',
+                  luxury: '🚘 Luxury VIP'
+                };
+                return (
+                  <div
+                    key={cfg.vehicle_type}
+                    style={{
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '12px',
+                      padding: '12px',
+                      background: '#f8fafc'
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, marginBottom: '10px', fontSize: '0.92rem' }}>
+                      {labelMap[cfg.vehicle_type] || cfg.vehicle_type}
+                    </div>
+                    <div style={{ display: 'grid', gap: '8px' }}>
+                      <label style={{ fontSize: '0.78rem', color: '#475569' }}>
+                        Giá mở cửa (VNĐ)
+                        <input
+                          type="number"
+                          min="0"
+                          step="1000"
+                          className="input-field"
+                          style={{ marginTop: '4px', width: '100%' }}
+                          value={cfg.base_fare}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPricingConfigs((prev) =>
+                              prev.map((item) =>
+                                item.vehicle_type === cfg.vehicle_type ? { ...item, base_fare: val } : item
+                              )
+                            );
+                          }}
+                        />
+                      </label>
+                      <label style={{ fontSize: '0.78rem', color: '#475569' }}>
+                        Giá mỗi km (VNĐ/km)
+                        <input
+                          type="number"
+                          min="0"
+                          step="500"
+                          className="input-field"
+                          style={{ marginTop: '4px', width: '100%' }}
+                          value={cfg.per_km_rate}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPricingConfigs((prev) =>
+                              prev.map((item) =>
+                                item.vehicle_type === cfg.vehicle_type ? { ...item, per_km_rate: val } : item
+                              )
+                            );
+                          }}
+                        />
+                      </label>
+                      <label style={{ fontSize: '0.78rem', color: '#475569' }}>
+                        Giá mỗi phút (VNĐ/phút)
+                        <input
+                          type="number"
+                          min="0"
+                          step="100"
+                          className="input-field"
+                          style={{ marginTop: '4px', width: '100%' }}
+                          value={cfg.per_minute_rate}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPricingConfigs((prev) =>
+                              prev.map((item) =>
+                                item.vehicle_type === cfg.vehicle_type ? { ...item, per_minute_rate: val } : item
+                              )
+                            );
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={savingVehicleType === cfg.vehicle_type}
+                        onClick={async () => {
+                          setSavingVehicleType(cfg.vehicle_type);
+                          try {
+                            const updated = await apiRegistry.ride.updatePricingConfig(cfg.vehicle_type, cfg);
+                            setPricingConfigs((prev) =>
+                              prev.map((item) => (item.vehicle_type === cfg.vehicle_type ? updated : item))
+                            );
+                            alert(`✅ Đã cập nhật giá cước cho ${labelMap[cfg.vehicle_type] || cfg.vehicle_type}!`);
+                          } catch (err) {
+                            alert(`⚠️ Lỗi cập nhật giá: ${err?.message || 'Vui lòng thử lại.'}`);
+                          } finally {
+                            setSavingVehicleType('');
+                          }
+                        }}
+                      >
+                        {savingVehicleType === cfg.vehicle_type ? 'Đang lưu...' : 'Lưu giá'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid-3" style={{ marginBottom: '18px' }}>
             {microservicesCatalog.map((svc) => (
               <div key={svc.id} className="card">

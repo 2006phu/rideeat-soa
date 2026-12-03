@@ -1645,6 +1645,30 @@ export class RideApiService extends BaseApiClient {
     return this.request('/driver/stats', { method: 'GET' }, () => null);
   }
 
+  async getPricingConfigs() {
+    return this.request('/pricing', { method: 'GET' }, () => [
+      { vehicle_type: 'motorbike', base_fare: 12000, per_km_rate: 4500, per_minute_rate: 300 },
+      { vehicle_type: 'car_4', base_fare: 25000, per_km_rate: 11000, per_minute_rate: 500 },
+      { vehicle_type: 'car_7', base_fare: 30000, per_km_rate: 14000, per_minute_rate: 600 },
+      { vehicle_type: 'luxury', base_fare: 65000, per_km_rate: 21000, per_minute_rate: 1800 }
+    ]);
+  }
+
+  async updatePricingConfig(vehicleType, { base_fare, per_km_rate, per_minute_rate }) {
+    return this.request(
+      `/pricing/${encodeURIComponent(vehicleType)}`,
+      {
+        method: 'PUT',
+        strict: true,
+        body: JSON.stringify({
+          base_fare: Number(base_fare),
+          per_km_rate: Number(per_km_rate),
+          per_minute_rate: Number(per_minute_rate)
+        })
+      }
+    );
+  }
+
   async sendRideMessage(rideId, { content, senderName = null, senderRole = 'CUSTOMER', senderId = 'user' }) {
     return this.request(
       `/${encodeURIComponent(rideId)}/messages`,

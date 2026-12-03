@@ -92,6 +92,14 @@ async def lifespan(app: FastAPI):
     ai_assistant = RideAIAssistant(gemini_api_key=settings.GEMINI_API_KEY)
     redis_manager = RedisManager(settings.REDIS_URL)
     await redis_manager.connect()
+    try:
+        from app.pricing_strategy import RidePricingFactory
+
+        saved_pricing = await redis_manager.get_json("ride:pricing:config")
+        if saved_pricing:
+            RidePricingFactory.load_overrides(saved_pricing)
+    except Exception:
+        pass
     weather_service = WeatherAdvisoryService(
         api_key=settings.WEATHER_API_KEY,
         cache_provider=redis_manager,

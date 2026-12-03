@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request, WebSocket, WebSocketDisc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import RideStatus
+from app.pricing_strategy import RidePricingFactory
 from app.repositories import RideRepository
 from app.schemas import (
     AcceptRideRequest,
@@ -20,6 +21,8 @@ from app.schemas import (
     StartRideRequest,
     UpdateCustomerLocationRequest,
     UpdateRideLocationRequest,
+    UpdateVehiclePricingRequest,
+    VehiclePricingConfigResponse,
     WeatherSnapshotResponse,
 )
 from app.service import RideApplicationService
@@ -82,6 +85,35 @@ async def estimate_ride_fare(
 ) -> RideEstimateResponse:
     """Calculate polymorphic fare estimates across Motorbike, Car 4, and Car 7 strategies."""
     return await service.estimate_fare(payload)
+
+
+@router.get("/api/rides/pricing", response_model=List[VehiclePricingConfigResponse])
+async def get_ride_pricing_configs() -> List[VehiclePricingConfigResponse]:
+    """Return active base fare, per-km, and per-minute rates for all vehicle types."""
+    return [VehiclePricingConfigResponse.model_validate(c) for c in RidePricingFactory.get_all_pricing_configs()]
+
+
+@router.put("/api/rides/pricing/{vehicle_type}", response_model=VehiclePricingConfigResponse)
+async def update_ride_pricing_config(
+    vehicle_type: str,
+    payload: UpdateVehiclePricingRequest,
+    request: Request,
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
+) -> VehiclePricingConfigResponse:
+    """Update base fare / per-km / per-minute rate for a vehicle type (Admin RBAC) and persist in Redis."""
+    updated = RidePricingFactory.update_pricing_config(
+        vehicle_type=vehicle_type,
+        base_fare=payload.base_fare,
+        per_km_rate=payload.per_km_rate,
+        per_minute_rate=payload.per_minute_rate,
+    )
+    redis_manager = getattr(request.app.state, "redis_manager", None)
+    if redis_manager is not None:
+        try:
+            await redis_manager.set_json("ride:pricing:config", RidePricingFactory._OVERRIDES, ttl_seconds=0)
+        except Exception:
+            pass
+    return VehiclePricingConfigResponse.model_validate(updated)
 
 
 @router.post(

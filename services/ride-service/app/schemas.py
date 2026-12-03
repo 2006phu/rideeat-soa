@@ -131,6 +131,23 @@ class RideAISupportRequest(BaseModel):
     surge_multiplier: float = Field(default=1.0, ge=1.0, le=5.0)
 
 
+class VehiclePricingConfigResponse(BaseModel):
+    """Base pricing configuration for a single vehicle type."""
+
+    vehicle_type: str
+    base_fare: float
+    per_km_rate: float
+    per_minute_rate: float
+
+
+class UpdateVehiclePricingRequest(BaseModel):
+    """Admin request payload to update base fare / per-km / per-minute rates."""
+
+    base_fare: Optional[float] = Field(default=None, ge=0)
+    per_km_rate: Optional[float] = Field(default=None, ge=0)
+    per_minute_rate: Optional[float] = Field(default=None, ge=0)
+
+
 class RideResponse(BaseModel):
     """Serialized representation of a Ride domain entity."""
 
