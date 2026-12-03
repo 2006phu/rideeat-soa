@@ -8,7 +8,10 @@
  * ============================================================================
  */
 
-const ENV_GATEWAY_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+const DEFAULT_PUBLIC_API_URL = 'https://rideeat.lephuu.id.vn';
+const isInvalidGatewayUrl = (u) => !u || u.includes('a1b2-c3d4.ngrok-free.app');
+const RAW_ENV_GATEWAY_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+const ENV_GATEWAY_URL = isInvalidGatewayUrl(RAW_ENV_GATEWAY_URL) ? '' : RAW_ENV_GATEWAY_URL;
 
 export function getGatewayBaseUrl() {
   if (typeof window !== 'undefined') {
@@ -22,7 +25,11 @@ export function getGatewayBaseUrl() {
       }
       const saved = window.localStorage?.getItem('RIDEEAT_API_BASE_URL');
       if (saved && /^https?:\/\//i.test(saved.trim())) {
-        return saved.trim().replace(/\/+$/, '');
+        const cleanedSaved = saved.trim().replace(/\/+$/, '');
+        if (!isInvalidGatewayUrl(cleanedSaved)) {
+          return cleanedSaved;
+        }
+        window.localStorage?.removeItem('RIDEEAT_API_BASE_URL');
       }
 
       // When served via Reverse Proxy / Cloudflare Tunnel on a real custom domain (not localhost / github.io),
@@ -35,7 +42,10 @@ export function getGatewayBaseUrl() {
           return ENV_GATEWAY_URL;
         }
       }
-      if (!isLocalDev && !isStaticHost) {
+      if (isStaticHost) {
+        return DEFAULT_PUBLIC_API_URL;
+      }
+      if (!isLocalDev) {
         return window.location.origin.replace(/\/+$/, '');
       }
       if (isLocalDev && window.location.port === '8080') {

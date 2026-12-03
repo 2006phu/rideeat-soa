@@ -29,7 +29,7 @@ import puppeteer from 'puppeteer';
   });
 
   try {
-    const targetUrl = 'https://2006phu.github.io/rideeat-soa/';
+    const targetUrl = process.env.LIVE_SITE_URL || 'https://rideeat.lephuu.id.vn/';
     console.log(`Navigating to: ${targetUrl}`);
     const response = await page.goto(targetUrl, {
       waitUntil: 'networkidle2',

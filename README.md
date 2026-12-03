@@ -5,12 +5,14 @@
 ![Backend](https://img.shields.io/badge/Backend-FastAPI%20%7C%20Python%203.11-f59e0b?style=for-the-badge)
 ![Kafka](https://img.shields.io/badge/Message_Broker-Apache%20Kafka%20KRaft-red?style=for-the-badge)
 ![Security](https://img.shields.io/badge/Security-Google%20OAuth2%20%2B%20JWT%20RBAC-orange?style=for-the-badge)
-![Frontend](https://img.shields.io/badge/Frontend-React%2018%20%7C%20GitHub%20Pages-8b5cf6?style=for-the-badge)
+![Frontend](https://img.shields.io/badge/Frontend-React%2018%20%7C%20AWS%20%2B%20Cloudflare-8b5cf6?style=for-the-badge)
 ![CI/CD](https://img.shields.io/badge/CI%2FCD-GitHub%20Actions%20100%25%20Green-success?style=for-the-badge)
 
-**RideEat** là hệ thống siêu ứng dụng phục vụ đồ án môn **Kiến Trúc Hướng Dịch Vụ (Service-Oriented Architecture - SOA)** kết hợp **Lập Trình Hướng Đối Tượng (Object-Oriented Programming - OOP & SOLID)**. Hệ thống mô phỏng một nền tảng vận tải và giao đồ ăn công nghệ hoàn chỉnh tương tự Grab / Be với **9 Microservices độc lập**, **Nginx API Gateway**, **Apache Kafka Event Streaming (KRaft)**, **Redis 7 (Cache & Geo Spatial)**, **PostgreSQL (Multi-Schema)**, **Google OAuth2 Backend Token Exchange** và **Giao diện Web Super-App React 18** đã triển khai tự động lên **GitHub Pages**.
+**RideEat** là hệ thống siêu ứng dụng phục vụ đồ án môn **Kiến Trúc Hướng Dịch Vụ (Service-Oriented Architecture - SOA)** kết hợp **Lập Trình Hướng Đối Tượng (Object-Oriented Programming - OOP & SOLID)**. Hệ thống mô phỏng một nền tảng vận tải và giao đồ ăn công nghệ hoàn chỉnh tương tự Grab / Be với **9 Microservices độc lập**, **Nginx API Gateway**, **Apache Kafka Event Streaming (KRaft)**, **Redis 7 (Cache & Geo Spatial)**, **PostgreSQL (Multi-Schema)**, **Google OAuth2 Backend Token Exchange** và **Giao diện Web Super-App React 18** đã triển khai Production trên **AWS EC2 + Cloudflare Tunnel HTTPS**.
 
-🔗 **Trang Web Trực Tuyến Live:** [https://2006phu.github.io/rideeat-soa/](https://2006phu.github.io/rideeat-soa/)
+🔗 **Trang Web Trực Tuyến Live (Production AWS):** [https://rideeat.lephuu.id.vn](https://rideeat.lephuu.id.vn)  
+📊 **Grafana Monitoring Live:** [https://grafana.lephuu.id.vn](https://grafana.lephuu.id.vn)  
+🌐 **Bản dự phòng GitHub Pages (Frontend Static):** [https://2006phu.github.io/rideeat-soa/](https://2006phu.github.io/rideeat-soa/)
 
 ---
 
@@ -98,7 +100,7 @@ Menu Wizard sẽ hướng dẫn bạn từng bước:
 1. `[1]` Khởi chạy toàn bộ hệ thống bằng Docker Compose (9 services + Postgres + Redis + Kafka + Web Admin).
 2. `[2]` Chạy toàn bộ 49 bài kiểm thử tự động (OOP Core, Domain & Admin RBAC).
 3. `[3]` Khởi chạy môi trường phát triển Frontend Web Admin (React Vite).
-4. `[4]` Mở ứng dụng Live trên GitHub Pages.
+4. `[4]` Mở ứng dụng Live trên AWS (`https://rideeat.lephuu.id.vn`).
 5. `[5]` Kiểm tra cú pháp Docker Compose & Postman Collection.
 6. `[6]` Dọn dẹp & dừng toàn bộ containers.
 
@@ -150,7 +152,7 @@ Hệ thống được cấu hình **GitHub Actions Workflow** tự động chạ
 - 🧪 **Job 1 (Backend OOP Tests):** Chạy linting (`flake8`) và toàn bộ 49 unit/integration tests trên Python 3.11.
 - ⚛️ **Job 2 (Web Admin Build):** Đóng gói mã nguồn React 18 / Vite thành production bundle.
 - 🐳 **Job 3 (Docker & Postman Verification):** Xác thực cú pháp `docker-compose.yml` và schema `postman/rideeat-collection.json`.
-- 🚀 **Job 4 (GitHub Pages Deployment):** Tự động deploy web tĩnh lên [https://2006phu.github.io/rideeat-soa/](https://2006phu.github.io/rideeat-soa/).
+- 🚀 **Job 4 (GitHub Pages Deployment):** Tự động deploy bản frontend dự phòng lên [https://2006phu.github.io/rideeat-soa/](https://2006phu.github.io/rideeat-soa/) (kết nối API về `https://rideeat.lephuu.id.vn`).
 
 ---
 

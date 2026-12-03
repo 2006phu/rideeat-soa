@@ -163,9 +163,9 @@ pause "Press Enter to proceed to Stage 5..."
 
 # Stage 5: Live Super-App Web Access
 stage "Live Web Application & Postman Collection"
-say "The RideEat Super-App is continuously deployed and live on GitHub Pages."
+say "The RideEat Super-App is live on AWS EC2 (Cloudflare Tunnel HTTPS)."
 if confirm "Open the live Super-App in your browser now?"; then
-  open_url "https://2006phu.github.io/rideeat-soa/"
+  open_url "https://rideeat.lephuu.id.vn/"
 fi
 
 say ""

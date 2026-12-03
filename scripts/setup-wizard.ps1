@@ -29,8 +29,8 @@ function Show-Menu {
     Write-Host "  [3] Khoi chay Moi truong Phat trien Frontend (Web Admin - Vite)" -ForegroundColor White
     Write-Host "      - Chay React Super-App tai http://localhost:3000" -ForegroundColor DarkGray
     Write-Host ""
-    Write-Host "  [4] Mo Ung dung Super-App Live tren GitHub Pages" -ForegroundColor White
-    Write-Host "      - https://2006phu.github.io/rideeat-soa/" -ForegroundColor DarkGray
+    Write-Host "  [4] Mo Ung dung Super-App Live (AWS Cloudflare Tunnel)" -ForegroundColor White
+    Write-Host "      - https://rideeat.lephuu.id.vn/" -ForegroundColor DarkGray
     Write-Host ""
     Write-Host "  [5] Kiem tra Cu phap Docker Compose & Postman Collection" -ForegroundColor White
     Write-Host "      - docker compose config & postman schema validation" -ForegroundColor DarkGray
@@ -108,7 +108,7 @@ do {
         }
         "4" {
             Show-Banner
-            $liveUrl = "https://2006phu.github.io/rideeat-soa/"
+            $liveUrl = "https://rideeat.lephuu.id.vn/"
             Write-Host "  Dang mo ung dung Live tren trinh duyet: $liveUrl" -ForegroundColor Green
             Start-Process $liveUrl
             Start-Sleep -Seconds 2
