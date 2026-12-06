@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import RideStatus
 from app.pricing_strategy import RidePricingFactory
-from app.repositories import RideRepository
+from app.repositories import RideRepository, VehiclePricingRepository
 from app.schemas import (
     AcceptRideRequest,
     CancelRideRequest,
@@ -53,6 +53,7 @@ def get_ride_service(
 ) -> RideApplicationService:
     """Constructor Dependency Injection factory for RideApplicationService."""
     repository = RideRepository(session=session)
+    pricing_repo = VehiclePricingRepository(session=session)
     return RideApplicationService(
         repository=repository,
         event_publisher=request.app.state.event_bus,
@@ -63,6 +64,7 @@ def get_ride_service(
         weather_service=getattr(request.app.state, "weather_service", None),
         auto_dispatcher=getattr(request.app.state, "auto_dispatcher", None),
         payment_client=getattr(request.app.state, "payment_client", None),
+        pricing_repo=pricing_repo,
     )
 
 
@@ -87,10 +89,64 @@ async def estimate_ride_fare(
     return await service.estimate_fare(payload)
 
 
+def _serialize_vehicle_pricing(row: Any) -> VehiclePricingConfigResponse:
+    bounds = RidePricingFactory.get_bounds_for(row.vehicle_type)
+    model = VehiclePricingConfigResponse.model_validate(row)
+    model.bounds = bounds
+    model.market_reference = bounds.get("market_reference")
+    return model
+
+
 @router.get("/api/rides/pricing", response_model=List[VehiclePricingConfigResponse])
-async def get_ride_pricing_configs() -> List[VehiclePricingConfigResponse]:
-    """Return active base fare, per-km, and per-minute rates for all vehicle types."""
-    return [VehiclePricingConfigResponse.model_validate(c) for c in RidePricingFactory.get_all_pricing_configs()]
+async def get_ride_pricing_configs(
+    session: AsyncSession = Depends(get_db_session),
+) -> List[VehiclePricingConfigResponse]:
+    """Return active base fare, per-km, per-minute, min-fare, max-surge & VN bounds persisted in PostgreSQL."""
+    pricing_repo = VehiclePricingRepository(session=session)
+    rows = await pricing_repo.seed_defaults()
+    overrides = {
+        r.vehicle_type: {
+            "base_fare": r.base_fare,
+            "per_km_rate": r.per_km_rate,
+            "per_minute_rate": r.per_minute_rate,
+            "min_fare": getattr(r, "min_fare", r.base_fare),
+            "max_surge_multiplier": getattr(r, "max_surge_multiplier", 2.5),
+        }
+        for r in rows
+    }
+    RidePricingFactory.load_overrides(overrides)
+    return [_serialize_vehicle_pricing(r) for r in rows]
+
+
+@router.post("/api/rides/pricing/reset", response_model=List[VehiclePricingConfigResponse])
+async def reset_ride_pricing_configs(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
+) -> List[VehiclePricingConfigResponse]:
+    """Reset all 4 vehicle types to Vietnam market standard base fares in PostgreSQL (Admin RBAC)."""
+    pricing_repo = VehiclePricingRepository(session=session)
+    rows = await pricing_repo.reset_defaults(updated_by=_admin.uid)
+    overrides = {
+        r.vehicle_type: {
+            "base_fare": r.base_fare,
+            "per_km_rate": r.per_km_rate,
+            "per_minute_rate": r.per_minute_rate,
+            "min_fare": r.min_fare,
+            "max_surge_multiplier": r.max_surge_multiplier,
+        }
+        for r in rows
+    }
+    RidePricingFactory.load_overrides(overrides)
+    redis_manager = getattr(request.app.state, "redis_manager", None)
+    if redis_manager is not None:
+        try:
+            await redis_manager.set_json("ride:pricing:config", RidePricingFactory._OVERRIDES, ttl_seconds=0)
+        except Exception as exc:
+            import logging
+
+            logging.getLogger(__name__).warning(f"Non-fatal Redis pricing reset sync error: {exc}")
+    return [_serialize_vehicle_pricing(r) for r in rows]
 
 
 @router.put("/api/rides/pricing/{vehicle_type}", response_model=VehiclePricingConfigResponse)
@@ -98,22 +154,56 @@ async def update_ride_pricing_config(
     vehicle_type: str,
     payload: UpdateVehiclePricingRequest,
     request: Request,
+    session: AsyncSession = Depends(get_db_session),
     _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
 ) -> VehiclePricingConfigResponse:
-    """Update base fare / per-km / per-minute rate for a vehicle type (Admin RBAC) and persist in Redis."""
-    updated = RidePricingFactory.update_pricing_config(
+    """Validate VN market Min-Max bounds, persist in PostgreSQL (Admin RBAC), and refresh Redis cache."""
+    canonical = RidePricingFactory.validate_pricing_bounds(
         vehicle_type=vehicle_type,
         base_fare=payload.base_fare,
         per_km_rate=payload.per_km_rate,
         per_minute_rate=payload.per_minute_rate,
+        min_fare=payload.min_fare,
+        max_surge_multiplier=payload.max_surge_multiplier,
+    )
+    strategy_cls = RidePricingFactory._STRATEGY_REGISTRY[canonical]
+    default_strat = strategy_cls()
+    pricing_repo = VehiclePricingRepository(session=session)
+    await pricing_repo.seed_defaults()
+    existing_cfg = await pricing_repo.get_by_vehicle_type(canonical)
+    base_val = payload.base_fare if payload.base_fare is not None else (existing_cfg.base_fare if existing_cfg else default_strat.base_fare)
+    km_val = payload.per_km_rate if payload.per_km_rate is not None else (existing_cfg.per_km_rate if existing_cfg else default_strat.per_km_rate)
+    min_val = payload.per_minute_rate if payload.per_minute_rate is not None else (existing_cfg.per_minute_rate if existing_cfg else default_strat.per_minute_rate)
+    min_fare_val = payload.min_fare if payload.min_fare is not None else (getattr(existing_cfg, "min_fare", base_val) if existing_cfg else base_val)
+    max_surge_val = payload.max_surge_multiplier if payload.max_surge_multiplier is not None else (getattr(existing_cfg, "max_surge_multiplier", 2.5) if existing_cfg else 2.5)
+
+    # Persist to PostgreSQL FIRST so failed DB writes do not pollute in-memory pricing
+    saved_row = await pricing_repo.upsert_pricing(
+        vehicle_type=canonical,
+        base_fare=base_val,
+        per_km_rate=km_val,
+        per_minute_rate=min_val,
+        min_fare=min_fare_val,
+        max_surge_multiplier=max_surge_val,
+        updated_by=_admin.uid,
+    )
+    RidePricingFactory.update_pricing_config(
+        vehicle_type=canonical,
+        base_fare=saved_row.base_fare,
+        per_km_rate=saved_row.per_km_rate,
+        per_minute_rate=saved_row.per_minute_rate,
+        min_fare=saved_row.min_fare,
+        max_surge_multiplier=saved_row.max_surge_multiplier,
     )
     redis_manager = getattr(request.app.state, "redis_manager", None)
     if redis_manager is not None:
         try:
             await redis_manager.set_json("ride:pricing:config", RidePricingFactory._OVERRIDES, ttl_seconds=0)
-        except Exception:
-            pass
-    return VehiclePricingConfigResponse.model_validate(updated)
+        except Exception as exc:
+            import logging
+
+            logging.getLogger(__name__).warning(f"Non-fatal Redis pricing sync error: {exc}")
+    return _serialize_vehicle_pricing(saved_row)
 
 
 @router.post(
@@ -299,7 +389,7 @@ async def arrive_ride(
 ) -> RideResponse:
     """Mark driver arrival at pickup point (blocks scheduled rides until scheduled_at)."""
     existing = await service.get_ride(ride_id)
-    if current_user.role != UserRole.ADMIN and existing.driver_id and existing.driver_id != current_user.uid:
+    if current_user.role != UserRole.ADMIN and existing.driver_id != current_user.uid:
         raise ForbiddenAccessException("Only the assigned driver can mark arrival for this ride.")
     ride = await service.arrive_ride(ride_id=ride_id)
     return RideResponse.model_validate(ride)
@@ -328,7 +418,7 @@ async def start_ride(
 ) -> RideResponse:
     """Start an accepted ride after verifying OTP or QR code."""
     existing = await service.get_ride(ride_id)
-    if current_user.role != UserRole.ADMIN and existing.driver_id and existing.driver_id != current_user.uid:
+    if current_user.role != UserRole.ADMIN and existing.driver_id != current_user.uid:
         raise ForbiddenAccessException("Only the assigned driver can start this ride.")
     otp_code = payload.otp_code if payload else None
     ride = await service.start_ride(ride_id=ride_id, otp_code=otp_code)
@@ -344,7 +434,7 @@ async def update_ride_location(
 ) -> Dict[str, Any]:
     """Update live GPS location of a ride and broadcast over WebSocket."""
     existing = await service.get_ride(ride_id)
-    if current_user.role != UserRole.ADMIN and existing.driver_id and existing.driver_id != current_user.uid:
+    if current_user.role != UserRole.ADMIN and existing.driver_id != current_user.uid:
         raise ForbiddenAccessException("Only the assigned driver can update ride GPS coordinates.")
     return await service.update_ride_location(
         ride_id=ride_id,
@@ -381,7 +471,7 @@ async def complete_ride(
 ) -> RideResponse:
     """Mark an in-progress ride as completed and emit Kafka 'ride.completed' event."""
     existing = await service.get_ride(ride_id)
-    if current_user.role != UserRole.ADMIN and existing.driver_id and existing.driver_id != current_user.uid:
+    if current_user.role != UserRole.ADMIN and existing.driver_id != current_user.uid:
         raise ForbiddenAccessException("Only the assigned driver can complete this ride.")
     ride = await service.complete_ride(ride_id=ride_id)
     return RideResponse.model_validate(ride)

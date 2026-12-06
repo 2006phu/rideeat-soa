@@ -27,6 +27,7 @@ from app.schemas import (
     CreateVnpayUrlResponse,
     ProcessPaymentRequest,
     RefundPaymentRequest,
+    ReleasePaymentRequest,
     WalletTopupRequest,
     WalletWithdrawRequest,
 )
@@ -124,37 +125,94 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
             return ReferenceType.WALLET.value
         return val
 
+    def _db_session(self):
+        return getattr(self.repository, "_session", None) or getattr(
+            self._wallet_repo, "_session", None
+        )
+
+    async def _commit_if_session(self) -> None:
+        session = self._db_session()
+        if session is not None and hasattr(session, "commit"):
+            await session.commit()
+
+    async def _rollback_if_session(self) -> None:
+        session = self._db_session()
+        if session is not None and hasattr(session, "rollback"):
+            await session.rollback()
+
+    async def _save_tx(self, entity: PaymentTransaction, commit: bool = True) -> PaymentTransaction:
+        if hasattr(self.repository, "_session"):
+            return await self.repository.save(entity, commit=commit)
+        return await self.repository.save(entity)
+
+    async def _save_wallet(self, entity: Wallet, commit: bool = True) -> Wallet:
+        if hasattr(self._wallet_repo, "_session"):
+            return await self._wallet_repo.save(entity, commit=commit)
+        return await self._wallet_repo.save(entity)
+
     async def process_payment(self, payload: ProcessPaymentRequest) -> PaymentTransaction:
-        """Execute a payment polymorphically via PaymentStrategyFactory and emit payment.success."""
-        payer_id = payload.user_id or "demo-customer-001"
+        """Execute a payment polymorphically (holding funds in escrow when applicable) and emit Kafka event."""
+        if not payload.user_id or not str(payload.user_id).strip():
+            raise BusinessRuleViolationException("user_id is required to process payment.")
+        payer_id = str(payload.user_id).strip()
         method_str = payload.resolved_payment_method
         strategy = PaymentStrategyFactory.get_strategy(method_str)
         normalized_ref_type = self._normalize_reference_type(payload.reference_type)
+        should_hold = (
+            normalized_ref_type in (ReferenceType.RIDE.value, ReferenceType.FOOD_ORDER.value)
+            and bool(getattr(payload, "hold_funds", True))
+            and method_str != PaymentMethod.CASH.value
+        )
+        tx_type = TransactionType.HOLD.value if should_hold else TransactionType.PAYMENT.value
 
         tx = PaymentTransaction(
             user_id=payer_id,
             reference_id=payload.reference_id,
             reference_type=normalized_ref_type,
-            transaction_type=TransactionType.PAYMENT.value,
+            transaction_type=tx_type,
             payment_method=method_str,
             amount=payload.amount,
             status=TransactionStatus.PENDING.value,
             description=payload.description
-            or f"Payment for {normalized_ref_type} #{payload.reference_id}",
+            or (
+                f"Tạm giữ thanh toán {normalized_ref_type} #{payload.reference_id}"
+                if should_hold
+                else f"Payment for {normalized_ref_type} #{payload.reference_id}"
+            ),
+            restaurant_id=getattr(payload, "restaurant_id", None),
+            restaurant_name=getattr(payload, "restaurant_name", None),
+            restaurant_owner_id=getattr(payload, "restaurant_owner_id", None),
+            driver_id=getattr(payload, "driver_id", None),
         )
-        tx = await self.repository.save(tx)
+        tx = await self._save_tx(tx, commit=False)
 
         try:
             settled = await strategy.execute_payment(tx, self._wallet_repo)
+            tx = await self._save_tx(tx, commit=True)
         except Exception:
+            await self._rollback_if_session()
             tx.mark_failed()
-            await self.repository.save(tx)
+            await self._save_tx(tx, commit=True)
             raise
 
-        tx = await self.repository.save(tx)
-
         try:
-            if settled and tx.status == TransactionStatus.SUCCESS.value:
+            if settled and tx.status == TransactionStatus.HELD.value:
+                await self.publish_domain_event(
+                    topic="payment.held",
+                    payload={
+                        "transaction_id": tx.id,
+                        "user_id": tx.user_id,
+                        "reference_id": tx.reference_id,
+                        "reference_type": tx.reference_type,
+                        "payment_method": tx.payment_method,
+                        "amount": tx.amount,
+                        "status": tx.status,
+                        "restaurant_id": tx.restaurant_id,
+                        "restaurant_name": tx.restaurant_name,
+                    },
+                    source_service="payment-service",
+                )
+            elif settled and tx.status == TransactionStatus.SUCCESS.value:
                 await self.publish_domain_event(
                     topic="payment.success",
                     payload={
@@ -184,28 +242,77 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
             self.logger.warning(f"Non-fatal Kafka publish error after payment settlement: {exc}")
         return tx
 
+    async def _find_payment_tx(
+        self, reference_id: str, normalized_ref_type: str
+    ) -> Optional[PaymentTransaction]:
+        """Find original HOLD or PAYMENT transaction for reference_id (with legacy 'food' alias fallback)."""
+        async def _lookup(ref_type: str) -> Optional[PaymentTransaction]:
+            if hasattr(self.repository, "get_payment_by_reference"):
+                return await self.repository.get_payment_by_reference(reference_id, ref_type)
+            candidate = await self.repository.get_by_reference(reference_id, ref_type)
+            if candidate is not None and getattr(candidate, "transaction_type", None) in (
+                TransactionType.HOLD.value,
+                TransactionType.PAYMENT.value,
+            ):
+                return candidate
+            return None
+
+        tx = await _lookup(normalized_ref_type)
+        if tx is None and normalized_ref_type == ReferenceType.FOOD_ORDER.value:
+            tx = await _lookup("food")
+        return tx
+
     async def _credit_wallet_and_record_refund(
-        self, tx: PaymentTransaction, refund_reason: str
+        self,
+        tx: PaymentTransaction,
+        refund_reason: str,
+        was_held_wallet: bool = False,
+        commit: bool = True,
     ) -> Tuple[Wallet, PaymentTransaction]:
-        """Atomically credit refunded amount to wallet, record REFUND ledger entry, and emit Kafka event."""
-        if hasattr(self._wallet_repo, "atomic_deposit"):
-            wallet = await self._wallet_repo.atomic_deposit(tx.user_id, tx.amount)
+        """Atomically refund wallet (or gateway refund record without minting Wallet balance), record REFUND, and emit Kafka."""
+        method_norm = (tx.payment_method or "").strip().lower()
+        is_wallet_method = method_norm == PaymentMethod.WALLET.value
+        has_session = self._db_session() is not None
+        if was_held_wallet:
+            if hasattr(self._wallet_repo, "atomic_refund_hold"):
+                if has_session:
+                    wallet = await self._wallet_repo.atomic_refund_hold(tx.user_id, tx.amount, commit=False)
+                else:
+                    wallet = await self._wallet_repo.atomic_refund_hold(tx.user_id, tx.amount)
+            else:
+                wallet = await self._wallet_repo.get_or_create_wallet(tx.user_id)
+                wallet.refund_hold(tx.amount)
+                wallet = await self._save_wallet(wallet, commit=False)
+        elif is_wallet_method:
+            if hasattr(self._wallet_repo, "atomic_deposit"):
+                if has_session:
+                    wallet = await self._wallet_repo.atomic_deposit(tx.user_id, tx.amount, commit=False)
+                else:
+                    wallet = await self._wallet_repo.atomic_deposit(tx.user_id, tx.amount)
+            else:
+                wallet = await self._wallet_repo.get_or_create_wallet(tx.user_id)
+                wallet.deposit(tx.amount)
+                wallet = await self._save_wallet(wallet, commit=False)
         else:
+            # Security Guard: external gateway holds (VNPay/MoMo/CreditCard) were never debited from Wallet.balance;
+            # refund back to the gateway without crediting free cash into RideEatPay Wallet.balance.
             wallet = await self._wallet_repo.get_or_create_wallet(tx.user_id)
-            wallet.deposit(tx.amount)
-            wallet = await self._wallet_repo.save(wallet)
 
         refund_record = PaymentTransaction(
             user_id=tx.user_id,
             reference_id=tx.reference_id,
             reference_type=tx.reference_type,
             transaction_type=TransactionType.REFUND.value,
-            payment_method=PaymentMethod.WALLET.value,
+            payment_method=PaymentMethod.WALLET.value if is_wallet_method else method_norm,
             amount=tx.amount,
             status=TransactionStatus.SUCCESS.value,
             description=refund_reason,
+            restaurant_id=getattr(tx, "restaurant_id", None),
+            restaurant_name=getattr(tx, "restaurant_name", None),
+            restaurant_owner_id=getattr(tx, "restaurant_owner_id", None),
+            driver_id=getattr(tx, "driver_id", None),
         )
-        saved_refund = await self.repository.save(refund_record)
+        saved_refund = await self._save_tx(refund_record, commit=commit)
 
         try:
             await self.publish_domain_event(
@@ -218,6 +325,7 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
                     "reference_type": tx.reference_type,
                     "amount": tx.amount,
                     "wallet_balance": wallet.balance,
+                    "holding_balance": getattr(wallet, "holding_balance", 0.0),
                     "reason": refund_reason,
                 },
                 source_service="payment-service",
@@ -229,11 +337,11 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
     async def refund_payment(
         self, tx_id: str, payload: Optional[RefundPaymentRequest] = None
     ) -> PaymentTransaction:
-        """Refund a settled payment transaction and return funds to the user's wallet."""
+        """Refund a held or settled payment transaction atomically."""
         tx = await self.repository.get_by_id_or_raise(tx_id)
-        if tx.transaction_type != TransactionType.PAYMENT.value:
+        if tx.transaction_type not in (TransactionType.PAYMENT.value, TransactionType.HOLD.value):
             raise BusinessRuleViolationException(
-                f"Only '{TransactionType.PAYMENT.value}' transactions can be refunded.",
+                f"Only '{TransactionType.PAYMENT.value}' or '{TransactionType.HOLD.value}' transactions can be refunded.",
                 details={"transaction_id": tx.id, "transaction_type": tx.transaction_type},
             )
         if (tx.payment_method or "").strip().lower() == PaymentMethod.CASH.value:
@@ -242,22 +350,37 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
                 details={"transaction_id": tx.id, "payment_method": tx.payment_method},
             )
 
-        if hasattr(self.repository, "atomic_mark_refunded"):
-            claimed = await self.repository.atomic_mark_refunded(tx.id)
-            if not claimed:
-                raise BusinessRuleViolationException(
-                    "Transaction is already refunded or not in a settled state.",
-                    details={"transaction_id": tx.id, "status": tx.status},
-                )
-            tx.status = TransactionStatus.REFUNDED.value
-        else:
-            tx.mark_refunded()
-            tx = await self.repository.save(tx)
-
+        was_held_wallet = (
+            tx.status == TransactionStatus.HELD.value
+            and (tx.payment_method or "").strip().lower() == PaymentMethod.WALLET.value
+        )
         refund_reason = (
             payload.reason if payload and payload.reason else f"Refund for tx {tx.id}"
         )
-        await self._credit_wallet_and_record_refund(tx, refund_reason)
+        has_session = self._db_session() is not None
+        try:
+            if hasattr(self.repository, "atomic_mark_refunded"):
+                if has_session:
+                    claimed = await self.repository.atomic_mark_refunded(tx.id, commit=False)
+                else:
+                    claimed = await self.repository.atomic_mark_refunded(tx.id)
+                if not claimed:
+                    raise BusinessRuleViolationException(
+                        "Transaction is already refunded or already settled.",
+                        details={"transaction_id": tx.id, "status": tx.status},
+                    )
+                tx.status = TransactionStatus.REFUNDED.value
+            else:
+                tx.mark_refunded()
+                tx = await self._save_tx(tx, commit=False)
+
+            await self._credit_wallet_and_record_refund(
+                tx, refund_reason, was_held_wallet=was_held_wallet, commit=False
+            )
+            await self._commit_if_session()
+        except Exception:
+            await self._rollback_if_session()
+            raise
         return tx
 
     async def rollback_payment_by_reference(
@@ -267,20 +390,9 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
         reason: Optional[str] = None,
         expected_user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Idempotently rollback a settled payment by ride_id/order_id and refund wallet."""
+        """Idempotently rollback a held/settled payment by ride_id/order_id and refund wallet."""
         normalized_ref_type = self._normalize_reference_type(reference_type)
-
-        async def _find_payment_tx(ref_type: str) -> Optional[PaymentTransaction]:
-            if hasattr(self.repository, "get_payment_by_reference"):
-                return await self.repository.get_payment_by_reference(reference_id, ref_type)
-            candidate = await self.repository.get_by_reference(reference_id, ref_type)
-            if candidate is not None and getattr(candidate, "transaction_type", None) == TransactionType.PAYMENT.value:
-                return candidate
-            return None
-
-        tx = await _find_payment_tx(normalized_ref_type)
-        if tx is None and normalized_ref_type == ReferenceType.FOOD_ORDER.value:
-            tx = await _find_payment_tx("food")
+        tx = await self._find_payment_tx(reference_id, normalized_ref_type)
 
         if tx is None:
             return {
@@ -294,6 +406,7 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
                 "payment_method": None,
                 "refunded_amount": 0.0,
                 "wallet_balance": None,
+                "holding_balance": None,
                 "message": "Không tìm thấy giao dịch thanh toán cần hoàn tiền cho mã tham chiếu này.",
             }
 
@@ -318,13 +431,14 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
                 "payment_method": tx.payment_method,
                 "refunded_amount": 0.0,
                 "wallet_balance": wallet.balance,
+                "holding_balance": getattr(wallet, "holding_balance", 0.0),
                 "message": "Giao dịch này đã được hoàn tiền trước đó.",
             }
 
         if tx.status == TransactionStatus.REFUNDED.value:
             return await _already_refunded_response()
 
-        if tx.status != TransactionStatus.SUCCESS.value:
+        if tx.status not in (TransactionStatus.HELD.value, TransactionStatus.SUCCESS.value):
             return {
                 "refunded": False,
                 "already_refunded": False,
@@ -336,10 +450,11 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
                 "payment_method": tx.payment_method,
                 "refunded_amount": 0.0,
                 "wallet_balance": None,
-                "message": f"Giao dịch đang ở trạng thái '{tx.status}', chưa trừ tiền nên không cần hoàn.",
+                "holding_balance": None,
+                "message": f"Giao dịch đang ở trạng thái '{tx.status}', không thể hoàn tiền.",
             }
 
-        # Cash Guard: cash orders were never debited from wallet and must NOT credit wallet on cancel
+        # Cash Guard: cash orders were never held/debited from wallet and must NOT credit wallet on cancel
         if (tx.payment_method or "").strip().lower() == PaymentMethod.CASH.value:
             return {
                 "refunded": False,
@@ -352,24 +467,45 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
                 "payment_method": tx.payment_method,
                 "refunded_amount": 0.0,
                 "wallet_balance": None,
+                "holding_balance": None,
                 "message": "Đơn thanh toán tiền mặt chưa thu phí, không phát sinh hoàn tiền vào ví.",
             }
 
-        if hasattr(self.repository, "atomic_mark_refunded"):
-            claimed = await self.repository.atomic_mark_refunded(tx.id)
-            if not claimed:
-                return await _already_refunded_response()
-            tx.status = TransactionStatus.REFUNDED.value
-        else:
-            tx.mark_refunded()
-            tx = await self.repository.save(tx)
-
+        was_held_wallet = (
+            tx.status == TransactionStatus.HELD.value
+            and (tx.payment_method or "").strip().lower() == PaymentMethod.WALLET.value
+        )
         refund_reason = (
             reason.strip()
             if reason and reason.strip()
             else f"Hoàn tiền hủy {normalized_ref_type} #{tx.reference_id[:8].upper()}"
         )
-        wallet, refund_record = await self._credit_wallet_and_record_refund(tx, refund_reason)
+        has_session = self._db_session() is not None
+        try:
+            if hasattr(self.repository, "atomic_mark_refunded"):
+                if has_session:
+                    claimed = await self.repository.atomic_mark_refunded(tx.id, commit=False)
+                else:
+                    claimed = await self.repository.atomic_mark_refunded(tx.id)
+                if not claimed:
+                    return await _already_refunded_response()
+                tx.status = TransactionStatus.REFUNDED.value
+            else:
+                tx.mark_refunded()
+                tx = await self._save_tx(tx, commit=False)
+
+            wallet, refund_record = await self._credit_wallet_and_record_refund(
+                tx, refund_reason, was_held_wallet=was_held_wallet, commit=False
+            )
+            await self._commit_if_session()
+        except Exception:
+            await self._rollback_if_session()
+            raise
+        method_label = (
+            "từ tạm giữ về ví RideEatPay"
+            if (tx.payment_method or "").strip().lower() == PaymentMethod.WALLET.value
+            else f"qua cổng {(tx.payment_method or '').upper()}"
+        )
         return {
             "refunded": True,
             "already_refunded": False,
@@ -381,7 +517,299 @@ class PaymentApplicationService(BaseApplicationService[PaymentTransactionReposit
             "payment_method": tx.payment_method,
             "refunded_amount": tx.amount,
             "wallet_balance": wallet.balance,
-            "message": f"Đã hoàn {int(round(tx.amount)):,} VND về ví RideEatPay.",
+            "holding_balance": getattr(wallet, "holding_balance", 0.0),
+            "message": f"Đã hoàn {int(round(tx.amount)):,} VND {method_label}.",
+        }
+
+    async def release_and_settle_payment(
+        self, payload: ReleasePaymentRequest
+    ) -> Dict[str, Any]:
+        """Release held escrow funds atomically on completion and split payouts (90/90/10 food, 80/20 ride)."""
+        normalized_ref_type = self._normalize_reference_type(payload.reference_type)
+        tx = await self._find_payment_tx(payload.reference_id, normalized_ref_type)
+
+        if tx is None:
+            return {
+                "settled": False,
+                "already_settled": False,
+                "status": "no_payment_found",
+                "reference_id": payload.reference_id,
+                "reference_type": normalized_ref_type,
+                "original_transaction_id": None,
+                "total_amount": 0.0,
+                "merchant_amount": 0.0,
+                "driver_amount": 0.0,
+                "platform_fee": 0.0,
+                "customer_holding_balance": None,
+                "message": "Không tìm thấy giao dịch cần giải ngân.",
+            }
+
+        if tx.status == TransactionStatus.SETTLED.value:
+            return {
+                "settled": False,
+                "already_settled": True,
+                "status": "already_settled",
+                "reference_id": tx.reference_id,
+                "reference_type": tx.reference_type,
+                "original_transaction_id": tx.id,
+                "total_amount": tx.amount,
+                "merchant_amount": getattr(tx, "merchant_amount", 0.0) or 0.0,
+                "driver_amount": getattr(tx, "driver_amount", 0.0) or 0.0,
+                "platform_fee": getattr(tx, "platform_fee", 0.0) or 0.0,
+                "customer_holding_balance": None,
+                "message": "Đơn này đã được giải ngân trước đó.",
+            }
+
+        if tx.status == TransactionStatus.REFUNDED.value:
+            return {
+                "settled": False,
+                "already_settled": False,
+                "status": "already_refunded",
+                "reference_id": tx.reference_id,
+                "reference_type": tx.reference_type,
+                "original_transaction_id": tx.id,
+                "total_amount": tx.amount,
+                "merchant_amount": 0.0,
+                "driver_amount": 0.0,
+                "platform_fee": 0.0,
+                "customer_holding_balance": None,
+                "message": "Giao dịch đã hoàn tiền, không thể giải ngân.",
+            }
+
+        was_held_wallet = (
+            tx.status == TransactionStatus.HELD.value
+            and (tx.payment_method or "").strip().lower() == PaymentMethod.WALLET.value
+        )
+        settled_total = float(tx.amount or payload.total_amount or 0.0)
+        treasury_subsidy = 0.0
+        if normalized_ref_type == ReferenceType.RIDE.value:
+            driver_amount = round(settled_total * 0.80, 0)
+            merchant_amount = 0.0
+            platform_fee = max(0.0, round(settled_total - driver_amount, 0))
+        else:
+            delivery_val = float(payload.delivery_fee) if payload.delivery_fee is not None else 0.0
+            subtotal_val = (
+                float(payload.subtotal)
+                if payload.subtotal is not None
+                else max(0.0, settled_total - delivery_val)
+            )
+            raw_merchant = round(subtotal_val * 0.90, 0)
+            raw_driver = round(delivery_val * 0.90, 0)
+            partner_total = raw_merchant + raw_driver
+            if partner_total <= settled_total:
+                merchant_amount = raw_merchant
+                driver_amount = raw_driver
+                platform_fee = round(settled_total - merchant_amount - driver_amount, 0)
+            else:
+                shortfall = round(partner_total - settled_total, 0)
+                treasury = await self._wallet_repo.get_or_create_wallet(
+                    "platform-treasury", initial_balance=0.0
+                )
+                if getattr(treasury, "balance", 0.0) >= shortfall and (
+                    hasattr(self._wallet_repo, "atomic_debit") or hasattr(treasury, "debit")
+                ):
+                    treasury_subsidy = shortfall
+                    merchant_amount = raw_merchant
+                    driver_amount = raw_driver
+                elif partner_total > 0:
+                    scale = settled_total / partner_total
+                    merchant_amount = round(raw_merchant * scale, 0)
+                    driver_amount = max(0.0, round(settled_total - merchant_amount, 0))
+                else:
+                    merchant_amount = 0.0
+                    driver_amount = 0.0
+                platform_fee = 0.0
+
+        has_session = self._db_session() is not None
+        rest_id = payload.restaurant_id or getattr(tx, "restaurant_id", None)
+        rest_name = payload.restaurant_name or getattr(tx, "restaurant_name", None)
+        rest_owner_id = payload.restaurant_owner_id or getattr(tx, "restaurant_owner_id", None)
+        driver_id = payload.driver_id or getattr(tx, "driver_id", None)
+        customer_holding_balance: Optional[float] = None
+
+        try:
+            if hasattr(self.repository, "atomic_mark_settled"):
+                if has_session:
+                    claimed = await self.repository.atomic_mark_settled(tx.id, commit=False)
+                else:
+                    claimed = await self.repository.atomic_mark_settled(tx.id)
+                if not claimed:
+                    return {
+                        "settled": False,
+                        "already_settled": True,
+                        "status": "already_settled",
+                        "reference_id": tx.reference_id,
+                        "reference_type": tx.reference_type,
+                        "original_transaction_id": tx.id,
+                        "total_amount": settled_total,
+                        "merchant_amount": getattr(tx, "merchant_amount", 0.0) or 0.0,
+                        "driver_amount": getattr(tx, "driver_amount", 0.0) or 0.0,
+                        "platform_fee": getattr(tx, "platform_fee", 0.0) or 0.0,
+                        "customer_holding_balance": None,
+                        "message": "Đơn này đã được giải ngân trước đó.",
+                    }
+                tx.status = TransactionStatus.SETTLED.value
+            else:
+                tx.mark_settled()
+
+            tx.restaurant_id = rest_id
+            tx.restaurant_name = rest_name
+            tx.restaurant_owner_id = rest_owner_id
+            tx.driver_id = driver_id
+            tx.merchant_amount = merchant_amount
+            tx.driver_amount = driver_amount
+            tx.platform_fee = platform_fee
+            await self._save_tx(tx, commit=False)
+
+            if was_held_wallet:
+                if hasattr(self._wallet_repo, "atomic_release_hold"):
+                    if has_session:
+                        cust_wallet = await self._wallet_repo.atomic_release_hold(
+                            tx.user_id, tx.amount, commit=False
+                        )
+                    else:
+                        cust_wallet = await self._wallet_repo.atomic_release_hold(
+                            tx.user_id, tx.amount
+                        )
+                else:
+                    cust_wallet = await self._wallet_repo.get_or_create_wallet(tx.user_id)
+                    cust_wallet.release_hold(tx.amount)
+                    cust_wallet = await self._save_wallet(cust_wallet, commit=False)
+                customer_holding_balance = getattr(cust_wallet, "holding_balance", 0.0)
+
+            is_cash = (tx.payment_method or "").strip().lower() == PaymentMethod.CASH.value
+            ref_short = tx.reference_id[:8].upper()
+            if not is_cash:
+                if treasury_subsidy > 0:
+                    if hasattr(self._wallet_repo, "atomic_debit"):
+                        if has_session:
+                            await self._wallet_repo.atomic_debit(
+                                "platform-treasury", treasury_subsidy, commit=False
+                            )
+                        else:
+                            await self._wallet_repo.atomic_debit("platform-treasury", treasury_subsidy)
+                    else:
+                        tw = await self._wallet_repo.get_or_create_wallet(
+                            "platform-treasury", initial_balance=0.0
+                        )
+                        tw.debit(treasury_subsidy)
+                        await self._save_wallet(tw, commit=False)
+
+                async def _disburse(
+                    target_user_id: str,
+                    payout_val: float,
+                    desc: str,
+                    m_amt: float = 0.0,
+                    d_amt: float = 0.0,
+                    p_amt: float = 0.0,
+                ) -> None:
+                    if hasattr(self._wallet_repo, "atomic_deposit"):
+                        if has_session:
+                            await self._wallet_repo.atomic_deposit(
+                                target_user_id, payout_val, default_balance=0.0, commit=False
+                            )
+                        else:
+                            await self._wallet_repo.atomic_deposit(
+                                target_user_id, payout_val, default_balance=0.0
+                            )
+                    else:
+                        w = await self._wallet_repo.get_or_create_wallet(
+                            target_user_id, initial_balance=0.0
+                        )
+                        w.deposit(payout_val)
+                        await self._save_wallet(w, commit=False)
+                    payout_tx = PaymentTransaction(
+                        user_id=target_user_id,
+                        reference_id=tx.reference_id,
+                        reference_type=tx.reference_type,
+                        transaction_type=TransactionType.PAYOUT.value,
+                        payment_method=PaymentMethod.WALLET.value,
+                        amount=payout_val,
+                        status=TransactionStatus.SUCCESS.value,
+                        description=desc,
+                        restaurant_id=rest_id,
+                        restaurant_name=rest_name,
+                        restaurant_owner_id=rest_owner_id,
+                        driver_id=driver_id,
+                        merchant_amount=m_amt,
+                        driver_amount=d_amt,
+                        platform_fee=p_amt,
+                    )
+                    await self._save_tx(payout_tx, commit=False)
+
+                if merchant_amount > 0 and rest_owner_id:
+                    label = f" ({rest_name})" if rest_name else ""
+                    await _disburse(
+                        rest_owner_id,
+                        merchant_amount,
+                        f"Giải ngân 90% tiền món đơn #{ref_short}{label}",
+                        m_amt=merchant_amount,
+                    )
+                if driver_amount > 0 and driver_id:
+                    pct_label = (
+                        "80% cước chuyến"
+                        if normalized_ref_type == ReferenceType.RIDE.value
+                        else "90% phí giao đơn"
+                    )
+                    await _disburse(
+                        driver_id,
+                        driver_amount,
+                        f"Giải ngân {pct_label} #{ref_short}",
+                        d_amt=driver_amount,
+                    )
+                if platform_fee > 0:
+                    await _disburse(
+                        "platform-treasury",
+                        platform_fee,
+                        f"Phí nền tảng {normalized_ref_type} #{ref_short}",
+                        p_amt=platform_fee,
+                    )
+
+            await self._commit_if_session()
+        except Exception:
+            await self._rollback_if_session()
+            raise
+
+        try:
+            await self.publish_domain_event(
+                topic="payment.settled",
+                payload={
+                    "original_transaction_id": tx.id,
+                    "user_id": tx.user_id,
+                    "reference_id": tx.reference_id,
+                    "reference_type": tx.reference_type,
+                    "total_amount": settled_total,
+                    "merchant_amount": merchant_amount,
+                    "driver_amount": driver_amount,
+                    "platform_fee": platform_fee,
+                    "restaurant_id": rest_id,
+                    "restaurant_name": rest_name,
+                    "restaurant_owner_id": rest_owner_id,
+                    "driver_id": driver_id,
+                    "customer_holding_balance": customer_holding_balance,
+                },
+                source_service="payment-service",
+            )
+        except Exception as exc:
+            self.logger.warning(f"Non-fatal Kafka publish error on payment.settled: {exc}")
+
+        return {
+            "settled": True,
+            "already_settled": False,
+            "status": "settled",
+            "reference_id": tx.reference_id,
+            "reference_type": tx.reference_type,
+            "original_transaction_id": tx.id,
+            "total_amount": settled_total,
+            "merchant_amount": merchant_amount,
+            "driver_amount": driver_amount,
+            "platform_fee": platform_fee,
+            "customer_holding_balance": customer_holding_balance,
+            "message": (
+                "Đơn tiền mặt đã đối soát hoàn tất."
+                if is_cash
+                else f"Đã giải ngân {int(round(settled_total)):,} VND từ ví tạm giữ."
+            ),
         }
 
     async def list_user_transactions(

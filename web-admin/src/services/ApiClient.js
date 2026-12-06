@@ -216,23 +216,19 @@ export class AbstractVehicle {
 
 export class BikeVehicle extends AbstractVehicle {
   constructor() {
-    super('BIKE', 'RideEat Bike (Xe Máy)', '🛵', 12000, 4800, 400, 1);
+    super('BIKE', 'RideEat Bike (Xe Máy)', '🛵', 12000, 4500, 300, 1);
   }
 }
 
 export class Car4SeatVehicle extends AbstractVehicle {
   constructor() {
-    super('CAR_4', 'RideEat Car 4 Chỗ', '🚗', 25000, 10500, 900, 4);
+    super('CAR_4', 'RideEat Car 4 Chỗ', '🚗', 25000, 11000, 500, 4);
   }
 }
 
 export class Car7SeatVehicle extends AbstractVehicle {
   constructor() {
-    super('CAR_7', 'RideEat SUV 7 Chỗ', '🚙', 32000, 13200, 1100, 7);
-  }
-  calculateBaseFare(distanceKm, durationMinutes) {
-    // Polymorphic override: luggage & group comfort surcharge 5%
-    return super.calculateBaseFare(distanceKm, durationMinutes) * 1.05;
+    super('CAR_7', 'RideEat SUV 7 Chỗ', '🚙', 30000, 14000, 600, 7);
   }
 }
 
@@ -1647,14 +1643,78 @@ export class RideApiService extends BaseApiClient {
 
   async getPricingConfigs() {
     return this.request('/pricing', { method: 'GET' }, () => [
-      { vehicle_type: 'motorbike', base_fare: 12000, per_km_rate: 4500, per_minute_rate: 300 },
-      { vehicle_type: 'car_4', base_fare: 25000, per_km_rate: 11000, per_minute_rate: 500 },
-      { vehicle_type: 'car_7', base_fare: 30000, per_km_rate: 14000, per_minute_rate: 600 },
-      { vehicle_type: 'luxury', base_fare: 65000, per_km_rate: 21000, per_minute_rate: 1800 }
+      {
+        vehicle_type: 'motorbike',
+        display_name: 'Xe máy (Bike)',
+        base_fare: 12000,
+        per_km_rate: 4500,
+        per_minute_rate: 300,
+        min_fare: 12000,
+        max_surge_multiplier: 2.5,
+        market_reference: 'GrabBike / beBike / Xanh SM Bike (12.000–15.000đ mở cửa • 4.000–5.500đ/km)',
+        bounds: {
+          base_fare: { min: 10000, max: 25000 },
+          per_km_rate: { min: 3000, max: 8000 },
+          per_minute_rate: { min: 0, max: 1000 },
+          min_fare: { min: 10000, max: 30000 },
+          max_surge_multiplier: { min: 1.0, max: 3.0 }
+        }
+      },
+      {
+        vehicle_type: 'car_4',
+        display_name: 'Ô tô 4 chỗ',
+        base_fare: 25000,
+        per_km_rate: 11000,
+        per_minute_rate: 500,
+        min_fare: 25000,
+        max_surge_multiplier: 2.5,
+        market_reference: 'GrabCar 4 / beCar / Xanh SM Car (25.000–35.000đ mở cửa • 10.000–15.000đ/km)',
+        bounds: {
+          base_fare: { min: 20000, max: 50000 },
+          per_km_rate: { min: 8000, max: 20000 },
+          per_minute_rate: { min: 0, max: 2000 },
+          min_fare: { min: 20000, max: 60000 },
+          max_surge_multiplier: { min: 1.0, max: 3.0 }
+        }
+      },
+      {
+        vehicle_type: 'car_7',
+        display_name: 'Ô tô 7 chỗ',
+        base_fare: 30000,
+        per_km_rate: 14000,
+        per_minute_rate: 600,
+        min_fare: 30000,
+        max_surge_multiplier: 2.5,
+        market_reference: 'GrabCar 7 / Xanh SM 7 chỗ (35.000–50.000đ mở cửa • 14.000–18.000đ/km)',
+        bounds: {
+          base_fare: { min: 25000, max: 65000 },
+          per_km_rate: { min: 11000, max: 25000 },
+          per_minute_rate: { min: 0, max: 2500 },
+          min_fare: { min: 25000, max: 75000 },
+          max_surge_multiplier: { min: 1.0, max: 3.0 }
+        }
+      },
+      {
+        vehicle_type: 'luxury',
+        display_name: 'Luxury VIP',
+        base_fare: 65000,
+        per_km_rate: 21000,
+        per_minute_rate: 1800,
+        min_fare: 65000,
+        max_surge_multiplier: 2.5,
+        market_reference: 'GrabCar Plus / Xanh SM Luxury (50.000–75.000đ mở cửa • 18.000–25.000đ/km)',
+        bounds: {
+          base_fare: { min: 45000, max: 120000 },
+          per_km_rate: { min: 16000, max: 40000 },
+          per_minute_rate: { min: 0, max: 5000 },
+          min_fare: { min: 50000, max: 150000 },
+          max_surge_multiplier: { min: 1.0, max: 3.0 }
+        }
+      }
     ]);
   }
 
-  async updatePricingConfig(vehicleType, { base_fare, per_km_rate, per_minute_rate }) {
+  async updatePricingConfig(vehicleType, { base_fare, per_km_rate, per_minute_rate, min_fare, max_surge_multiplier }) {
     return this.request(
       `/pricing/${encodeURIComponent(vehicleType)}`,
       {
@@ -1663,10 +1723,18 @@ export class RideApiService extends BaseApiClient {
         body: JSON.stringify({
           base_fare: Number(base_fare),
           per_km_rate: Number(per_km_rate),
-          per_minute_rate: Number(per_minute_rate)
+          per_minute_rate: Number(per_minute_rate),
+          ...(min_fare !== undefined && min_fare !== null && min_fare !== '' ? { min_fare: Number(min_fare) } : {}),
+          ...(max_surge_multiplier !== undefined && max_surge_multiplier !== null && max_surge_multiplier !== ''
+            ? { max_surge_multiplier: Number(max_surge_multiplier) }
+            : {})
         })
       }
     );
+  }
+
+  async resetPricingConfigs() {
+    return this.request('/pricing/reset', { method: 'POST', strict: true });
   }
 
   async sendRideMessage(rideId, { content, senderName = null, senderRole = 'CUSTOMER', senderId = 'user' }) {
@@ -1942,10 +2010,12 @@ export class FoodApiService extends BaseApiClient {
   async createOrder(orderPayload) {
     const mapBackendStatus = (st) => {
       const s = String(st || '').toLowerCase();
-      if (s === 'confirmed') return 'PREPARING';
-      if (s === 'preparing') return 'READY';
+      if (s === 'pending') return 'PENDING';
+      if (s === 'confirmed') return 'CONFIRMED';
+      if (s === 'preparing') return 'PREPARING';
       if (s === 'delivering') return 'DELIVERING';
       if (s === 'completed') return 'DELIVERED';
+      if (s === 'cancelled') return 'CANCELLED';
       return 'CONFIRMED';
     };
 
@@ -1983,6 +2053,7 @@ export class FoodApiService extends BaseApiClient {
           eventName: 'FoodOrderCreatedEvent',
           payload: {
             orderId,
+            restaurantId: requestBody.restaurant_id,
             restaurant: orderPayload.restaurantName,
             totalAmount: orderPayload.finalTotal,
             itemCount: orderPayload.items.length
@@ -1990,6 +2061,8 @@ export class FoodApiService extends BaseApiClient {
         });
         return {
           order_id: orderId,
+          restaurant_id: requestBody.restaurant_id,
+          restaurant_name: orderPayload.restaurantName || 'Nhà hàng RideEat',
           state: 'CONFIRMED',
           estimated_minutes: 18,
           shipper: null
@@ -2001,6 +2074,8 @@ export class FoodApiService extends BaseApiClient {
       return {
         ...res,
         order_id: res.id,
+        restaurant_id: res.restaurant_id || requestBody.restaurant_id,
+        restaurant_name: res.restaurant_name || orderPayload.restaurantName || null,
         backendStatus: String(res.status || 'pending').toLowerCase(),
         state: mapBackendStatus(res.status),
         assignment_score: res.assignment_score ?? null,
@@ -2028,6 +2103,53 @@ export class FoodApiService extends BaseApiClient {
 
   async getDriverFoodStats() {
     return this.request('/driver/stats', { method: 'GET' }, () => null);
+  }
+
+  async getDeliveryPricing() {
+    return this.request('/pricing/delivery', { method: 'GET' }, () => ({
+      config_key: 'default',
+      display_name: 'Phí giao đồ ăn chuẩn RideFood VN',
+      base_delivery_fee: 15000,
+      base_distance_km: 2.0,
+      per_km_rate: 4500,
+      min_delivery_fee: 15000,
+      max_delivery_fee: 60000,
+      small_order_threshold: 50000,
+      small_order_fee: 0,
+      peak_weather_surcharge: 0,
+      market_reference: 'GrabFood / ShopeeFood / beFood VN (12.000–15.000đ cho 2km đầu • 4.000–5.000đ/km • Đơn nhỏ <50k ~3.000đ)',
+      bounds: {
+        base_delivery_fee: { min: 10000, max: 30000 },
+        base_distance_km: { min: 0, max: 5 },
+        per_km_rate: { min: 3000, max: 10000 },
+        min_delivery_fee: { min: 10000, max: 25000 },
+        max_delivery_fee: { min: 30000, max: 120000 },
+        small_order_threshold: { min: 0, max: 150000 },
+        small_order_fee: { min: 0, max: 10000 },
+        peak_weather_surcharge: { min: 0, max: 15000 }
+      }
+    }));
+  }
+
+  async updateDeliveryPricing(payload) {
+    return this.request('/pricing/delivery', {
+      method: 'PUT',
+      strict: true,
+      body: JSON.stringify({
+        base_delivery_fee: Number(payload.base_delivery_fee),
+        base_distance_km: Number(payload.base_distance_km),
+        per_km_rate: Number(payload.per_km_rate),
+        min_delivery_fee: Number(payload.min_delivery_fee),
+        max_delivery_fee: Number(payload.max_delivery_fee),
+        small_order_threshold: Number(payload.small_order_threshold ?? 50000),
+        small_order_fee: Number(payload.small_order_fee ?? 0),
+        peak_weather_surcharge: Number(payload.peak_weather_surcharge ?? 0)
+      })
+    });
+  }
+
+  async resetDeliveryPricing() {
+    return this.request('/pricing/delivery/reset', { method: 'POST', strict: true });
   }
 
   async createRestaurant({ name, address, latitude = 10.7726, longitude = 106.698, category = 'Món Việt', ownerId = null }) {
@@ -2346,18 +2468,36 @@ export class PaymentApiService extends BaseApiClient {
     );
   }
 
-  async processTransaction({ userId, amount, method, referenceId, referenceType, description }) {
+  async processTransaction({
+    userId,
+    amount,
+    method,
+    referenceId,
+    referenceType,
+    description,
+    holdFunds = true,
+    restaurantId = null,
+    restaurantName = null,
+    restaurantOwnerId = null,
+    driverId = null
+  }) {
     return this.request(
       '/charge',
       {
         method: 'POST',
+        strict: true,
         body: JSON.stringify({
           user_id: userId,
           amount,
           method,
           reference_id: referenceId,
           reference_type: referenceType,
-          description
+          description,
+          hold_funds: holdFunds,
+          restaurant_id: restaurantId || undefined,
+          restaurant_name: restaurantName || undefined,
+          restaurant_owner_id: restaurantOwnerId || undefined,
+          driver_id: driverId || undefined
         })
       },
       () => {
@@ -2405,6 +2545,7 @@ export class PaymentApiService extends BaseApiClient {
       '/rollback',
       {
         method: 'POST',
+        strict: true,
         body: JSON.stringify({
           reference_id: referenceId,
           reference_type: referenceType,

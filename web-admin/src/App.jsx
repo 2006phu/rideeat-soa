@@ -544,6 +544,15 @@ const renderDishBadge = (badge) => {
   return <span className={`uiv-dish-badge ${cls}`}>{badge}</span>;
 };
 
+const deriveNumericPickupPin = (orderId) => {
+  const seed = String(orderId || '0').trim() || '0';
+  let h = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    h = (h * 31 + seed.charCodeAt(i)) % 9000;
+  }
+  return String(1000 + h);
+};
+
 const getSavedSessionUser = () => {
   try {
     if (typeof window === 'undefined' || !window.sessionStorage) return null;
@@ -612,6 +621,7 @@ export default function App() {
 
   // Shared User & Wallet State
   const [walletBalance, setWalletBalance] = useState(500000);
+  const [walletHoldingBalance, setWalletHoldingBalance] = useState(0);
   const isBookingRideRef = useRef(false);
   const isPlacingFoodOrderRef = useRef(false);
 
@@ -732,6 +742,16 @@ export default function App() {
   const [foodSearchQuery, setFoodSearchQuery] = useState('');
   const [foodMaxDistanceKm, setFoodMaxDistanceKm] = useState(null);
   const [foodSearchLoading, setFoodSearchLoading] = useState(false);
+  const [foodDeliveryPricing, setFoodDeliveryPricing] = useState({
+    base_delivery_fee: 15000,
+    base_distance_km: 2.0,
+    per_km_rate: 4500,
+    min_delivery_fee: 15000,
+    max_delivery_fee: 60000,
+    small_order_threshold: 50000,
+    small_order_fee: 0,
+    peak_weather_surcharge: 0
+  });
   const [cart, setCart] = useState([]);
   const [activeFoodOrder, setActiveFoodOrder] = useState(null);
 
@@ -866,6 +886,8 @@ export default function App() {
   driverOnlineRef.current = driverOnline;
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
+  const restaurantsRef = useRef(restaurants);
+  restaurantsRef.current = restaurants;
   const driverSoundEnabledRef = useRef(driverSoundEnabled);
   driverSoundEnabledRef.current = driverSoundEnabled;
 
@@ -1321,20 +1343,21 @@ export default function App() {
       if (isSimulationMode) {
         setDriverTodayIncome((prev) => prev + earned);
         setDriverCompletedRidesCount((prev) => prev + 1);
+        setWalletBalance((prev) => prev + earned);
+        const txn = {
+          transaction_id: `TXN-${Date.now().toString().slice(-6)}`,
+          invoice_number: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+          amount: earned,
+          type: 'CREDIT',
+          method: 'WALLET',
+          description: `Thu nhập cuốc xe #${activeRide.ride_id}`,
+          timestamp: new Date().toLocaleTimeString('vi-VN')
+        };
+        setTransactions((prev) => [txn, ...prev]);
       } else {
         setPartnerStatsTick((t) => t + 1);
+        if (currentUser?.id) syncBackendWallet(currentUser.id);
       }
-      setWalletBalance((prev) => prev + earned);
-      const txn = {
-        transaction_id: `TXN-${Date.now().toString().slice(-6)}`,
-        invoice_number: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-        amount: earned,
-        type: 'CREDIT',
-        method: 'WALLET',
-        description: `Thu nhập cuốc xe #${activeRide.ride_id}`,
-        timestamp: new Date().toLocaleTimeString('vi-VN')
-      };
-      setTransactions((prev) => [txn, ...prev]);
       if (driverSoundEnabled) {
         playSoundChime('DRIVER');
       }
@@ -1492,21 +1515,22 @@ export default function App() {
           if (nextStatus === 'DELIVERED' && o.status !== 'DELIVERED') {
             if (isSimulationMode) {
               setMerchantCompletedOrdersCount((c) => c + 1);
-              setMerchantTodayRevenue((prev) => prev + (o.subtotal || o.total || 0));
+              setMerchantTodayRevenue((prev) => prev + Math.round((o.subtotal || o.total || 0) * 0.9));
+              setWalletBalance((wb) => wb + Math.round((o.subtotal || o.total || 0) * 0.9));
+              const txn = {
+                transaction_id: `TXN-${Date.now().toString().slice(-6)}`,
+                invoice_number: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+                amount: Math.round((o.subtotal || o.total || 0) * 0.9),
+                type: 'CREDIT',
+                method: 'WALLET',
+                description: `Doanh thu đơn hàng #${orderId}`,
+                timestamp: new Date().toLocaleTimeString('vi-VN')
+              };
+              setTransactions((txs) => [txn, ...txs]);
             } else {
               setPartnerStatsTick((t) => t + 1);
+              if (currentUser?.id) syncBackendWallet(currentUser.id);
             }
-            setWalletBalance((wb) => wb + o.total);
-            const txn = {
-              transaction_id: `TXN-${Date.now().toString().slice(-6)}`,
-              invoice_number: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-              amount: o.total,
-              type: 'CREDIT',
-              method: 'WALLET',
-              description: `Doanh thu đơn hàng #${orderId}`,
-              timestamp: new Date().toLocaleTimeString('vi-VN')
-            };
-            setTransactions((txs) => [txn, ...txs]);
           }
           return { ...o, status: nextStatus };
         }
@@ -1591,7 +1615,7 @@ export default function App() {
       try {
         await apiRegistry.food.pickupFoodDelivery(order.orderId);
       } catch (err) {
-        alert(`⚠️ Chưa thể lấy món: ${err?.message || 'Quán cần bắt đầu làm món trước.'}`);
+        alert(`⚠️ Chưa thể lấy món: ${err?.message || 'Quán cần xác nhận đã làm món xong trước khi tài xế lấy món.'}`);
         return;
       }
     }
@@ -1646,20 +1670,21 @@ export default function App() {
     if (isSimulationMode) {
       setDriverTodayIncome((prev) => prev + deliveryIncome);
       setDriverCompletedRidesCount((prev) => prev + 1);
+      setWalletBalance((prev) => prev + deliveryIncome);
+      const txn = {
+        transaction_id: `TXN-${Date.now().toString().slice(-6)}`,
+        invoice_number: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+        amount: deliveryIncome,
+        type: 'CREDIT',
+        method: 'WALLET',
+        description: `Thù lao giao đơn GrabFood #${order.orderId}`,
+        timestamp: new Date().toLocaleTimeString('vi-VN')
+      };
+      setTransactions((prev) => [txn, ...prev]);
     } else {
       setPartnerStatsTick((t) => t + 1);
+      if (currentUser?.id) syncBackendWallet(currentUser.id);
     }
-    setWalletBalance((prev) => prev + deliveryIncome);
-    const txn = {
-      transaction_id: `TXN-${Date.now().toString().slice(-6)}`,
-      invoice_number: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-      amount: deliveryIncome,
-      type: 'CREDIT',
-      method: 'WALLET',
-      description: `Thù lao giao đơn GrabFood #${order.orderId}`,
-      timestamp: new Date().toLocaleTimeString('vi-VN')
-    };
-    setTransactions((prev) => [txn, ...prev]);
 
     if (driverSoundEnabled) {
       playSoundChime('DRIVER');
@@ -2149,6 +2174,10 @@ export default function App() {
       vehicleCategory,
       licensePlate: hydratedLicensePlate,
       vehicle: vehicleDisplay,
+      restaurantId:
+        resolvedBackendRole === 'RESTAURANT'
+          ? matchedRestAccount?.restaurantId || res?.user?.restaurant_id || undefined
+          : finalPreset.restaurantId,
       authProvider: res?._mode === 'LIVE_BACKEND' ? 'JWT (Docker)' : 'JWT'
     };
     try {
@@ -2504,15 +2533,30 @@ Quy tắc giao tiếp:
       setEventLogs((prev) => [evt, ...prev.slice(0, 29)]);
     });
 
-    // 1. Food Order Created -> Merchant tab receives order in real-time
+    // 1. Food Order Created -> Strict Multi-Tenant Isolation: only deliver to matching Restaurant owner
     const unsubFoodOrder = soaEventBus.subscribe('FOOD_ORDER_CREATED', (evt) => {
       if (!evt || !evt.merchantOrder) return;
+      const user = currentUserRef.current;
+      if (!user || user.role !== 'RESTAURANT') return;
+      const orderRestId = evt.merchantOrder.restaurantId || evt.order?.restaurant_id || null;
+      const orderOwnerId = evt.merchantOrder.restaurantOwnerId || null;
+      const ownedRestIds = new Set(
+        (restaurantsRef.current || [])
+          .filter((r) => user.id && r.ownerId === user.id)
+          .map((r) => r.id)
+      );
+      if (user.restaurantId) ownedRestIds.add(user.restaurantId);
+      const belongsToMe =
+        (orderRestId && ownedRestIds.has(orderRestId)) ||
+        (orderOwnerId && user.id && orderOwnerId === user.id);
+      if (!belongsToMe) return;
+
       setMerchantOrders((prev) => {
         if (prev.some((o) => o.orderId === evt.merchantOrder.orderId)) return prev;
         return [evt.merchantOrder, ...prev];
       });
       if (isSimulationModeRef.current) {
-        setMerchantTodayRevenue((prev) => prev + (evt.merchantOrder.subtotal || evt.merchantOrder.total || 0));
+        setMerchantTodayRevenue((prev) => prev + Math.round((evt.merchantOrder.subtotal || evt.merchantOrder.total || 0) * 0.9));
       } else {
         setPartnerStatsTick((t) => t + 1);
       }
@@ -2625,6 +2669,7 @@ Quy tắc giao tiếp:
       };
       setActiveFoodDelivery({
         orderId: evt.orderId,
+        restaurantId: evt.restaurantId || null,
         backendStatus: evt.backendStatus || 'confirmed',
         restaurantName: evt.restaurantName,
         restaurantAddress: evt.restaurantAddress,
@@ -2634,7 +2679,7 @@ Quy tắc giao tiếp:
         items: evt.items || [],
         total: evt.total,
         deliveryFee: evt.deliveryFee || 15000,
-        pickupPin: evt.pickupPin,
+        pickupPin: evt.pickupPin && /^\d{4}$/.test(String(evt.pickupPin)) ? String(evt.pickupPin) : deriveNumericPickupPin(evt.orderId),
         assignmentScore: evt.assignmentScore ?? null,
         assignmentReason: evt.assignmentReason || '⚡ Tự động điều phối tài xế gần quán nhất',
         state: mappedDriverState,
@@ -3230,8 +3275,9 @@ Quy tắc giao tiếp:
               : 'WAITING_KITCHEN';
           setActiveFoodDelivery({
             orderId: assignedOrder.id,
+            restaurantId: assignedOrder.restaurant_id,
             backendStatus: s,
-            restaurantName: matchedRest?.name || 'Bếp Trung Tâm RideEat Kitchen',
+            restaurantName: assignedOrder.restaurant_name || matchedRest?.name || 'Bếp Trung Tâm RideEat Kitchen',
             restaurantAddress: matchedRest?.address || 'Quận 1, TP.HCM',
             customerName: assignedOrder.customer_id || 'Khách hàng RideEat',
             customerPhone: '0908***123',
@@ -3243,7 +3289,10 @@ Quy tắc giao tiếp:
             })),
             total: Math.round(assignedOrder.total_amount || 0),
             deliveryFee: Math.round(assignedOrder.delivery_fee || 15000),
-            pickupPin: assignedOrder.id.slice(-4).toUpperCase(),
+            pickupPin:
+              assignedOrder.pickup_pin && /^\d{4}$/.test(String(assignedOrder.pickup_pin))
+                ? String(assignedOrder.pickup_pin)
+                : deriveNumericPickupPin(assignedOrder.id),
             assignmentScore: assignedOrder.assignment_score ?? null,
             assignmentReason: assignedOrder.assignment_reason || null,
             state: mappedDriverState,
@@ -3430,14 +3479,18 @@ Quy tắc giao tiếp:
           ? (Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [])
           : [];
 
-        if (res?._mode === 'LIVE_BACKEND' && list.length > 0) {
+        if (res?._mode === 'LIVE_BACKEND') {
+          const scopedList = restTargetId
+            ? list.filter((ord) => ord?.restaurant_id === restTargetId)
+            : list;
           setMerchantOrders((prev) => {
-            const mapById = new Map(prev.map((o) => [o.orderId, o]));
-            list.forEach((ord) => {
+            const prevMap = new Map(prev.map((o) => [o.orderId, o]));
+            const nextOrders = [];
+            scopedList.forEach((ord) => {
               if (!ord?.id) return;
               const mappedStatus = mapStatus(ord.status);
               const matchedRest = restaurants.find((r) => r.id === ord.restaurant_id);
-              const existing = mapById.get(ord.id);
+              const existing = prevMap.get(ord.id);
               const matchedDrv = ord.driver_id
                 ? DEMO_DRIVER_ACCOUNTS.find((d) => d.id === ord.driver_id)
                 : null;
@@ -3457,9 +3510,10 @@ Quy tắc giao tiếp:
                     }
                 : null;
 
-              mapById.set(ord.id, {
+              nextOrders.push({
                 orderId: ord.id,
-                restaurantName: matchedRest?.name || existing?.restaurantName || 'Nhà hàng GrabFood',
+                restaurantId: ord.restaurant_id,
+                restaurantName: ord.restaurant_name || matchedRest?.name || existing?.restaurantName || 'Nhà hàng RideEat',
                 restaurantAddress: matchedRest?.address || existing?.restaurantAddress || 'Quận 1, TP.HCM',
                 deliveryAddress: ord.delivery_address || existing?.deliveryAddress || 'TP.HCM',
                 customerName: existing?.customerName || ord.customer_id || 'Khách hàng',
@@ -3471,7 +3525,10 @@ Quy tắc giao tiếp:
                 prepMinutes: 15,
                 deliveryFee: Math.round(ord.delivery_fee || 15000),
                 subtotal: Math.round(ord.subtotal ?? ord.total_amount ?? 0),
-                pickupPin: existing?.pickupPin || ord.id.slice(-4).toUpperCase(),
+                pickupPin:
+                  (ord.pickup_pin && /^\d{4}$/.test(String(ord.pickup_pin)) ? String(ord.pickup_pin) : null) ||
+                  (existing?.pickupPin && /^\d{4}$/.test(String(existing.pickupPin)) ? String(existing.pickupPin) : null) ||
+                  deriveNumericPickupPin(ord.id),
                 shipper: shipperInfo,
                 items: (ord.items || []).map((it) => ({
                   name: it.name,
@@ -3482,7 +3539,7 @@ Quy tắc giao tiếp:
                 fromBackend: true
               });
             });
-            return Array.from(mapById.values());
+            return nextOrders;
           });
         }
 
@@ -3520,7 +3577,7 @@ Quy tắc giao tiếp:
           list.forEach((ord) => {
             const st = String(ord?.status || '').toLowerCase();
             if (st === 'completed') {
-              const sub = Math.round(ord.subtotal ?? ord.total_amount ?? 0);
+              const sub = Math.round((ord.subtotal ?? ord.total_amount ?? 0) * 0.9);
               const tot = Math.round(ord.total_amount || 0);
               aRev += sub;
               aGross += tot;
@@ -4029,6 +4086,16 @@ Quy tắc giao tiếp:
   useEffect(() => {
     const shouldListen = activeTab === 'FOOD' || activeTab === 'CART' || activeTab === 'MERCHANT';
     if (!shouldListen) return undefined;
+    if (activeTab === 'FOOD' || activeTab === 'CART') {
+      apiRegistry.food
+        .getDeliveryPricing()
+        .then((cfg) => {
+          if (cfg && cfg.base_delivery_fee != null) {
+            setFoodDeliveryPricing((prev) => ({ ...prev, ...cfg }));
+          }
+        })
+        .catch(() => {});
+    }
 
     let closedByCleanup = false;
     let ws = null;
@@ -4813,23 +4880,37 @@ Quy tắc giao tiếp:
       });
       const isFromBackend = res?._mode === 'LIVE_BACKEND';
 
-      const payRes = await apiRegistry.payment.processTransaction({
-        userId: currentUser?.id || 'demo-customer-001',
-        amount: currentVehicleEstimate.finalFare,
-        method: paymentMethod,
-        referenceId: res.ride_id,
-        referenceType: 'RIDE',
-        description: `Đặt ${currentVehicleEstimate.vehicleName} (${pickup.name} → ${dropoff.name})`
-      });
+      let payRes;
+      try {
+        payRes = await apiRegistry.payment.processTransaction({
+          userId: currentUser?.id || 'demo-customer-001',
+          amount: currentVehicleEstimate.finalFare,
+          method: paymentMethod,
+          referenceId: res.ride_id,
+          referenceType: 'RIDE',
+          holdFunds: true,
+          driverId: res.driver_id || null,
+          description: `Tạm giữ cước ${currentVehicleEstimate.vehicleName} (${pickup.name} → ${dropoff.name})`
+        });
+      } catch (payErr) {
+        if (isFromBackend && res?.ride_id) {
+          await apiRegistry.ride.cancelRide(res.ride_id, 'Thanh toán tạm giữ thất bại').catch(() => {});
+        }
+        throw payErr;
+      }
 
       if (paymentMethod === 'WALLET') {
         setWalletBalance((prev) => {
           if (prev < currentVehicleEstimate.finalFare) return prev;
           return Math.max(0, prev - currentVehicleEstimate.finalFare);
         });
+        setWalletHoldingBalance((prev) => prev + currentVehicleEstimate.finalFare);
       }
 
       setTransactions((prev) => [{ ...payRes, type: 'DEBIT' }, ...prev]);
+      if (currentUser?.id && !isSimulationMode) {
+        syncBackendWallet(currentUser.id);
+      }
 
       const ghosts = apiRegistry.map.generateNearbyDrivers(pickup);
 
@@ -4929,6 +5010,8 @@ Quy tắc giao tiếp:
           })
           .catch(() => {});
       }
+    } catch (err) {
+      alert(`⚠️ Không thể đặt chuyến: ${err?.message || 'Vui lòng kiểm tra số dư ví hoặc thử lại.'}`);
     } finally {
       setTimeout(() => {
         isBookingRideRef.current = false;
@@ -5146,6 +5229,7 @@ Quy tắc giao tiếp:
       }
     } else if (String(targetRide?.paymentMethod || '').toUpperCase() === 'WALLET' && (targetRide?.fare || 0) > 0) {
       setWalletBalance((prev) => prev + targetRide.fare);
+      setWalletHoldingBalance((prev) => Math.max(0, prev - targetRide.fare));
       const refundTxn = {
         transaction_id: `RFN-${Date.now().toString().slice(-6)}`,
         invoice_number: `INV-RFN-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -5228,8 +5312,21 @@ Quy tắc giao tiếp:
             cartDeliveryPoint.lng
           )
         : cartRest?.distanceKm ?? 1.0;
-  const deliveryFee =
-    cart.length > 0 ? Math.round(Math.max(15000, 12000 + cartDistanceKm * 4000)) : 0;
+  const deliveryFee = (() => {
+    if (cart.length === 0) return 0;
+    const baseFee = Number(foodDeliveryPricing?.base_delivery_fee ?? 15000);
+    const baseDistKm = Number(foodDeliveryPricing?.base_distance_km ?? 2.0);
+    const perKm = Number(foodDeliveryPricing?.per_km_rate ?? 4500);
+    const minFee = Number(foodDeliveryPricing?.min_delivery_fee ?? 15000);
+    const maxFee = Number(foodDeliveryPricing?.max_delivery_fee ?? 60000);
+    const smallThresh = Number(foodDeliveryPricing?.small_order_threshold ?? 50000);
+    const smallFee = Number(foodDeliveryPricing?.small_order_fee ?? 0);
+    const peakFee = Number(foodDeliveryPricing?.peak_weather_surcharge ?? 0);
+    const extraKm = Math.max(0, Number(cartDistanceKm || 0) - baseDistKm);
+    let raw = baseFee + extraKm * perKm + peakFee;
+    if (smallFee > 0 && cartSubtotal < smallThresh) raw += smallFee;
+    return Math.round(Math.min(maxFee, Math.max(minFee, raw)));
+  })();
   const activeVoucherObj = vouchers.find((v) => v.code === selectedVoucherCode);
   const foodDiscountResult = apiRegistry.promo.calculateDiscount(
     activeVoucherObj,
@@ -5280,20 +5377,39 @@ Quy tắc giao tiếp:
       });
 
       const verifiedTotal = orderRes.total_amount != null ? Math.round(orderRes.total_amount) : foodFinalTotal;
-      const payRes = await apiRegistry.payment.processTransaction({
-        userId: currentUser?.id || 'demo-customer-001',
-        amount: verifiedTotal,
-        method: paymentMethod,
-        referenceId: orderRes.order_id,
-        referenceType: 'food_order',
-        description: `Đặt món tại ${orderRest?.name || selectedRestaurant?.name}`
-      });
+      const resolvedRestId = orderRes.restaurant_id || orderRestId;
+      const resolvedRestName = orderRes.restaurant_name || orderRest?.name || selectedRestaurant?.name || 'Nhà hàng RideEat';
+      let payRes;
+      try {
+        payRes = await apiRegistry.payment.processTransaction({
+          userId: currentUser?.id || 'demo-customer-001',
+          amount: verifiedTotal,
+          method: paymentMethod,
+          referenceId: orderRes.order_id,
+          referenceType: 'food_order',
+          holdFunds: true,
+          restaurantId: resolvedRestId,
+          restaurantName: resolvedRestName,
+          restaurantOwnerId: orderRest?.ownerId || null,
+          driverId: orderRes.driver_id || null,
+          description: `Tạm giữ đơn ${resolvedRestName} (${resolvedRestId})`
+        });
+      } catch (payErr) {
+        if (orderRes?._mode === 'LIVE_BACKEND' && orderRes?.order_id) {
+          await apiRegistry.food.cancelOrder(orderRes.order_id, 'Thanh toán tạm giữ thất bại').catch(() => {});
+        }
+        throw payErr;
+      }
 
       if (paymentMethod === 'WALLET') {
         setWalletBalance((prev) => {
           if (prev < verifiedTotal) return prev;
           return Math.max(0, prev - verifiedTotal);
         });
+        setWalletHoldingBalance((prev) => prev + verifiedTotal);
+      }
+      if (currentUser?.id && !isSimulationMode) {
+        syncBackendWallet(currentUser.id);
       }
 
     const matchedFoodDrv = orderRes.driver_id
@@ -5309,9 +5425,11 @@ Quy tắc giao tiếp:
     setTransactions((prev) => [{ ...payRes, type: 'DEBIT' }, ...prev]);
     setActiveFoodOrder({
       ...orderRes,
+      restaurant_id: resolvedRestId,
+      restaurantId: resolvedRestId,
+      restaurantName: resolvedRestName,
       backendStatus: backendFoodSt,
       paymentMethod,
-      restaurantName: orderRest?.name || selectedRestaurant?.name,
       items: [...cart],
       total: verifiedTotal,
       shipper: assignedFoodShipper,
@@ -5320,10 +5438,12 @@ Quy tắc giao tiếp:
       fromBackend: Boolean(orderRes.fromBackend)
     });
 
-    // Push into GrabMerchant real-time orders & revenue (auto-confirmed when merchantOpen)
+    // Build restaurant-scoped merchant order payload with explicit restaurantId + restaurantName
     const newMerchantOrder = {
       orderId: orderRes.order_id,
-      restaurantName: orderRest?.name || selectedRestaurant?.name || 'Nhà hàng RideEat',
+      restaurantId: resolvedRestId,
+      restaurantOwnerId: orderRest?.ownerId || null,
+      restaurantName: resolvedRestName,
       restaurantAddress: orderRest?.address || selectedRestaurant?.address || 'Quận 1, TP.HCM',
       deliveryAddress: deliveryPoint?.address || deliveryPoint?.name || 'Chợ Bến Thành, Quận 1, TP.HCM',
       customerName: currentUser?.name || 'Khách hàng',
@@ -5332,26 +5452,37 @@ Quy tắc giao tiếp:
       status: backendFoodSt === 'confirmed' ? 'CONFIRMED' : 'PENDING',
       prepMinutes: 15,
       deliveryFee: Math.round(orderRes.delivery_fee || deliveryFee),
-      pickupPin: String(orderRes.order_id || '').slice(-4).toUpperCase() || Math.floor(1000 + Math.random() * 9000).toString(),
+      subtotal: Math.round(orderRes.subtotal ?? cartSubtotal),
+      pickupPin:
+        orderRes.pickup_pin && /^\d{4}$/.test(String(orderRes.pickup_pin))
+          ? String(orderRes.pickup_pin)
+          : deriveNumericPickupPin(orderRes.order_id),
       shipper: assignedFoodShipper,
       items: cart.map((c) => ({ name: c.name, qty: c.quantity, price: c.price })),
       total: verifiedTotal,
       fromBackend: Boolean(orderRes.fromBackend)
     };
-    setMerchantOrders((prev) => [newMerchantOrder, ...prev]);
-    if (isSimulationMode) {
-      setMerchantTodayRevenue((prev) => prev + verifiedTotal);
-    } else {
-      setPartnerStatsTick((t) => t + 1);
+    const isCurrentOwnerOfOrder =
+      currentUser?.role === 'RESTAURANT' &&
+      ((currentUser?.restaurantId && currentUser.restaurantId === resolvedRestId) ||
+        (orderRest?.ownerId && currentUser?.id === orderRest.ownerId));
+    if (isCurrentOwnerOfOrder) {
+      setMerchantOrders((prev) => [newMerchantOrder, ...prev]);
+      if (isSimulationMode) {
+        setMerchantTodayRevenue((prev) => prev + Math.round((newMerchantOrder.subtotal || verifiedTotal) * 0.9));
+      } else {
+        setPartnerStatsTick((t) => t + 1);
+      }
+      if (merchantSoundEnabled) {
+        playSoundChime('MERCHANT');
+      }
     }
-    if (merchantSoundEnabled) {
-      playSoundChime('MERCHANT');
-    }
-    // Broadcast real-time food order simultaneously to BOTH merchant and driver tabs
+    // Broadcast real-time food order across tabs (only target restaurant accepts it)
     soaEventBus.publish('FOOD_ORDER_CREATED', {
       order: {
         ...orderRes,
-        restaurantName: orderRest?.name || selectedRestaurant?.name,
+        restaurant_id: resolvedRestId,
+        restaurantName: resolvedRestName,
         items: [...cart],
         total: verifiedTotal,
         customerName: currentUser?.name || 'Khách hàng'
@@ -5360,6 +5491,7 @@ Quy tắc giao tiếp:
     });
     soaEventBus.publish('FOOD_DELIVERY_REQUESTED', {
       orderId: orderRes.order_id,
+      restaurantId: resolvedRestId,
       driverId: orderRes.driver_id || null,
       assignmentScore: orderRes.assignment_score ?? null,
       assignmentReason: orderRes.assignment_reason || null,
@@ -5417,6 +5549,7 @@ Quy tắc giao tiếp:
       }
     } else if (String(order.paymentMethod || '').toUpperCase() === 'WALLET' && (order.total || 0) > 0) {
       setWalletBalance((prev) => prev + order.total);
+      setWalletHoldingBalance((prev) => Math.max(0, prev - order.total));
       const refundTxn = {
         transaction_id: `RFN-${Date.now().toString().slice(-6)}`,
         invoice_number: `INV-RFN-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -5453,17 +5586,34 @@ Quy tắc giao tiếp:
       ]);
       if (walletRes?._mode === 'LIVE_BACKEND' && typeof walletRes.balance === 'number') {
         setWalletBalance(Math.round(walletRes.balance));
+        if (typeof walletRes.holding_balance === 'number') {
+          setWalletHoldingBalance(Math.round(walletRes.holding_balance));
+        }
       }
       if (txRes?._mode === 'LIVE_BACKEND' && Array.isArray(txRes.items) && txRes.items.length > 0) {
         const mapped = txRes.items.map((t) => {
-          const isCredit = ['topup', 'refund'].includes(String(t.transaction_type || '').toLowerCase());
+          const txType = String(t.transaction_type || '').toLowerCase();
+          const isCredit = ['topup', 'refund', 'payout'].includes(txType);
+          const statusTag =
+            t.status === 'held'
+              ? ' (Đang tạm giữ)'
+              : t.status === 'settled'
+              ? ' (Đã giải ngân)'
+              : t.status === 'pending'
+              ? ' (Đang chờ)'
+              : t.status === 'failed'
+              ? ' (Thất bại)'
+              : t.status === 'refunded'
+              ? ' (Đã hoàn tiền)'
+              : '';
+          const restLabel = t.restaurant_name ? ` • ${t.restaurant_name}` : '';
           return {
             transaction_id: t.id,
             invoice_number: `INV-${String(t.id).slice(-6).toUpperCase()}`,
             amount: Math.round(t.amount || 0),
             type: isCredit ? 'CREDIT' : 'DEBIT',
             method: String(t.payment_method || 'WALLET').toUpperCase(),
-            description: `${t.description || t.transaction_type}${t.status === 'pending' ? ' (Đang chờ)' : t.status === 'failed' ? ' (Thất bại)' : t.status === 'refunded' ? ' (Đã hoàn tiền)' : ''}`,
+            description: `${t.description || t.transaction_type}${restLabel}${statusTag}`,
             timestamp: t.created_at ? new Date(t.created_at).toLocaleString('vi-VN') : 'Hôm nay'
           };
         });
@@ -5924,10 +6074,15 @@ Quy tắc giao tiếp:
               className="wallet-pill"
               onClick={() => setActiveTab('WALLET')}
               style={{ cursor: 'pointer' }}
-              title="Mở ví RidePay"
+              title={walletHoldingBalance > 0 ? `Mở ví RidePay (Đang tạm giữ: ${walletHoldingBalance.toLocaleString('vi-VN')} đ)` : 'Mở ví RidePay'}
             >
               <img src={iconWallet3D} alt="Wallet" style={{ width: 18, height: 18, objectFit: 'contain' }} />
               <span className="wallet-amount">{walletBalance.toLocaleString('vi-VN')} đ</span>
+              {walletHoldingBalance > 0 && (
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#d97706', marginLeft: '4px' }}>
+                  (Giữ: {walletHoldingBalance.toLocaleString('vi-VN')}đ)
+                </span>
+              )}
             </div>
           )}
           <button type="button" className="btn-secondary" onClick={handleLogout} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
@@ -7411,6 +7566,12 @@ Quy tắc giao tiếp:
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <div>
                     <strong>Đơn #{String(activeFoodOrder.order_id).slice(0, 8).toUpperCase()}</strong>
+                    {(activeFoodOrder.restaurantName || activeFoodOrder.restaurant_name || activeFoodOrder.restaurant_id) && (
+                      <div className="price-sub" style={{ fontWeight: 600 }}>
+                        🏪 {activeFoodOrder.restaurantName || activeFoodOrder.restaurant_name || 'Nhà hàng RideEat'}
+                        {activeFoodOrder.restaurant_id ? ` • ID: ${activeFoodOrder.restaurant_id}` : ''}
+                      </div>
+                    )}
                       <div className="price-sub">
                       {activeFoodOrder.shipper?.name
                         ? `Tài xế: ${activeFoodOrder.shipper.name}${activeFoodOrder.shipper.plate ? ` (${activeFoodOrder.shipper.plate})` : ''}`
@@ -7965,7 +8126,7 @@ Quy tắc giao tiếp:
                   </span>
                 </div>
                 <span className="badge-soa" style={{ background: '#f59e0b', color: '#ffffff', borderColor: '#f59e0b' }}>
-                  Mã lấy món: {incomingFoodOffer.pickupPin || '5812'}
+                  Mã lấy món: {deriveNumericPickupPin(incomingFoodOffer.orderId)}
                 </span>
               </div>
 
@@ -8063,15 +8224,22 @@ Quy tắc giao tiếp:
                     : activeFoodDelivery.pickedUp
                     ? '🛵 Đang giao tới khách'
                     : activeFoodDelivery.state === 'READY'
-                    ? '🍳 Bếp đang làm / Chờ lấy món'
-                    : '⏳ Đã nhận • Chờ quán xác nhận & nấu'}
+                    ? '✅ Quán đã làm món xong • Chờ lấy món'
+                    : '⏳ Quán đã nhận đơn • Chờ quán làm món xong'}
                 </span>
               </div>
 
               <div className="grid-2" style={{ gap: '14px', marginBottom: '16px' }}>
                 <div className="info-box">
                   <div style={{ fontWeight: 600, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>QUÁN LẤY MÓN</div>
-                  <div style={{ fontWeight: 700, marginTop: '2px' }}>🏪 {activeFoodDelivery.restaurantName}</div>
+                  <div style={{ fontWeight: 700, marginTop: '2px' }}>
+                    🏪 {activeFoodDelivery.restaurantName}
+                    {activeFoodDelivery.restaurantId && (
+                      <span className="price-sub" style={{ marginLeft: '6px', fontWeight: 500 }}>
+                        ({activeFoodDelivery.restaurantId})
+                      </span>
+                    )}
+                  </div>
                   <div className="price-sub">{activeFoodDelivery.restaurantAddress}</div>
                   <div style={{ fontWeight: 600, fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '10px' }}>ĐỊA CHỈ GIAO KHÁCH</div>
                   <div style={{ fontWeight: 700, marginTop: '2px' }}>📍 {activeFoodDelivery.deliveryAddress}</div>
@@ -8086,15 +8254,15 @@ Quy tắc giao tiếp:
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                     <div>
-                      <div className="price-sub">Thù lao giao hàng</div>
+                      <div className="price-sub">Thù lao giao hàng (90%)</div>
                       <div style={{ fontSize: '1.4rem', fontWeight: 800, color: '#00b14f' }}>
-                        +{(activeFoodDelivery.deliveryFee || 15000).toLocaleString('vi-VN')} đ
+                        +{Math.round((activeFoodDelivery.deliveryFee || 15000) * 0.9).toLocaleString('vi-VN')} đ
                       </div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
                       <div className="price-sub">Mã lấy món tại quán</div>
                       <div className="mono" style={{ fontSize: '1.2rem', fontWeight: 800, color: themeMode === 'dark' ? '#fbbf24' : '#b45309' }}>
-                        #{activeFoodDelivery.pickupPin || '5812'}
+                        #{activeFoodDelivery.pickupPin && /^\d{4}$/.test(String(activeFoodDelivery.pickupPin)) ? activeFoodDelivery.pickupPin : deriveNumericPickupPin(activeFoodDelivery.orderId)}
                       </div>
                     </div>
                   </div>
@@ -8128,8 +8296,8 @@ Quy tắc giao tiếp:
                       onClick={handlePickupFoodDelivery}
                     >
                       {activeFoodDelivery.state === 'WAITING_KITCHEN'
-                        ? '⏳ Quán đã tự nhận đơn • Chờ quán bấm làm món...'
-                        : `Đã lấy món (#${activeFoodDelivery.pickupPin || '5812'}) • Bắt đầu giao`}
+                        ? '⏳ Quán đã nhận đơn • Chờ quán làm món xong...'
+                        : `Đã lấy món (#${activeFoodDelivery.pickupPin && /^\d{4}$/.test(String(activeFoodDelivery.pickupPin)) ? activeFoodDelivery.pickupPin : deriveNumericPickupPin(activeFoodDelivery.orderId)}) • Bắt đầu giao`}
                     </button>
                     <button
                       type="button"
@@ -8148,7 +8316,7 @@ Quy tắc giao tiếp:
                     style={{ width: '100%', padding: '12px', background: '#00b14f', borderColor: '#00b14f' }}
                     onClick={handleCompleteFoodDelivery}
                   >
-                    Giao xong (+{(activeFoodDelivery.deliveryFee || 15000).toLocaleString('vi-VN')}đ)
+                    Giao xong (+{Math.round((activeFoodDelivery.deliveryFee || 15000) * 0.9).toLocaleString('vi-VN')}đ)
                   </button>
                 )
               ) : (
@@ -8646,6 +8814,14 @@ Quy tắc giao tiếp:
                               <span style={{ fontWeight: 800, fontSize: '0.9rem', color: 'var(--text-primary)', wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
                                 #{ord.orderId}
                               </span>
+                              {(ord.restaurantName || ord.restaurantId) && (
+                                <span
+                                  className="badge-soa"
+                                  style={{ marginLeft: '6px', fontSize: '0.7rem', background: '#f8fafc', color: '#334155', borderColor: '#cbd5e1' }}
+                                >
+                                  🏪 {ord.restaurantName || 'Quán'} {ord.restaurantId ? `(${ord.restaurantId})` : ''}
+                                </span>
+                              )}
                               <span className="price-sub" style={{ marginLeft: '8px' }}>
                                 ({ord.orderTime || 'Vừa xong'})
                               </span>
@@ -8703,7 +8879,7 @@ Quy tắc giao tiếp:
                               )}
                             </span>
                             <span style={{ fontWeight: 700, color: '#1d4ed8' }}>
-                              Mã PIN lấy món: {ord.pickupPin || '5812'}
+                              Mã PIN lấy món: {ord.pickupPin && /^\d{4}$/.test(String(ord.pickupPin)) ? ord.pickupPin : deriveNumericPickupPin(ord.orderId)}
                             </span>
                           </div>
 
@@ -8727,18 +8903,18 @@ Quy tắc giao tiếp:
                                 style={{
                                   width: '100%',
                                   padding: '8px',
-                                  background: hasDriver ? '#3b82f6' : '#94a3b8',
-                                  borderColor: hasDriver ? '#3b82f6' : '#94a3b8',
+                                  background: hasDriver ? '#10b981' : '#94a3b8',
+                                  borderColor: hasDriver ? '#10b981' : '#94a3b8',
                                   cursor: hasDriver ? 'pointer' : 'not-allowed'
                                 }}
                                 onClick={() => handleUpdateOrderStatus(ord.orderId, 'PREPARING')}
                               >
-                                {hasDriver ? '🍳 Bắt đầu làm món' : '⏳ Chờ Tài xế cùng nhận đơn trước khi nấu'}
+                                {hasDriver ? '✅ Đã làm món xong' : '⏳ Chờ Tài xế cùng nhận đơn'}
                               </button>
                             )}
                             {isPreparing && (
-                              <div style={{ textAlign: 'center', padding: '8px', background: '#eff6ff', borderRadius: '8px', fontSize: '0.82rem', color: '#1d4ed8', fontWeight: 700, border: '1px solid #bfdbfe' }}>
-                                🍳 Bếp đang làm món • Tài xế {ord.shipper?.name || ''} đang tới lấy
+                              <div style={{ textAlign: 'center', padding: '8px', background: '#ecfdf5', borderRadius: '8px', fontSize: '0.82rem', color: '#047857', fontWeight: 700, border: '1px solid #a7f3d0' }}>
+                                ✅ Đã làm món xong • Tài xế {ord.shipper?.name || ''} đang tới lấy
                               </div>
                             )}
                             {isDelivering && (
@@ -8948,12 +9124,25 @@ Quy tắc giao tiếp:
               style={{
                 background: themeMode === 'dark' ? 'rgba(0, 177, 79, 0.14)' : '#ecfdf5',
                 borderColor: themeMode === 'dark' ? 'rgba(16, 185, 129, 0.35)' : '#a7f3d0',
-                marginBottom: '14px'
+                marginBottom: '14px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '12px'
               }}
             >
-              <div className="price-sub">Số dư khả dụng</div>
-              <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#00b14f', margin: '4px 0' }}>
-                {walletBalance.toLocaleString('vi-VN')} đ
+              <div>
+                <div className="price-sub">Số dư khả dụng</div>
+                <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#00b14f', margin: '4px 0' }}>
+                  {walletBalance.toLocaleString('vi-VN')} đ
+                </div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div className="price-sub">Đang tạm giữ (Escrow Holding)</div>
+                <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#d97706', margin: '4px 0' }}>
+                  {walletHoldingBalance.toLocaleString('vi-VN')} đ
+                </div>
               </div>
             </div>
 

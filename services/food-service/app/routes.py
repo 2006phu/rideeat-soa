@@ -4,7 +4,13 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, Query, Request, WebSocket, WebSocketDisconnect, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.repositories import FoodOrderRepository, MenuItemRepository, RestaurantRepository
+from app.models import FOOD_DELIVERY_MARKET_REFERENCE, get_food_delivery_bounds_payload
+from app.repositories import (
+    FoodDeliveryPricingRepository,
+    FoodOrderRepository,
+    MenuItemRepository,
+    RestaurantRepository,
+)
 from app.schemas import (
     AssignDriverRequest,
     CancelFoodOrderRequest,
@@ -13,10 +19,12 @@ from app.schemas import (
     CreateMenuItemRequest,
     CreateRestaurantRequest,
     FoodAIRecommendRequest,
+    FoodDeliveryPricingResponse,
     FoodOrderResponse,
     MenuItemResponse,
     RestaurantResponse,
     ToggleRestaurantOpenRequest,
+    UpdateFoodDeliveryPricingRequest,
     UpdateMenuItemRequest,
 )
 from app.service import FoodApplicationService
@@ -56,7 +64,78 @@ def get_food_service(
         ai_recommender=request.app.state.ai_recommender,
         auto_dispatcher=getattr(request.app.state, "auto_dispatcher", None),
         payment_client=getattr(request.app.state, "payment_client", None),
+        delivery_pricing_repo=FoodDeliveryPricingRepository(session=session),
     )
+
+
+def _serialize_delivery_pricing(row: Any) -> FoodDeliveryPricingResponse:
+    model = FoodDeliveryPricingResponse.model_validate(row)
+    model.bounds = get_food_delivery_bounds_payload()
+    model.market_reference = FOOD_DELIVERY_MARKET_REFERENCE
+    return model
+
+
+@router.get("/api/food/pricing/delivery", response_model=FoodDeliveryPricingResponse)
+async def get_food_delivery_pricing(
+    session: AsyncSession = Depends(get_db_session),
+) -> FoodDeliveryPricingResponse:
+    """Return PostgreSQL-backed food delivery fee config & Vietnam market Min-Max bounds."""
+    repo = FoodDeliveryPricingRepository(session=session)
+    row = await repo.get_or_seed_default()
+    return _serialize_delivery_pricing(row)
+
+
+@router.put("/api/food/pricing/delivery", response_model=FoodDeliveryPricingResponse)
+async def update_food_delivery_pricing(
+    payload: UpdateFoodDeliveryPricingRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
+) -> FoodDeliveryPricingResponse:
+    """Update food delivery base pricing in PostgreSQL with VN market bounds (Admin RBAC)."""
+    repo = FoodDeliveryPricingRepository(session=session)
+    row = await repo.update_config(
+        updates=payload.model_dump(exclude_unset=True),
+        updated_by=_admin.uid,
+    )
+    redis_manager = getattr(request.app.state, "redis_manager", None)
+    if redis_manager is not None:
+        try:
+            await redis_manager.set_json(
+                "food:pricing:delivery",
+                {
+                    "base_delivery_fee": row.base_delivery_fee,
+                    "base_distance_km": row.base_distance_km,
+                    "per_km_rate": row.per_km_rate,
+                    "min_delivery_fee": row.min_delivery_fee,
+                    "max_delivery_fee": row.max_delivery_fee,
+                    "small_order_threshold": row.small_order_threshold,
+                    "small_order_fee": row.small_order_fee,
+                    "peak_weather_surcharge": row.peak_weather_surcharge,
+                },
+                ttl_seconds=0,
+            )
+        except Exception:
+            pass
+    return _serialize_delivery_pricing(row)
+
+
+@router.post("/api/food/pricing/delivery/reset", response_model=FoodDeliveryPricingResponse)
+async def reset_food_delivery_pricing(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
+) -> FoodDeliveryPricingResponse:
+    """Reset food delivery fee configuration to Vietnam market defaults (Admin RBAC)."""
+    repo = FoodDeliveryPricingRepository(session=session)
+    row = await repo.reset_default(updated_by=_admin.uid)
+    redis_manager = getattr(request.app.state, "redis_manager", None)
+    if redis_manager is not None:
+        try:
+            await redis_manager.delete("food:pricing:delivery")
+        except Exception:
+            pass
+    return _serialize_delivery_pricing(row)
 
 
 # --- Restaurant & Menu Endpoints ---
@@ -278,6 +357,14 @@ async def get_driver_food_stats(
     return await service.get_driver_stats(driver_id=current_user.uid)
 
 
+async def _get_owned_restaurant_ids(service: FoodApplicationService, owner_id: str) -> List[str]:
+    if hasattr(service, "list_owned_restaurant_ids"):
+        return await service.list_owned_restaurant_ids(owner_id)
+    if getattr(service, "_restaurant_repo", None) is not None:
+        return await service._restaurant_repo.list_ids_by_owner(owner_id)
+    return []
+
+
 @router.get("/api/food/orders", response_model=List[FoodOrderResponse])
 async def list_food_orders(
     restaurant_id: Optional[str] = Query(default=None),
@@ -286,7 +373,13 @@ async def list_food_orders(
     current_user: CurrentUser = Depends(get_current_user),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> List[FoodOrderResponse]:
-    """List food orders filtered by user role or restaurant_id."""
+    """List food orders strictly scoped to the caller's role and restaurant ownership."""
+    if current_user.role == UserRole.RESTAURANT and restaurant_id:
+        owned_ids = await _get_owned_restaurant_ids(service, current_user.uid)
+        if restaurant_id not in owned_ids:
+            raise ForbiddenAccessException("Quán không có quyền xem đơn hàng của cửa hàng khác.")
+    elif current_user.role not in (UserRole.ADMIN, UserRole.RESTAURANT) and restaurant_id:
+        raise ForbiddenAccessException("Bạn không có quyền truy vấn toàn bộ đơn của nhà hàng này.")
     orders = await service.list_orders_for_user(
         user_id=current_user.uid,
         role=current_user.role.value,
@@ -324,10 +417,21 @@ async def list_available_food_orders(
 @router.get("/api/food/orders/{order_id}", response_model=FoodOrderResponse)
 async def get_food_order(
     order_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
     service: FoodApplicationService = Depends(get_food_service),
 ) -> FoodOrderResponse:
-    """Retrieve a specific food order by ID."""
+    """Retrieve a specific food order by ID with strict ownership & tenant isolation."""
     order = await service.get_order(order_id, retry_auto_dispatch=True)
+    if current_user.role == UserRole.RESTAURANT:
+        owned_ids = await _get_owned_restaurant_ids(service, current_user.uid)
+        if order.restaurant_id not in owned_ids:
+            raise ForbiddenAccessException("Quán không có quyền xem đơn hàng của cửa hàng khác.")
+    elif current_user.role == UserRole.CUSTOMER and order.customer_id != current_user.uid:
+        raise ForbiddenAccessException("Bạn chỉ được phép xem đơn hàng của chính mình.")
+    elif current_user.role == UserRole.DRIVER:
+        is_unassigned_open = order.driver_id is None and order.status in ("pending", "confirmed", "preparing")
+        if order.driver_id != current_user.uid and not is_unassigned_open:
+            raise ForbiddenAccessException("Tài xế chỉ được xem đơn hàng được giao cho mình.")
     return FoodOrderResponse.model_validate(order)
 
 
@@ -340,7 +444,7 @@ async def confirm_food_order(
     """Restaurant confirms a pending food order and publishes 'order.confirmed'."""
     if current_user.role == UserRole.RESTAURANT:
         existing = await service.get_order(order_id)
-        owned_ids = await service._restaurant_repo.list_ids_by_owner(current_user.uid)
+        owned_ids = await _get_owned_restaurant_ids(service, current_user.uid)
         if existing.restaurant_id not in owned_ids:
             raise ForbiddenAccessException("Quán chỉ được phép xác nhận đơn thuộc cửa hàng của mình.")
     order = await service.confirm_order(order_id)
@@ -356,7 +460,7 @@ async def prepare_food_order(
     """Restaurant marks food order as ready for driver pickup ('preparing')."""
     if current_user.role == UserRole.RESTAURANT:
         existing = await service.get_order(order_id)
-        owned_ids = await service._restaurant_repo.list_ids_by_owner(current_user.uid)
+        owned_ids = await _get_owned_restaurant_ids(service, current_user.uid)
         if existing.restaurant_id not in owned_ids:
             raise ForbiddenAccessException("Quán chỉ được phép chế biến đơn thuộc cửa hàng của mình.")
     order = await service.prepare_order(order_id)
@@ -400,7 +504,7 @@ async def complete_food_order(
 ) -> FoodOrderResponse:
     """Complete food delivery and publish 'order.completed'."""
     existing = await service.get_order(order_id)
-    if current_user.role != UserRole.ADMIN and existing.driver_id and existing.driver_id != current_user.uid:
+    if current_user.role != UserRole.ADMIN and existing.driver_id != current_user.uid:
         raise ForbiddenAccessException("Only the assigned delivery driver can complete this order.")
     order = await service.complete_order(order_id)
     return FoodOrderResponse.model_validate(order)
@@ -415,8 +519,12 @@ async def cancel_food_order(
 ) -> FoodOrderResponse:
     """Cancel a food order (customer/restaurant/admin) or reject & auto-reassign when called by assigned driver."""
     existing = await service.get_order(order_id)
-    if (
-        current_user.role not in (UserRole.ADMIN, UserRole.RESTAURANT)
+    if current_user.role == UserRole.RESTAURANT:
+        owned_ids = await _get_owned_restaurant_ids(service, current_user.uid)
+        if existing.restaurant_id not in owned_ids:
+            raise ForbiddenAccessException("Quán chỉ được phép hủy đơn thuộc cửa hàng của mình.")
+    elif (
+        current_user.role != UserRole.ADMIN
         and existing.customer_id != current_user.uid
         and existing.driver_id != current_user.uid
     ):

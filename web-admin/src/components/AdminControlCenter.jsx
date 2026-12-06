@@ -20,6 +20,128 @@ import { apiRegistry, HCMC_GAZETTEER } from '../services/ApiClient.js';
 
 const formatVnd = (amount) => `${Math.round(Number(amount || 0)).toLocaleString('vi-VN')} đ`;
 
+const VEHICLE_PRICING_BOUNDS = {
+  motorbike: {
+    label: '🛵 Xe máy (Bike)',
+    market: 'GrabBike / beBike / Xanh SM Bike (12.000–15.000đ mở cửa • 4.000–5.500đ/km)',
+    base_fare: [10000, 25000],
+    per_km_rate: [3000, 8000],
+    per_minute_rate: [0, 1000],
+    min_fare: [10000, 30000],
+    max_surge_multiplier: [1.0, 3.0],
+    defaults: { base_fare: 12000, per_km_rate: 4500, per_minute_rate: 300, min_fare: 12000, max_surge_multiplier: 2.5 }
+  },
+  car_4: {
+    label: '🚗 Ô tô 4 chỗ',
+    market: 'GrabCar 4 / beCar / Xanh SM Car (25.000–35.000đ mở cửa • 10.000–15.000đ/km)',
+    base_fare: [20000, 50000],
+    per_km_rate: [8000, 20000],
+    per_minute_rate: [0, 2000],
+    min_fare: [20000, 60000],
+    max_surge_multiplier: [1.0, 3.0],
+    defaults: { base_fare: 25000, per_km_rate: 11000, per_minute_rate: 500, min_fare: 25000, max_surge_multiplier: 2.5 }
+  },
+  car_7: {
+    label: '🚙 Ô tô 7 chỗ',
+    market: 'GrabCar 7 / Xanh SM 7 chỗ (35.000–50.000đ mở cửa • 14.000–18.000đ/km)',
+    base_fare: [25000, 65000],
+    per_km_rate: [11000, 25000],
+    per_minute_rate: [0, 2500],
+    min_fare: [25000, 75000],
+    max_surge_multiplier: [1.0, 3.0],
+    defaults: { base_fare: 30000, per_km_rate: 14000, per_minute_rate: 600, min_fare: 30000, max_surge_multiplier: 2.5 }
+  },
+  luxury: {
+    label: '🚘 Luxury VIP',
+    market: 'GrabCar Plus / Xanh SM Luxury (50.000–75.000đ mở cửa • 18.000–25.000đ/km)',
+    base_fare: [45000, 120000],
+    per_km_rate: [16000, 40000],
+    per_minute_rate: [0, 5000],
+    min_fare: [50000, 150000],
+    max_surge_multiplier: [1.0, 3.0],
+    defaults: { base_fare: 65000, per_km_rate: 21000, per_minute_rate: 1800, min_fare: 65000, max_surge_multiplier: 2.5 }
+  }
+};
+
+const DEFAULT_VEHICLE_PRICING_LIST = Object.entries(VEHICLE_PRICING_BOUNDS).map(([vehicle_type, spec]) => ({
+  vehicle_type,
+  ...spec.defaults,
+  market_reference: spec.market
+}));
+
+const FOOD_DELIVERY_BOUNDS = {
+  base_delivery_fee: [10000, 30000, 'Phí ship cơ bản (km đầu)'],
+  base_distance_km: [0, 5, 'Số km đầu bao gồm'],
+  per_km_rate: [3000, 10000, 'Phí mỗi km tiếp theo'],
+  min_delivery_fee: [10000, 25000, 'Phí ship tối thiểu'],
+  max_delivery_fee: [30000, 120000, 'Trần phí ship tối đa'],
+  small_order_threshold: [0, 150000, 'Ngưỡng đơn nhỏ'],
+  small_order_fee: [0, 10000, 'Phụ phí đơn nhỏ'],
+  peak_weather_surcharge: [0, 15000, 'Phụ phí cao điểm / mưa']
+};
+
+const DEFAULT_FOOD_DELIVERY_PRICING = {
+  config_key: 'default',
+  display_name: 'Phí giao đồ ăn chuẩn RideFood VN',
+  base_delivery_fee: 15000,
+  base_distance_km: 2.0,
+  per_km_rate: 4500,
+  min_delivery_fee: 15000,
+  max_delivery_fee: 60000,
+  small_order_threshold: 50000,
+  small_order_fee: 0,
+  peak_weather_surcharge: 0,
+  market_reference: 'GrabFood / ShopeeFood / beFood VN (12.000–15.000đ cho 2km đầu • 4.000–5.000đ/km • Đơn nhỏ <50k ~3.000đ)'
+};
+
+const validateVehiclePricingForm = (cfg) => {
+  const spec = VEHICLE_PRICING_BOUNDS[cfg?.vehicle_type];
+  if (!spec) return 'Loại xe không hợp lệ.';
+  const labels = {
+    base_fare: 'Giá mở cửa',
+    per_km_rate: 'Giá mỗi km',
+    per_minute_rate: 'Giá mỗi phút',
+    min_fare: 'Giá cước tối thiểu',
+    max_surge_multiplier: 'Trần hệ số cao điểm'
+  };
+  for (const field of ['base_fare', 'per_km_rate', 'per_minute_rate', 'min_fare', 'max_surge_multiplier']) {
+    const raw = cfg[field];
+    const unit = field === 'max_surge_multiplier' ? 'x' : ' đ';
+    if (raw === '' || raw === null || raw === undefined || !Number.isFinite(Number(raw))) {
+      return `Vui lòng nhập số hợp lệ cho ${labels[field]} (${spec.label}).`;
+    }
+    const val = Number(raw);
+    const [low, high] = spec[field];
+    if (val < low || val > high) {
+      return `${labels[field]} (${spec.label}) phải từ ${low.toLocaleString('vi-VN')}${unit} đến ${high.toLocaleString('vi-VN')}${unit}.`;
+    }
+  }
+  return '';
+};
+
+const validateFoodDeliveryForm = (cfg) => {
+  if (!cfg) return 'Thiếu cấu hình phí giao hàng.';
+  for (const [field, [low, high, label]] of Object.entries(FOOD_DELIVERY_BOUNDS)) {
+    const raw = cfg[field];
+    if (raw === '' || raw === null || raw === undefined || !Number.isFinite(Number(raw))) {
+      return `Vui lòng nhập số hợp lệ cho ${label}.`;
+    }
+    const val = Number(raw);
+    if (val < low || val > high) {
+      const unit = field === 'base_distance_km' ? ' km' : ' đ';
+      return `${label} phải nằm trong khoảng ${low.toLocaleString('vi-VN')}${unit} – ${high.toLocaleString('vi-VN')}${unit}.`;
+    }
+  }
+  const minFee = Number(cfg.min_delivery_fee);
+  const baseFee = Number(cfg.base_delivery_fee);
+  const maxFee = Number(cfg.max_delivery_fee);
+  if (minFee > maxFee) return 'Phí ship tối thiểu không được vượt quá Trần phí ship tối đa.';
+  if (baseFee < minFee || baseFee > maxFee) {
+    return 'Phí ship cơ bản phải nằm giữa Phí ship tối thiểu và Trần phí ship tối đa.';
+  }
+  return '';
+};
+
 const ROLE_LABELS = {
   customer: 'Khách hàng',
   driver: 'Tài xế',
@@ -33,10 +155,13 @@ export default function AdminControlCenter({
   onVouchersChanged,
   onRestaurantsChanged
 }) {
-  const [subTab, setSubTab] = useState('OVERVIEW'); // 'OVERVIEW' | 'PROMOS' | 'ACCOUNTS' | 'SYSTEM'
-  const [pricingConfigs, setPricingConfigs] = useState([]);
+  const [subTab, setSubTab] = useState('OVERVIEW'); // 'OVERVIEW' | 'PRICING' | 'PROMOS' | 'ACCOUNTS' | 'SYSTEM'
+  const [pricingConfigs, setPricingConfigs] = useState(DEFAULT_VEHICLE_PRICING_LIST);
+  const [foodDeliveryPricing, setFoodDeliveryPricing] = useState(DEFAULT_FOOD_DELIVERY_PRICING);
   const [pricingLoading, setPricingLoading] = useState(false);
+  const [pricingMsg, setPricingMsg] = useState({ type: '', text: '' });
   const [savingVehicleType, setSavingVehicleType] = useState('');
+  const [savingFoodPricing, setSavingFoodPricing] = useState(false);
 
   // --- Analytics State ---
   const [statsLoading, setStatsLoading] = useState(false);
@@ -137,20 +262,41 @@ export default function AdminControlCenter({
 
   const loadPricingConfigs = useCallback(async () => {
     setPricingLoading(true);
+    setPricingMsg({ type: '', text: '' });
     try {
-      const res = await apiRegistry.ride.getPricingConfigs();
-      if (Array.isArray(res)) {
-        setPricingConfigs(res);
+      const [rideRes, foodRes] = await Promise.all([
+        apiRegistry.ride.getPricingConfigs(),
+        apiRegistry.food.getDeliveryPricing()
+      ]);
+      const rideList = Array.isArray(rideRes)
+        ? rideRes
+        : Array.isArray(rideRes?.items)
+        ? rideRes.items
+        : [];
+      setPricingConfigs(
+        rideList.length > 0
+          ? rideList.map((item) => ({
+              ...VEHICLE_PRICING_BOUNDS[item.vehicle_type]?.defaults,
+              ...item
+            }))
+          : DEFAULT_VEHICLE_PRICING_LIST
+      );
+      if (foodRes && typeof foodRes === 'object' && foodRes.base_delivery_fee != null) {
+        setFoodDeliveryPricing({ ...DEFAULT_FOOD_DELIVERY_PRICING, ...foodRes });
       }
-    } catch (_) {
-      // ignore
+    } catch (err) {
+      setPricingMsg({
+        type: 'error',
+        text: err?.message || 'Không tải được cấu hình giá từ backend, đang hiển thị mức chuẩn thị trường VN.'
+      });
     } finally {
       setPricingLoading(false);
     }
-  }, [apiRegistry]);
+  }, []);
 
   useEffect(() => {
     if (subTab === 'OVERVIEW') loadAnalytics();
+    if (subTab === 'PRICING') loadPricingConfigs();
     if (subTab === 'PROMOS') loadAdminVouchers();
     if (subTab === 'ACCOUNTS') loadAccountsAndDrivers();
     if (subTab === 'SYSTEM') loadPricingConfigs();
@@ -447,6 +593,7 @@ export default function AdminControlCenter({
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           {[
             { id: 'OVERVIEW', label: 'Đơn hàng (Ngày / Tuần)', icon: Activity },
+            { id: 'PRICING', label: 'Giá cước & Phí ship', icon: Wallet },
             { id: 'PROMOS', label: 'Mã giảm giá', icon: TicketPercent },
             { id: 'ACCOUNTS', label: 'Tài khoản & Đối tác', icon: User },
             { id: 'SYSTEM', label: 'Hệ thống SOA', icon: Server }
@@ -1320,58 +1467,103 @@ export default function AdminControlCenter({
         </div>
       )}
 
-      {/* 4. SYSTEM: MICROSERVICES & EVENT LOGS */}
-      {subTab === 'SYSTEM' && (
+      {/* 4. PRICING & SYSTEM BASE FARE CONTROL CENTER */}
+      {(subTab === 'PRICING' || subTab === 'SYSTEM') && (
         <div>
           <div className="card" style={{ marginBottom: '18px' }}>
-            <div className="card-header">
+            <div className="card-header" style={{ flexWrap: 'wrap', gap: '10px' }}>
               <div
                 className="card-title"
                 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
               >
                 <Wallet className="w-4 h-4 text-emerald-600" />
-                <span>Cấu hình Giá cước Cơ bản (Base Fare)</span>
+                <span>Cấu hình Giá cước Cơ bản — Đặt xe &amp; Giao đồ ăn (Chuẩn thị trường VN)</span>
               </div>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={loadPricingConfigs}
-                disabled={pricingLoading}
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${pricingLoading ? 'animate-spin' : ''}`} />
-                <span>Làm mới</span>
-              </button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={pricingLoading}
+                  onClick={async () => {
+                    setPricingLoading(true);
+                    setPricingMsg({ type: '', text: '' });
+                    try {
+                      const resetRes = await apiRegistry.ride.resetPricingConfigs();
+                      const rideList = Array.isArray(resetRes) ? resetRes : Array.isArray(resetRes?.items) ? resetRes.items : DEFAULT_VEHICLE_PRICING_LIST;
+                      setPricingConfigs(rideList);
+                      setPricingMsg({ type: 'success', text: 'Đã khôi phục giá cước 4 hạng xe về chuẩn thị trường Việt Nam (Grab / Be / Xanh SM).' });
+                    } catch (err) {
+                      setPricingMsg({ type: 'error', text: err?.message || 'Không khôi phục được giá cước mặc định.' });
+                    } finally {
+                      setPricingLoading(false);
+                    }
+                  }}
+                >
+                  <span>Khôi phục giá xe chuẩn VN</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={loadPricingConfigs}
+                  disabled={pricingLoading}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${pricingLoading ? 'animate-spin' : ''}`} />
+                  <span>Làm mới</span>
+                </button>
+              </div>
             </div>
             <div className="price-sub" style={{ marginBottom: '12px' }}>
-              Chỉnh sửa giá mở cửa, giá mỗi km và giá mỗi phút áp dụng trực tiếp cho tính cước đặt xe (lưu bền vững trong Redis).
+              Giá mở cửa, giá mỗi km, giá tối thiểu và trần cao điểm lưu bền vững trong <strong>PostgreSQL</strong> (đồng bộ Redis) kèm khóa biên Sàn–Trần theo mặt bằng <strong>Grab / Be / Xanh SM / ShopeeFood 2025–2026</strong>.
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
+            {pricingMsg.text && (
+              <div
+                className="info-box"
+                style={{
+                  marginBottom: '12px',
+                  borderColor: pricingMsg.type === 'error' ? '#fca5a5' : '#6ee7b7',
+                  background: pricingMsg.type === 'error' ? 'rgba(239, 68, 68, 0.08)' : 'rgba(16, 185, 129, 0.08)',
+                  color: pricingMsg.type === 'error' ? '#dc2626' : '#047857',
+                  fontWeight: 600
+                }}
+              >
+                {pricingMsg.text}
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(265px, 1fr))', gap: '12px' }}>
               {pricingConfigs.map((cfg) => {
-                const labelMap = {
-                  motorbike: '🛵 Xe máy (Bike)',
-                  car_4: '🚗 Ô tô 4 chỗ',
-                  car_7: '🚙 Ô tô 7 chỗ',
-                  luxury: '🚘 Luxury VIP'
+                const spec = VEHICLE_PRICING_BOUNDS[cfg.vehicle_type] || {};
+                const validationErr = validateVehiclePricingForm(cfg);
+                const calcSample = (km, mins) => {
+                  const linear = Number(cfg.base_fare || 0) + km * Number(cfg.per_km_rate || 0) + mins * Number(cfg.per_minute_rate || 0);
+                  const withVip = cfg.vehicle_type === 'luxury' ? linear * 1.15 + 15000 : linear;
+                  return Math.max(Number(cfg.min_fare || 0), Math.round(withVip));
                 };
+                const est3km = calcSample(3, 10);
+                const est10km = calcSample(10, 25);
                 return (
                   <div
                     key={cfg.vehicle_type}
                     style={{
-                      border: '1px solid rgba(148, 163, 184, 0.3)',
+                      border: `1px solid ${validationErr ? '#ef4444' : 'rgba(148, 163, 184, 0.35)'}`,
                       borderRadius: '12px',
                       padding: '12px',
                       background: 'rgba(148, 163, 184, 0.08)'
                     }}
                   >
-                    <div style={{ fontWeight: 700, marginBottom: '10px', fontSize: '0.92rem' }}>
-                      {labelMap[cfg.vehicle_type] || cfg.vehicle_type}
+                    <div style={{ fontWeight: 800, marginBottom: '4px', fontSize: '0.94rem' }}>
+                      {spec.label || cfg.vehicle_type}
+                    </div>
+                    <div className="price-sub" style={{ fontSize: '0.72rem', marginBottom: '10px', lineHeight: 1.35 }}>
+                      {cfg.market_reference || spec.market}
                     </div>
                     <div style={{ display: 'grid', gap: '8px' }}>
                       <label style={{ fontSize: '0.78rem', color: '#475569' }}>
-                        Giá mở cửa (VNĐ)
+                        Giá mở cửa (VNĐ) <span style={{ color: '#059669' }}>[{spec.base_fare?.[0]?.toLocaleString('vi-VN')}–{spec.base_fare?.[1]?.toLocaleString('vi-VN')}đ]</span>
                         <input
                           type="number"
-                          min="0"
+                          min={spec.base_fare?.[0] ?? 0}
+                          max={spec.base_fare?.[1] ?? 1000000}
                           step="1000"
                           className="input-field"
                           style={{ marginTop: '4px', width: '100%' }}
@@ -1387,10 +1579,11 @@ export default function AdminControlCenter({
                         />
                       </label>
                       <label style={{ fontSize: '0.78rem', color: '#475569' }}>
-                        Giá mỗi km (VNĐ/km)
+                        Giá mỗi km (VNĐ/km) <span style={{ color: '#059669' }}>[{spec.per_km_rate?.[0]?.toLocaleString('vi-VN')}–{spec.per_km_rate?.[1]?.toLocaleString('vi-VN')}đ]</span>
                         <input
                           type="number"
-                          min="0"
+                          min={spec.per_km_rate?.[0] ?? 0}
+                          max={spec.per_km_rate?.[1] ?? 100000}
                           step="500"
                           className="input-field"
                           style={{ marginTop: '4px', width: '100%' }}
@@ -1405,39 +1598,100 @@ export default function AdminControlCenter({
                           }}
                         />
                       </label>
-                      <label style={{ fontSize: '0.78rem', color: '#475569' }}>
-                        Giá mỗi phút (VNĐ/phút)
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                        <label style={{ fontSize: '0.75rem', color: '#475569' }}>
+                          Mỗi phút [{spec.per_minute_rate?.[0]}–{spec.per_minute_rate?.[1]}đ]
+                          <input
+                            type="number"
+                            min={spec.per_minute_rate?.[0] ?? 0}
+                            max={spec.per_minute_rate?.[1] ?? 10000}
+                            step="100"
+                            className="input-field"
+                            style={{ marginTop: '4px', width: '100%' }}
+                            value={cfg.per_minute_rate}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setPricingConfigs((prev) =>
+                                prev.map((item) =>
+                                  item.vehicle_type === cfg.vehicle_type ? { ...item, per_minute_rate: val } : item
+                                )
+                              );
+                            }}
+                          />
+                        </label>
+                        <label style={{ fontSize: '0.75rem', color: '#475569' }}>
+                          Cước tối thiểu [{spec.min_fare?.[0]?.toLocaleString('vi-VN')}–{spec.min_fare?.[1]?.toLocaleString('vi-VN')}đ]
+                          <input
+                            type="number"
+                            min={spec.min_fare?.[0] ?? 0}
+                            max={spec.min_fare?.[1] ?? 500000}
+                            step="1000"
+                            className="input-field"
+                            style={{ marginTop: '4px', width: '100%' }}
+                            value={cfg.min_fare ?? cfg.base_fare}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setPricingConfigs((prev) =>
+                                prev.map((item) =>
+                                  item.vehicle_type === cfg.vehicle_type ? { ...item, min_fare: val } : item
+                                )
+                              );
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <label style={{ fontSize: '0.75rem', color: '#475569' }}>
+                        Trần nhân giá cao điểm / mưa (Max Surge) <span style={{ color: '#059669' }}>[1.0x – 3.0x]</span>
                         <input
                           type="number"
-                          min="0"
-                          step="100"
+                          min="1.0"
+                          max="3.0"
+                          step="0.1"
                           className="input-field"
                           style={{ marginTop: '4px', width: '100%' }}
-                          value={cfg.per_minute_rate}
+                          value={cfg.max_surge_multiplier ?? 2.5}
                           onChange={(e) => {
                             const val = e.target.value;
                             setPricingConfigs((prev) =>
                               prev.map((item) =>
-                                item.vehicle_type === cfg.vehicle_type ? { ...item, per_minute_rate: val } : item
+                                item.vehicle_type === cfg.vehicle_type ? { ...item, max_surge_multiplier: val } : item
                               )
                             );
                           }}
                         />
                       </label>
+
+                      <div style={{ fontSize: '0.75rem', padding: '6px 8px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.08)', color: '#047857', fontWeight: 600 }}>
+                        Mô phỏng: 3km (10p) ≈ <strong>{formatVnd(est3km)}</strong> • 10km (25p) ≈ <strong>{formatVnd(est10km)}</strong>
+                      </div>
+                      {validationErr && (
+                        <div style={{ fontSize: '0.74rem', color: '#dc2626', fontWeight: 700 }}>
+                          ⚠️ {validationErr}
+                        </div>
+                      )}
                       <button
                         type="button"
                         className="btn-primary"
-                        disabled={savingVehicleType === cfg.vehicle_type}
+                        disabled={savingVehicleType === cfg.vehicle_type || Boolean(validationErr)}
                         onClick={async () => {
+                          const errMsg = validateVehiclePricingForm(cfg);
+                          if (errMsg) {
+                            setPricingMsg({ type: 'error', text: errMsg });
+                            return;
+                          }
                           setSavingVehicleType(cfg.vehicle_type);
+                          setPricingMsg({ type: '', text: '' });
                           try {
                             const updated = await apiRegistry.ride.updatePricingConfig(cfg.vehicle_type, cfg);
                             setPricingConfigs((prev) =>
                               prev.map((item) => (item.vehicle_type === cfg.vehicle_type ? updated : item))
                             );
-                            alert(`✅ Đã cập nhật giá cước cho ${labelMap[cfg.vehicle_type] || cfg.vehicle_type}!`);
+                            setPricingMsg({
+                              type: 'success',
+                              text: `✅ Đã cập nhật giá cước ${spec.label || cfg.vehicle_type} và đồng bộ PostgreSQL + Redis.`
+                            });
                           } catch (err) {
-                            alert(`⚠️ Lỗi cập nhật giá: ${err?.message || 'Vui lòng thử lại.'}`);
+                            setPricingMsg({ type: 'error', text: err?.message || 'Không thể lưu cấu hình giá xe.' });
                           } finally {
                             setSavingVehicleType('');
                           }
@@ -1452,49 +1706,173 @@ export default function AdminControlCenter({
             </div>
           </div>
 
-          <div className="grid-3" style={{ marginBottom: '18px' }}>
-            {microservicesCatalog.map((svc) => (
-              <div key={svc.id} className="card">
+          {/* Food Delivery Base Pricing Card */}
+          {(() => {
+            const foodErr = validateFoodDeliveryForm(foodDeliveryPricing);
+            const calcShip = (km, sub) => {
+              const extraKm = Math.max(0, km - Number(foodDeliveryPricing.base_distance_km || 0));
+              let raw =
+                Number(foodDeliveryPricing.base_delivery_fee || 0) +
+                extraKm * Number(foodDeliveryPricing.per_km_rate || 0) +
+                Number(foodDeliveryPricing.peak_weather_surcharge || 0);
+              if (Number(foodDeliveryPricing.small_order_fee || 0) > 0 && sub < Number(foodDeliveryPricing.small_order_threshold || 0)) {
+                raw += Number(foodDeliveryPricing.small_order_fee || 0);
+              }
+              return Math.round(
+                Math.min(
+                  Number(foodDeliveryPricing.max_delivery_fee || 60000),
+                  Math.max(Number(foodDeliveryPricing.min_delivery_fee || 15000), raw)
+                )
+              );
+            };
+            const ship2km = calcShip(2.0, 80000);
+            const ship5km = calcShip(5.0, 80000);
+            const shipSmall = calcShip(2.0, 35000);
+            return (
+              <div className="card" style={{ marginBottom: '18px' }}>
+                <div className="card-header" style={{ flexWrap: 'wrap', gap: '10px' }}>
+                  <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Bike className="w-4 h-4 text-amber-500" />
+                    <span>Biểu phí Giao đồ ăn (GrabFood / ShopeeFood / beFood VN Standard)</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={savingFoodPricing}
+                    onClick={async () => {
+                      setSavingFoodPricing(true);
+                      try {
+                        const reset = await apiRegistry.food.resetDeliveryPricing();
+                        setFoodDeliveryPricing({ ...DEFAULT_FOOD_DELIVERY_PRICING, ...reset });
+                        setPricingMsg({ type: 'success', text: 'Đã khôi phục biểu phí giao đồ ăn về mặc định chuẩn VN.' });
+                      } catch (err) {
+                        setPricingMsg({ type: 'error', text: err?.message || 'Không khôi phục được phí ship mặc định.' });
+                      } finally {
+                        setSavingFoodPricing(false);
+                      }
+                    }}
+                  >
+                    <span>Khôi phục phí ship chuẩn VN</span>
+                  </button>
+                </div>
+                <div className="price-sub" style={{ marginBottom: '12px' }}>
+                  {foodDeliveryPricing.market_reference || DEFAULT_FOOD_DELIVERY_PRICING.market_reference}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+                  {[
+                    ['base_delivery_fee', 1000, '10.000–30.000đ'],
+                    ['base_distance_km', 0.5, '0–5 km đầu'],
+                    ['per_km_rate', 500, '3.000–10.000đ/km'],
+                    ['min_delivery_fee', 1000, '10.000–25.000đ'],
+                    ['max_delivery_fee', 5000, '30.000–120.000đ'],
+                    ['small_order_threshold', 5000, '0–150.000đ'],
+                    ['small_order_fee', 1000, '0–10.000đ'],
+                    ['peak_weather_surcharge', 1000, '0–15.000đ']
+                  ].map(([field, step, rangeHint]) => {
+                    const [low, high, label] = FOOD_DELIVERY_BOUNDS[field];
+                    return (
+                      <label key={field} style={{ fontSize: '0.78rem', color: '#475569' }}>
+                        {label} <span style={{ color: '#059669' }}>({rangeHint})</span>
+                        <input
+                          type="number"
+                          min={low}
+                          max={high}
+                          step={step}
+                          className="input-field"
+                          style={{ marginTop: '4px', width: '100%' }}
+                          value={foodDeliveryPricing[field] ?? 0}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFoodDeliveryPricing((prev) => ({ ...prev, [field]: val }));
+                          }}
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+                <div style={{ fontSize: '0.8rem', padding: '8px 10px', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.1)', color: '#b45309', fontWeight: 600, marginBottom: '10px' }}>
+                  Mô phỏng phí ship: 2km = <strong>{formatVnd(ship2km)}</strong> (tài xế nhận 90%: {formatVnd(ship2km * 0.9)}) • 5km = <strong>{formatVnd(ship5km)}</strong> • Đơn nhỏ 35k (2km) = <strong>{formatVnd(shipSmall)}</strong>
+                </div>
+                {foodErr && (
+                  <div style={{ fontSize: '0.78rem', color: '#dc2626', fontWeight: 700, marginBottom: '10px' }}>
+                    ⚠️ {foodErr}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={savingFoodPricing || Boolean(foodErr)}
+                  onClick={async () => {
+                    const errMsg = validateFoodDeliveryForm(foodDeliveryPricing);
+                    if (errMsg) {
+                      setPricingMsg({ type: 'error', text: errMsg });
+                      return;
+                    }
+                    setSavingFoodPricing(true);
+                    try {
+                      const updated = await apiRegistry.food.updateDeliveryPricing(foodDeliveryPricing);
+                      setFoodDeliveryPricing({ ...DEFAULT_FOOD_DELIVERY_PRICING, ...updated });
+                      setPricingMsg({ type: 'success', text: '✅ Đã lưu biểu phí giao đồ ăn vào PostgreSQL.' });
+                    } catch (err) {
+                      setPricingMsg({ type: 'error', text: err?.message || 'Không lưu được biểu phí giao đồ ăn.' });
+                    } finally {
+                      setSavingFoodPricing(false);
+                    }
+                  }}
+                >
+                  {savingFoodPricing ? 'Đang lưu...' : 'Lưu biểu phí giao đồ ăn'}
+                </button>
+              </div>
+            );
+          })()}
+
+          {subTab === 'SYSTEM' && (
+            <>
+              <div className="grid-3" style={{ marginBottom: '18px' }}>
+                {microservicesCatalog.map((svc) => (
+                  <div key={svc.id} className="card">
+                    <div className="card-header">
+                      <div
+                        className="card-title"
+                        style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+                      >
+                        <Server className="w-4 h-4 text-purple-600" />
+                        <span>{svc.name}</span>
+                      </div>
+                      <span className="oop-tag">:{svc.port}</span>
+                    </div>
+                    <div className="price-sub">{svc.boundedContext}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="card">
                 <div className="card-header">
                   <div
                     className="card-title"
                     style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
                   >
-                    <Server className="w-4 h-4 text-purple-600" />
-                    <span>{svc.name}</span>
+                    <Radio className="w-4 h-4 text-emerald-500 animate-pulse" />
+                    <span>Nhật ký hoạt động hệ thống</span>
                   </div>
-                  <span className="oop-tag">:{svc.port}</span>
                 </div>
-                <div className="price-sub">{svc.boundedContext}</div>
+                <div className="event-log">
+                  {eventLogs.length === 0 ? (
+                    <div className="price-sub">Chưa có sự kiện mới.</div>
+                  ) : (
+                    eventLogs.map((ev) => (
+                      <div key={ev.id} className="event-row">
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <strong>{ev.eventName || ev.endpoint}</strong>
+                          <span className="price-sub mono">{ev.service}</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
-            ))}
-          </div>
-
-          <div className="card">
-            <div className="card-header">
-              <div
-                className="card-title"
-                style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-              >
-                <Radio className="w-4 h-4 text-emerald-500 animate-pulse" />
-                <span>Nhật ký hoạt động hệ thống</span>
-              </div>
-            </div>
-            <div className="event-log">
-              {eventLogs.length === 0 ? (
-                <div className="price-sub">Chưa có sự kiện mới.</div>
-              ) : (
-                eventLogs.map((ev) => (
-                  <div key={ev.id} className="event-row">
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <strong>{ev.eventName || ev.endpoint}</strong>
-                      <span className="price-sub mono">{ev.service}</span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+            </>
+          )}
         </div>
       )}
     </div>

@@ -48,11 +48,13 @@ class BaseVehiclePricingStrategy(IRidePricingStrategy):
         base_fare: float,
         per_km_rate: float,
         per_minute_rate: float,
+        min_fare: float = 0.0,
     ) -> None:
         self._vehicle_type = vehicle_type
         self._base_fare = base_fare
         self._per_km_rate = per_km_rate
         self._per_minute_rate = per_minute_rate
+        self._min_fare = min_fare
 
     @property
     def vehicle_type(self) -> str:
@@ -70,6 +72,10 @@ class BaseVehiclePricingStrategy(IRidePricingStrategy):
     def per_minute_rate(self) -> float:
         return self._per_minute_rate
 
+    @property
+    def min_fare(self) -> float:
+        return self._min_fare
+
     def calculate_fare(self, distance_km: float, duration_minutes: float) -> float:
         safe_dist = max(0.0, float(distance_km))
         safe_dur = max(0.0, float(duration_minutes))
@@ -78,6 +84,8 @@ class BaseVehiclePricingStrategy(IRidePricingStrategy):
             + (safe_dist * self._per_km_rate)
             + (safe_dur * self._per_minute_rate)
         )
+        if self._min_fare > 0:
+            raw_total = max(raw_total, self._min_fare)
         return round(raw_total, 0)
 
 
@@ -191,18 +199,129 @@ class RidePricingFactory:
     _CANONICAL_TYPES: List[str] = ["motorbike", "car_4", "car_7", "luxury"]
     _OVERRIDES: Dict[str, Dict[str, float]] = {}
 
+    # Vietnam ride-hailing market Min-Max guardrails (Grab / Be / Xanh SM 2025-2026)
+    PRICING_BOUNDS: Dict[str, Dict[str, Any]] = {
+        "motorbike": {
+            "base_fare": (10000.0, 25000.0),
+            "per_km_rate": (3000.0, 8000.0),
+            "per_minute_rate": (0.0, 1000.0),
+            "min_fare": (10000.0, 30000.0),
+            "max_surge_multiplier": (1.0, 3.0),
+            "market_reference": "GrabBike / beBike / Xanh SM Bike (12.000–15.000đ mở cửa • 4.000–5.500đ/km)",
+        },
+        "car_4": {
+            "base_fare": (20000.0, 50000.0),
+            "per_km_rate": (8000.0, 20000.0),
+            "per_minute_rate": (0.0, 2000.0),
+            "min_fare": (20000.0, 60000.0),
+            "max_surge_multiplier": (1.0, 3.0),
+            "market_reference": "GrabCar 4 / beCar / Xanh SM Car (25.000–35.000đ mở cửa • 10.000–15.000đ/km)",
+        },
+        "car_7": {
+            "base_fare": (25000.0, 65000.0),
+            "per_km_rate": (11000.0, 25000.0),
+            "per_minute_rate": (0.0, 2500.0),
+            "min_fare": (25000.0, 75000.0),
+            "max_surge_multiplier": (1.0, 3.0),
+            "market_reference": "GrabCar 7 / Xanh SM 7 chỗ (35.000–50.000đ mở cửa • 14.000–18.000đ/km)",
+        },
+        "luxury": {
+            "base_fare": (45000.0, 120000.0),
+            "per_km_rate": (16000.0, 40000.0),
+            "per_minute_rate": (0.0, 5000.0),
+            "min_fare": (50000.0, 150000.0),
+            "max_surge_multiplier": (1.0, 3.0),
+            "market_reference": "GrabCar Plus / Xanh SM Luxury (50.000–75.000đ mở cửa • 18.000–25.000đ/km)",
+        },
+    }
+
+    @classmethod
+    def canonicalize_vehicle_type(cls, vehicle_type: str) -> str:
+        normalized = (vehicle_type or "").strip().lower()
+        strategy_cls = cls._STRATEGY_REGISTRY.get(normalized)
+        if strategy_cls is None:
+            raise BusinessRuleViolationException(
+                f"Unsupported vehicle_type '{vehicle_type}'. Supported types: motorbike, car_4, car_7, luxury.",
+                details={"vehicle_type": vehicle_type},
+            )
+        return strategy_cls().vehicle_type
+
+    @classmethod
+    def get_bounds_for(cls, vehicle_type: str) -> Dict[str, Any]:
+        canonical = cls.canonicalize_vehicle_type(vehicle_type)
+        spec = cls.PRICING_BOUNDS[canonical]
+        return {
+            "base_fare": {"min": spec["base_fare"][0], "max": spec["base_fare"][1]},
+            "per_km_rate": {"min": spec["per_km_rate"][0], "max": spec["per_km_rate"][1]},
+            "per_minute_rate": {"min": spec["per_minute_rate"][0], "max": spec["per_minute_rate"][1]},
+            "min_fare": {"min": spec["min_fare"][0], "max": spec["min_fare"][1]},
+            "max_surge_multiplier": {
+                "min": spec["max_surge_multiplier"][0],
+                "max": spec["max_surge_multiplier"][1],
+            },
+            "market_reference": spec["market_reference"],
+        }
+
+    @classmethod
+    def validate_pricing_bounds(
+        cls,
+        vehicle_type: str,
+        base_fare: Optional[float] = None,
+        per_km_rate: Optional[float] = None,
+        per_minute_rate: Optional[float] = None,
+        min_fare: Optional[float] = None,
+        max_surge_multiplier: Optional[float] = None,
+    ) -> str:
+        """Enforce Vietnam market Min-Max guardrails so Admin cannot set absurd or predatory rates."""
+        canonical = cls.canonicalize_vehicle_type(vehicle_type)
+        spec = cls.PRICING_BOUNDS[canonical]
+        field_labels = {
+            "base_fare": "Giá mở cửa",
+            "per_km_rate": "Giá mỗi km",
+            "per_minute_rate": "Giá mỗi phút",
+            "min_fare": "Giá cước tối thiểu",
+            "max_surge_multiplier": "Trần hệ số cao điểm",
+        }
+        checks = {
+            "base_fare": base_fare,
+            "per_km_rate": per_km_rate,
+            "per_minute_rate": per_minute_rate,
+            "min_fare": min_fare,
+            "max_surge_multiplier": max_surge_multiplier,
+        }
+        for key, raw_val in checks.items():
+            if raw_val is None:
+                continue
+            val = float(raw_val)
+            low, high = spec[key]
+            if val < low or val > high:
+                unit = "x" if key == "max_surge_multiplier" else "đ"
+                fmt_low = f"{low:g}" if unit == "x" else f"{int(low):,}"
+                fmt_high = f"{high:g}" if unit == "x" else f"{int(high):,}"
+                raise BusinessRuleViolationException(
+                    f"{field_labels[key]} cho hạng '{canonical}' phải nằm trong khoảng {fmt_low}{unit} – {fmt_high}{unit}.",
+                    details={"vehicle_type": canonical, "field": key, "value": val, "min": low, "max": high},
+                )
+        return canonical
+
     @classmethod
     def get_all_pricing_configs(cls) -> List[Dict[str, Any]]:
-        """Return active base_fare, per_km_rate, and per_minute_rate for all canonical vehicle types."""
+        """Return active base_fare, per_km_rate, per_minute_rate, min_fare, max_surge_multiplier and bounds."""
         configs: List[Dict[str, Any]] = []
         for v_type in cls._CANONICAL_TYPES:
             strat = cls.create_strategy(v_type, surge_multiplier=1.0)
+            override = cls._OVERRIDES.get(strat.vehicle_type, {})
+            bounds = cls.get_bounds_for(strat.vehicle_type)
             configs.append(
                 {
                     "vehicle_type": strat.vehicle_type,
                     "base_fare": strat.base_fare,
                     "per_km_rate": strat.per_km_rate,
                     "per_minute_rate": strat.per_minute_rate,
+                    "min_fare": float(override.get("min_fare", strat.base_fare)),
+                    "max_surge_multiplier": float(override.get("max_surge_multiplier", 2.5)),
+                    "bounds": bounds,
+                    "market_reference": bounds["market_reference"],
                 }
             )
         return configs
@@ -214,17 +333,19 @@ class RidePricingFactory:
         base_fare: Optional[float] = None,
         per_km_rate: Optional[float] = None,
         per_minute_rate: Optional[float] = None,
+        min_fare: Optional[float] = None,
+        max_surge_multiplier: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Update dynamic base pricing overrides for a vehicle type."""
-        normalized = (vehicle_type or "").strip().lower()
-        strategy_cls = cls._STRATEGY_REGISTRY.get(normalized)
-        if strategy_cls is None:
-            raise BusinessRuleViolationException(
-                f"Unsupported vehicle_type '{vehicle_type}'. Supported types: motorbike, car_4, car_7, luxury.",
-                details={"vehicle_type": vehicle_type},
-            )
-        default_strat = strategy_cls()
-        canonical = default_strat.vehicle_type
+        """Validate Vietnam market bounds and update dynamic base pricing overrides."""
+        canonical = cls.validate_pricing_bounds(
+            vehicle_type=vehicle_type,
+            base_fare=base_fare,
+            per_km_rate=per_km_rate,
+            per_minute_rate=per_minute_rate,
+            min_fare=min_fare,
+            max_surge_multiplier=max_surge_multiplier,
+        )
+        default_strat = cls._STRATEGY_REGISTRY[canonical]()
         current = dict(
             cls._OVERRIDES.get(
                 canonical,
@@ -232,28 +353,28 @@ class RidePricingFactory:
                     "base_fare": default_strat.base_fare,
                     "per_km_rate": default_strat.per_km_rate,
                     "per_minute_rate": default_strat.per_minute_rate,
+                    "min_fare": default_strat.base_fare,
+                    "max_surge_multiplier": 2.5,
                 },
             )
         )
         if base_fare is not None:
-            if float(base_fare) < 0:
-                raise BusinessRuleViolationException("base_fare must be >= 0.")
             current["base_fare"] = round(float(base_fare), 0)
         if per_km_rate is not None:
-            if float(per_km_rate) < 0:
-                raise BusinessRuleViolationException("per_km_rate must be >= 0.")
             current["per_km_rate"] = round(float(per_km_rate), 0)
         if per_minute_rate is not None:
-            if float(per_minute_rate) < 0:
-                raise BusinessRuleViolationException("per_minute_rate must be >= 0.")
             current["per_minute_rate"] = round(float(per_minute_rate), 0)
+        if min_fare is not None:
+            current["min_fare"] = round(float(min_fare), 0)
+        if max_surge_multiplier is not None:
+            current["max_surge_multiplier"] = round(float(max_surge_multiplier), 2)
 
         cls._OVERRIDES[canonical] = current
         return {"vehicle_type": canonical, **current}
 
     @classmethod
     def load_overrides(cls, overrides: Optional[Dict[str, Dict[str, float]]]) -> None:
-        """Bulk-load persisted pricing overrides (e.g., from Redis on startup)."""
+        """Bulk-load persisted pricing overrides (e.g., from PostgreSQL/Redis on startup)."""
         if not overrides or not isinstance(overrides, dict):
             return
         for v_type, cfg in overrides.items():
@@ -264,9 +385,16 @@ class RidePricingFactory:
                         base_fare=cfg.get("base_fare"),
                         per_km_rate=cfg.get("per_km_rate"),
                         per_minute_rate=cfg.get("per_minute_rate"),
+                        min_fare=cfg.get("min_fare"),
+                        max_surge_multiplier=cfg.get("max_surge_multiplier"),
                     )
                 except BusinessRuleViolationException:
                     pass
+
+    @classmethod
+    def get_max_surge_for(cls, vehicle_type: str) -> float:
+        canonical = cls.canonicalize_vehicle_type(vehicle_type)
+        return float(cls._OVERRIDES.get(canonical, {}).get("max_surge_multiplier", 2.5))
 
     @classmethod
     def create_strategy(
@@ -287,4 +415,5 @@ class RidePricingFactory:
             base_strategy._base_fare = float(override.get("base_fare", base_strategy._base_fare))
             base_strategy._per_km_rate = float(override.get("per_km_rate", base_strategy._per_km_rate))
             base_strategy._per_minute_rate = float(override.get("per_minute_rate", base_strategy._per_minute_rate))
+            base_strategy._min_fare = float(override.get("min_fare", base_strategy._min_fare))
         return SurgePricingDecorator(base_strategy, surge_multiplier=surge_multiplier)

@@ -14,6 +14,115 @@ from services.common.exceptions import (
 )
 
 
+def derive_numeric_pickup_pin(order_id: Optional[str]) -> str:
+    """Derive a deterministic 4-digit numeric-only pickup PIN (1000-9999) from an order ID."""
+    seed = str(order_id or "0").strip() or "0"
+    h = 0
+    for ch in seed:
+        h = (h * 31 + ord(ch)) % 9000
+    return str(1000 + h)
+
+
+FOOD_DELIVERY_MARKET_REFERENCE = (
+    "GrabFood / ShopeeFood / beFood VN (12.000–15.000đ cho 2km đầu • 4.000–5.000đ/km • Đơn nhỏ <50k ~3.000đ)"
+)
+
+FOOD_DELIVERY_DEFAULTS: Dict[str, Any] = {
+    "config_key": "default",
+    "display_name": "Phí giao đồ ăn chuẩn RideFood VN",
+    "base_delivery_fee": 15000.0,
+    "base_distance_km": 2.0,
+    "per_km_rate": 4500.0,
+    "min_delivery_fee": 15000.0,
+    "max_delivery_fee": 60000.0,
+    "small_order_threshold": 50000.0,
+    "small_order_fee": 0.0,
+    "peak_weather_surcharge": 0.0,
+}
+
+FOOD_DELIVERY_BOUNDS: Dict[str, Any] = {
+    "base_delivery_fee": (10000.0, 30000.0, "Phí giao cơ bản (km đầu)"),
+    "base_distance_km": (0.0, 5.0, "Quãng đường đã bao gồm (km)"),
+    "per_km_rate": (3000.0, 10000.0, "Phí mỗi km tiếp theo"),
+    "min_delivery_fee": (10000.0, 25000.0, "Phí giao tối thiểu"),
+    "max_delivery_fee": (30000.0, 120000.0, "Trần phí giao tối đa"),
+    "small_order_threshold": (0.0, 150000.0, "Ngưỡng đơn hàng nhỏ"),
+    "small_order_fee": (0.0, 10000.0, "Phụ phí đơn hàng nhỏ"),
+    "peak_weather_surcharge": (0.0, 15000.0, "Phụ phí cao điểm / thời tiết"),
+}
+
+
+def get_food_delivery_bounds_payload() -> Dict[str, Any]:
+    return {
+        **{k: {"min": v[0], "max": v[1]} for k, v in FOOD_DELIVERY_BOUNDS.items()},
+        "market_reference": FOOD_DELIVERY_MARKET_REFERENCE,
+    }
+
+
+def validate_food_delivery_pricing(values: Dict[str, float]) -> None:
+    """Validate Vietnam market Min-Max bounds and min <= base <= max invariants."""
+    for field, (low, high, label) in FOOD_DELIVERY_BOUNDS.items():
+        if field not in values or values[field] is None:
+            continue
+        val = float(values[field])
+        if val < low or val > high:
+            unit = "km" if field == "base_distance_km" else "đ"
+            fmt_low = f"{low:g}" if unit == "km" else f"{int(low):,}"
+            fmt_high = f"{high:g}" if unit == "km" else f"{int(high):,}"
+            raise BusinessRuleViolationException(
+                f"{label} phải nằm trong khoảng {fmt_low}{unit} – {fmt_high}{unit}.",
+                details={"field": field, "value": val, "min": low, "max": high},
+            )
+    if all(
+        k in values and values[k] is not None
+        for k in ("min_delivery_fee", "base_delivery_fee", "max_delivery_fee")
+    ):
+        min_fee = float(values["min_delivery_fee"])
+        base_fee = float(values["base_delivery_fee"])
+        max_fee = float(values["max_delivery_fee"])
+        if min_fee > max_fee:
+            raise BusinessRuleViolationException(
+                "Phí giao tối thiểu không được vượt quá Trần phí giao tối đa.",
+                details={"min_delivery_fee": min_fee, "max_delivery_fee": max_fee},
+            )
+        if base_fee < min_fee or base_fee > max_fee:
+            raise BusinessRuleViolationException(
+                "Phí giao cơ bản phải nằm giữa Phí tối thiểu và Trần phí giao tối đa.",
+                details={
+                    "min_delivery_fee": min_fee,
+                    "base_delivery_fee": base_fee,
+                    "max_delivery_fee": max_fee,
+                },
+            )
+
+
+class FoodDeliveryPricingConfig(BaseORMModel, TimestampMixin):
+    """Database-backed food delivery fee configuration editable by Admin."""
+
+    __tablename__ = "food_delivery_pricing_configs"
+
+    config_key: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False, default="default")
+    display_name: Mapped[str] = mapped_column(String(80), nullable=False, default=FOOD_DELIVERY_DEFAULTS["display_name"])
+    base_delivery_fee: Mapped[float] = mapped_column(Float, nullable=False, default=FOOD_DELIVERY_DEFAULTS["base_delivery_fee"])
+    base_distance_km: Mapped[float] = mapped_column(Float, nullable=False, default=FOOD_DELIVERY_DEFAULTS["base_distance_km"])
+    per_km_rate: Mapped[float] = mapped_column(Float, nullable=False, default=FOOD_DELIVERY_DEFAULTS["per_km_rate"])
+    min_delivery_fee: Mapped[float] = mapped_column(Float, nullable=False, default=FOOD_DELIVERY_DEFAULTS["min_delivery_fee"])
+    max_delivery_fee: Mapped[float] = mapped_column(Float, nullable=False, default=FOOD_DELIVERY_DEFAULTS["max_delivery_fee"])
+    small_order_threshold: Mapped[float] = mapped_column(Float, nullable=False, default=FOOD_DELIVERY_DEFAULTS["small_order_threshold"])
+    small_order_fee: Mapped[float] = mapped_column(Float, nullable=False, default=FOOD_DELIVERY_DEFAULTS["small_order_fee"])
+    peak_weather_surcharge: Mapped[float] = mapped_column(Float, nullable=False, default=FOOD_DELIVERY_DEFAULTS["peak_weather_surcharge"])
+    updated_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+    def calculate_delivery_fee(self, distance_km: float, subtotal: float) -> float:
+        safe_dist = max(0.0, float(distance_km))
+        extra_km = max(0.0, safe_dist - float(self.base_distance_km))
+        raw = float(self.base_delivery_fee) + (extra_km * float(self.per_km_rate)) + float(self.peak_weather_surcharge)
+        if float(self.small_order_fee) > 0 and float(subtotal) < float(self.small_order_threshold):
+            raw += float(self.small_order_fee)
+        clamped = min(float(self.max_delivery_fee), max(float(self.min_delivery_fee), raw))
+        return round(clamped, 0)
+
+
 class FoodOrderStatus(str, Enum):
     """Valid lifecycle states for a FoodOrder."""
 
@@ -86,6 +195,7 @@ class FoodOrder(BaseORMModel, TimestampMixin):
 
     customer_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     restaurant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    restaurant_name: Mapped[Optional[str]] = mapped_column(String(180), nullable=True)
     driver_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
 
     items_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
@@ -109,6 +219,11 @@ class FoodOrder(BaseORMModel, TimestampMixin):
     promo_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     assignment_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     assignment_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    @property
+    def pickup_pin(self) -> str:
+        """Return deterministic 4-digit numeric-only pickup PIN for merchant/driver verification."""
+        return derive_numeric_pickup_pin(self.id)
 
     @property
     def items(self) -> List[Dict[str, Any]]:
@@ -274,7 +389,7 @@ class FoodOrder(BaseORMModel, TimestampMixin):
             order_id=self.id,
             customer_id=self.customer_id,
             restaurant_id=self.restaurant_id,
-            restaurant_name=restaurant_name or f"Restaurant-{self.restaurant_id[:6]}",
+            restaurant_name=restaurant_name or self.restaurant_name or f"Restaurant-{self.restaurant_id[:6]}",
             items_count=len(self.items),
             subtotal=self.subtotal,
             delivery_fee=self.delivery_fee,

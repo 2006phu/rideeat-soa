@@ -25,6 +25,11 @@ class ProcessPaymentRequest(BaseModel):
     method: Optional[str] = Field(default=None, description="Optional alias for payment_method from frontend")
     amount: float = Field(..., gt=0, description="Payment amount in VND")
     description: Optional[str] = Field(default=None)
+    hold_funds: bool = Field(default=True, description="Hold funds in escrow until ride/order completes")
+    restaurant_id: Optional[str] = Field(default=None)
+    restaurant_name: Optional[str] = Field(default=None)
+    restaurant_owner_id: Optional[str] = Field(default=None)
+    driver_id: Optional[str] = Field(default=None)
 
     @property
     def resolved_payment_method(self) -> str:
@@ -53,6 +58,34 @@ class RollbackPaymentResponse(BaseModel):
     payment_method: Optional[str] = None
     refunded_amount: float = 0.0
     wallet_balance: Optional[float] = None
+    holding_balance: Optional[float] = None
+    message: str
+
+
+class ReleasePaymentRequest(BaseModel):
+    reference_id: str = Field(..., min_length=1, description="Ride ID or Food Order ID")
+    reference_type: str = Field(default="ride", description="ride | food_order")
+    driver_id: Optional[str] = Field(default=None)
+    restaurant_id: Optional[str] = Field(default=None)
+    restaurant_name: Optional[str] = Field(default=None)
+    restaurant_owner_id: Optional[str] = Field(default=None)
+    subtotal: Optional[float] = Field(default=None, ge=0)
+    delivery_fee: Optional[float] = Field(default=None, ge=0)
+    total_amount: Optional[float] = Field(default=None, ge=0)
+
+
+class ReleasePaymentResponse(BaseModel):
+    settled: bool
+    already_settled: bool = False
+    status: str
+    reference_id: str
+    reference_type: str
+    original_transaction_id: Optional[str] = None
+    total_amount: float = 0.0
+    merchant_amount: float = 0.0
+    driver_amount: float = 0.0
+    platform_fee: float = 0.0
+    customer_holding_balance: Optional[float] = None
     message: str
 
 
@@ -74,6 +107,7 @@ class WalletResponse(BaseModel):
     id: str
     user_id: str
     balance: float
+    holding_balance: float = 0.0
     currency: str
     created_at: datetime
     updated_at: datetime
@@ -91,6 +125,13 @@ class PaymentTransactionResponse(BaseModel):
     amount: float
     status: str
     description: Optional[str] = None
+    restaurant_id: Optional[str] = None
+    restaurant_name: Optional[str] = None
+    restaurant_owner_id: Optional[str] = None
+    driver_id: Optional[str] = None
+    merchant_amount: float = 0.0
+    driver_amount: float = 0.0
+    platform_fee: float = 0.0
     created_at: datetime
     updated_at: datetime
 

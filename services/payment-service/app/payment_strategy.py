@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from typing import Dict, Type
 
 from services.common.exceptions import BusinessRuleViolationException
-from app.models import PaymentMethod, PaymentTransaction
+from app.models import PaymentMethod, PaymentTransaction, TransactionType
 from app.repositories import WalletRepository
 
 logger = logging.getLogger(__name__)
@@ -36,11 +36,26 @@ class CashPaymentStrategy(IPaymentStrategy):
 
 
 class WalletPaymentStrategy(IPaymentStrategy):
-    """Concrete Strategy debiting the customer's digital RideEat Wallet atomically."""
+    """Concrete Strategy holding or debiting the customer's digital RideEat Wallet atomically."""
 
     async def execute_payment(
         self, tx: PaymentTransaction, wallet_repo: WalletRepository
     ) -> bool:
+        is_hold = tx.transaction_type == TransactionType.HOLD.value
+        if is_hold:
+            if hasattr(wallet_repo, "atomic_hold"):
+                wallet = await wallet_repo.atomic_hold(tx.user_id, tx.amount)
+                logger.info(
+                    f"[WalletPaymentStrategy] Atomically held {tx.amount:,.0f} VND in escrow for wallet={wallet.id} "
+                    f"(balance={wallet.balance:,.0f}, holding={wallet.holding_balance:,.0f})"
+                )
+            else:
+                wallet = await wallet_repo.get_or_create_wallet(tx.user_id)
+                wallet.hold(tx.amount)
+                await wallet_repo.save(wallet)
+            tx.mark_held()
+            return True
+
         if hasattr(wallet_repo, "atomic_debit"):
             wallet = await wallet_repo.atomic_debit(tx.user_id, tx.amount)
             logger.info(
@@ -52,6 +67,13 @@ class WalletPaymentStrategy(IPaymentStrategy):
             await wallet_repo.save(wallet)
         tx.mark_success()
         return True
+
+
+def _settle_authorized_status(tx: PaymentTransaction) -> None:
+    if tx.transaction_type == TransactionType.HOLD.value:
+        tx.mark_held()
+    else:
+        tx.mark_success()
 
 
 class MockGatewayPaymentStrategy(IPaymentStrategy):
@@ -70,7 +92,7 @@ class MockGatewayPaymentStrategy(IPaymentStrategy):
         logger.info(
             f"[MockGatewayPaymentStrategy] Authorized external gateway tx={tx.id} amount={tx.amount:,.0f} VND"
         )
-        tx.mark_success()
+        _settle_authorized_status(tx)
         return True
 
 
@@ -90,7 +112,7 @@ class VNPayPaymentAdapter(IPaymentStrategy):
         logger.info(
             f"[VNPayPaymentAdapter] Authorized VNPay transaction tx={tx.id} amount={tx.amount:,.0f} VND"
         )
-        tx.mark_success()
+        _settle_authorized_status(tx)
         return True
 
 
@@ -110,7 +132,7 @@ class MoMoPaymentAdapter(IPaymentStrategy):
         logger.info(
             f"[MoMoPaymentAdapter] Authorized MoMo transaction tx={tx.id} amount={tx.amount:,.0f} VND"
         )
-        tx.mark_success()
+        _settle_authorized_status(tx)
         return True
 
 
@@ -130,7 +152,7 @@ class CreditCardPaymentAdapter(IPaymentStrategy):
         logger.info(
             f"[CreditCardPaymentAdapter] Authorized Credit Card transaction tx={tx.id} amount={tx.amount:,.0f} VND"
         )
-        tx.mark_success()
+        _settle_authorized_status(tx)
         return True
 
 

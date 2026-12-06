@@ -44,6 +44,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         weather_service: Optional[WeatherAdvisoryService] = None,
         auto_dispatcher: Optional[DriverAutoDispatcher] = None,
         payment_client: Optional[InterServiceHttpClient] = None,
+        pricing_repo: Optional[Any] = None,
     ) -> None:
         super().__init__(repository=repository, event_publisher=event_publisher)
         self._map_client = map_client
@@ -53,6 +54,29 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         self._weather_service = weather_service
         self._auto_dispatcher = auto_dispatcher
         self._payment_client = payment_client
+        self._pricing_repo = pricing_repo
+
+    async def _sync_pricing_from_db(self) -> None:
+        """Refresh RidePricingFactory overrides from PostgreSQL when repository is available."""
+        if self._pricing_repo is None or not hasattr(self._pricing_repo, "list_all_ordered"):
+            return
+        try:
+            rows = await self._pricing_repo.list_all_ordered()
+            if rows:
+                RidePricingFactory.load_overrides(
+                    {
+                        r.vehicle_type: {
+                            "base_fare": r.base_fare,
+                            "per_km_rate": r.per_km_rate,
+                            "per_minute_rate": r.per_minute_rate,
+                            "min_fare": getattr(r, "min_fare", r.base_fare),
+                            "max_surge_multiplier": getattr(r, "max_surge_multiplier", 2.5),
+                        }
+                        for r in rows
+                    }
+                )
+        except Exception as exc:
+            self.logger.warning(f"Failed to sync vehicle pricing from PostgreSQL: {exc}")
 
     @classmethod
     def is_peak_hour_at(cls, target_dt: Optional[datetime] = None) -> bool:
@@ -174,6 +198,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         customer_id: Optional[str] = None,
     ) -> RideEstimateResponse:
         """Compute route distance/duration, weather surge (30m Redis cache), and polymorphic vehicle fares."""
+        await self._sync_pricing_from_db()
         distance_km, duration_minutes = await self._resolve_route_metrics(
             req.pickup_lat,
             req.pickup_lng,
@@ -188,15 +213,13 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         )
         options: List[VehicleFareOption] = []
         selected_option: Optional[VehicleFareOption] = None
-        requested_strategy = RidePricingFactory.create_strategy(
-            req.vehicle_type,
-            surge_multiplier=effective_surge,
-        )
+        requested_canonical = RidePricingFactory.canonicalize_vehicle_type(req.vehicle_type)
 
         for v_type in ("motorbike", "car_4", "car_7", "luxury"):
+            capped_surge = min(effective_surge, RidePricingFactory.get_max_surge_for(v_type))
             strategy = RidePricingFactory.create_strategy(
                 v_type,
-                surge_multiplier=effective_surge,
+                surge_multiplier=capped_surge,
             )
             est_price = strategy.calculate_fare(distance_km, duration_minutes)
             discount = await self._resolve_promo_discount(req.promo_code, est_price, customer_id)
@@ -206,13 +229,13 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
                 base_fare=strategy.base_fare,
                 per_km_rate=strategy.per_km_rate,
                 per_minute_rate=strategy.per_minute_rate,
-                surge_multiplier=effective_surge,
+                surge_multiplier=capped_surge,
                 estimated_price=est_price,
                 discount_amount=discount,
                 final_price=final_price,
             )
             options.append(opt)
-            if strategy.vehicle_type == requested_strategy.vehicle_type:
+            if strategy.vehicle_type == requested_canonical:
                 selected_option = opt
 
         return RideEstimateResponse(
@@ -230,6 +253,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
 
     async def create_ride(self, customer_id: str, req: CreateRideRequest) -> Ride:
         """Book a new ride, calculate price via Strategy/Decorator + weather, persist, and emit 'ride.created'."""
+        await self._sync_pricing_from_db()
         distance_km, duration_minutes = await self._resolve_route_metrics(
             req.pickup_lat,
             req.pickup_lng,
@@ -242,9 +266,10 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             base_surge=req.surge_multiplier,
             scheduled_at=req.scheduled_at,
         )
+        capped_surge = min(effective_surge, RidePricingFactory.get_max_surge_for(req.vehicle_type))
         strategy = RidePricingFactory.create_strategy(
             req.vehicle_type,
-            surge_multiplier=effective_surge,
+            surge_multiplier=capped_surge,
         )
         estimated_price = strategy.calculate_fare(distance_km, duration_minutes)
         discount_amount = await self._resolve_promo_discount(
@@ -630,12 +655,17 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         return location_payload
 
     async def complete_ride(self, ride_id: str) -> Ride:
-        """Complete an in-progress ride, trigger payment/notification via 'ride.completed' Kafka event."""
+        """Complete an in-progress ride, release held escrow payout (80/20), and emit 'ride.completed'."""
         ride = await self._repository.get_by_id_or_raise(ride_id)
         prev_status = ride.status
         ride.complete_ride()
         saved = await self._repository.save(ride)
         record_order_state_transition("ride", prev_status, saved.status)
+
+        payout_info = await self._trigger_payment_release(saved)
+        saved.payout_status = payout_info["payout_status"]
+        saved.driver_payout = payout_info["driver_payout"]
+        saved.platform_fee = payout_info["platform_fee"]
 
         event_payload = {
             "ride_id": saved.id,
@@ -645,6 +675,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             "payment_method": saved.payment_method,
             "distance_km": saved.distance_km,
             "status": saved.status,
+            **payout_info,
         }
         await self.publish_domain_event(
             topic="ride.completed",
@@ -701,6 +732,51 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             )
         return saved
 
+    async def _call_payment_internal(
+        self, path: str, json_body: Dict[str, Any], customer_id: str
+    ) -> Optional[Dict[str, Any]]:
+        """Invoke payment-service internal Saga endpoint with authenticated service key."""
+        if self._payment_client is None:
+            return None
+        internal_secret = os.getenv("INTERNAL_SERVICE_SECRET", "rideeat-internal-service-secret-2026")
+        resp = await self._payment_client.request(
+            method="POST",
+            path=path,
+            json_body=json_body,
+            headers={
+                "X-Internal-Service-Key": internal_secret,
+                "X-User-ID": customer_id,
+                "X-User-Role": "admin",
+            },
+            raise_on_error=False,
+        )
+        return resp if isinstance(resp, dict) else None
+
+    async def _trigger_payment_release(self, ride: Ride) -> Dict[str, Any]:
+        """Release held escrow funds to driver (80%) and platform (20%) upon ride completion."""
+        fallback = {
+            "payout_status": "pending_async",
+            "driver_payout": 0.0,
+            "platform_fee": 0.0,
+        }
+        resp = await self._call_payment_internal(
+            path="/api/payments/release",
+            json_body={
+                "reference_id": ride.id,
+                "reference_type": "ride",
+                "driver_id": ride.driver_id,
+                "total_amount": ride.final_price,
+            },
+            customer_id=ride.customer_id,
+        )
+        if not resp:
+            return fallback
+        return {
+            "payout_status": str(resp.get("status") or "pending_async"),
+            "driver_payout": float(resp.get("driver_amount") or 0.0),
+            "platform_fee": float(resp.get("platform_fee") or 0.0),
+        }
+
     async def _trigger_payment_rollback(self, ride: Ride, reason: str) -> Dict[str, Any]:
         """Synchronously trigger idempotent Saga refund on payment-service when a ride is cancelled."""
         fallback = {
@@ -709,12 +785,7 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
             "wallet_balance": None,
             "refund_transaction_id": None,
         }
-        if self._payment_client is None:
-            return fallback
-
-        internal_secret = os.getenv("INTERNAL_SERVICE_SECRET", "rideeat-internal-service-secret-2026")
-        resp = await self._payment_client.request(
-            method="POST",
+        resp = await self._call_payment_internal(
             path="/api/payments/rollback",
             json_body={
                 "reference_id": ride.id,
@@ -722,14 +793,9 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
                 "user_id": ride.customer_id,
                 "reason": f"Hoàn tiền hủy chuyến xe #{ride.id[:8].upper()}: {reason}",
             },
-            headers={
-                "X-Internal-Service-Key": internal_secret,
-                "X-User-ID": ride.customer_id,
-                "X-User-Role": "admin",
-            },
-            raise_on_error=False,
+            customer_id=ride.customer_id,
         )
-        if not resp or not isinstance(resp, dict):
+        if not resp:
             return fallback
         return {
             "refund_status": str(resp.get("status") or "pending_async"),

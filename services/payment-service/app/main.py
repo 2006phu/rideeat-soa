@@ -12,6 +12,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from services.common.config import BaseServiceSettings
 from services.common.db.base import DatabaseManager
@@ -63,10 +64,23 @@ async def seed_demo_wallets() -> None:
         "demo-customer",
         "cust-001",
     ]
+    partner_users = [
+        "demo-driver-001",
+        "demo-driver-002",
+        "demo-driver-003",
+        "demo-driver-004",
+        "demo-restaurant-001",
+        "demo-restaurant-002",
+        "demo-restaurant-003",
+        "demo-restaurant-004",
+        "platform-treasury",
+    ]
     async for session in db_manager.get_session():
         wallet_repo = WalletRepository(session)
         for uid in demo_users:
             await wallet_repo.get_or_create_wallet(uid, initial_balance=500_000.0)
+        for uid in partner_users:
+            await wallet_repo.get_or_create_wallet(uid, initial_balance=0.0)
         break
 
 
@@ -77,6 +91,21 @@ async def lifespan(app: FastAPI):
     app.state.kafka_bus = kafka_bus
 
     await db_manager.create_tables()
+    async with db_manager.engine.begin() as conn:
+        for col_sql in (
+            "ALTER TABLE wallets ADD COLUMN IF NOT EXISTS holding_balance DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+            "ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS restaurant_id VARCHAR(64)",
+            "ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS restaurant_name VARCHAR(180)",
+            "ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS restaurant_owner_id VARCHAR(64)",
+            "ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS driver_id VARCHAR(64)",
+            "ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS merchant_amount DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+            "ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS driver_amount DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+            "ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS platform_fee DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+        ):
+            try:
+                await conn.execute(text(col_sql))
+            except Exception:
+                pass
     await seed_demo_wallets()
 
     # Register Observer Event Handlers for completion settlement & cancellation refund rollback

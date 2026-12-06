@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RideEat SOA · Sequence Diagram 1 — Đặt xe, Auto-Dispatch &amp; Thanh toán Kafka</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Inter', system-ui, sans-serif; background: #ffffff; color: #000000; padding: 16px; display: flex; justify-content: center; }
+    .wrap { width: 100%; max-width: 1780px; overflow-x: auto; }
+    svg { width: 100%; min-width: 1740px; display: block; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <svg viewBox="0 0 1740 1236" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Sequence Diagram Ride Booking, Auto-Dispatch, and Kafka Payment">
+    <defs>
+      <marker id="sq-sync" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+      <marker id="sq-ret" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M 1,1 L 8,3.5 L 1,6" fill="none" stroke="#555555" stroke-width="1.4"/></marker>
+      <marker id="sq-async" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+      <marker id="sq-blue" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+    </defs>
+
+    <rect width="1740" height="1236" fill="#ffffff"/>
+    <text x="36" y="34" font-size="20" font-weight="700" fill="#000000">SƠ ĐỒ TUẦN TỰ 1 — ĐẶT XE, ĐIỀU PHỐI TỰ ĐỘNG &amp; THANH TOÁN</text>
+    <line x1="36" y1="50" x2="1704" y2="50" stroke="#555555" stroke-width="1.2"/>
+
+    <!-- Lifelines (8 participants: x = 110, 310, 520, 740, 960, 1180, 1400, 1620) -->
+    <g stroke="#555555" stroke-width="1.3" stroke-dasharray="5,5">
+      <line x1="110" y1="142" x2="110" y2="1220"/>
+      <line x1="310" y1="142" x2="310" y2="1220"/>
+      <line x1="520" y1="142" x2="520" y2="1220"/>
+      <line x1="740" y1="142" x2="740" y2="1220"/>
+      <line x1="960" y1="142" x2="960" y2="1220"/>
+      <line x1="1180" y1="142" x2="1180" y2="1220"/>
+      <line x1="1400" y1="142" x2="1400" y2="1220"/>
+      <line x1="1620" y1="142" x2="1620" y2="1220"/>
+    </g>
+
+    <!-- Participant Headers -->
+    <g font-family="'Inter', sans-serif" text-anchor="middle">
+      <rect x="40" y="84" width="140" height="58" rx="6" fill="#eaeaea" stroke="#000000" stroke-width="1.5"/>
+      <text x="110" y="109" font-size="13" font-weight="700" fill="#000000">Khách hàng /</text>
+      <text x="110" y="126" font-size="11.5" fill="#000000">React Web UI</text>
+
+      <rect x="234" y="84" width="152" height="58" rx="6" fill="#eaeaea" stroke="#000000" stroke-width="1.5"/>
+      <text x="310" y="109" font-size="13" font-weight="700" fill="#000000">Nginx Gateway</text>
+      <text x="310" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">:8080 (RateLimit)</text>
+
+      <rect x="440" y="84" width="160" height="58" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <text x="520" y="109" font-size="13" font-weight="700" fill="#000000">ride-service</text>
+      <text x="520" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">:8003 + Weather</text>
+
+      <rect x="656" y="84" width="168" height="58" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <text x="740" y="109" font-size="13" font-weight="700" fill="#000000">Map/Promo/User</text>
+      <text x="740" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">:8005 · :8008 · :8002</text>
+
+      <rect x="880" y="84" width="160" height="58" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <text x="960" y="109" font-size="13" font-weight="700" fill="#000000">Redis 7 Lock</text>
+      <text x="960" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">Weather · Dispatch</text>
+
+      <rect x="1100" y="84" width="160" height="58" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <text x="1180" y="109" font-size="13" font-weight="700" fill="#000000">Tài xế đối tác</text>
+      <text x="1180" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">Driver Portal + WS</text>
+
+      <rect x="1320" y="84" width="160" height="58" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <text x="1400" y="109" font-size="13" font-weight="700" fill="#000000">Kafka KRaft</text>
+      <text x="1400" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">Event Bus (:9092)</text>
+
+      <rect x="1536" y="84" width="168" height="58" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <text x="1620" y="109" font-size="13" font-weight="700" fill="#000000">Payment &amp; Notify</text>
+      <text x="1620" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">:8006 · :8009</text>
+    </g>
+
+    <!-- Activation Bars -->
+    <rect x="514" y="176" width="12" height="258" fill="#eaeaea" stroke="#000000" stroke-width="1"/>
+    <rect x="514" y="484" width="12" height="398" fill="#eaeaea" stroke="#000000" stroke-width="1"/>
+    <rect x="1614" y="924" width="12" height="248" fill="#eaeaea" stroke="#000000" stroke-width="1"/>
+
+    <!-- ==================== PHASE 1: ESTIMATE & BOOKING ==================== -->
+    <rect x="50" y="156" width="1650" height="294" rx="6" fill="none" stroke="#555555" stroke-width="1.2" stroke-dasharray="6,3"/>
+    <rect x="50" y="156" width="330" height="22" rx="4" fill="#eaeaea"/>
+    <text x="60" y="171" font-size="11.5" font-weight="700" fill="#000000">PHASE 1: ƯỚC TÍNH GIÁ (SURGE) &amp; ĐẶT CHUYẾN</text>
+
+    <!-- 1. POST /api/rides/book -->
+    <line x1="110" y1="204" x2="306" y2="204" stroke="#000000" stroke-width="1.5" marker-end="url(#sq-sync)"/>
+    <text x="208" y="197" font-size="11" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">1. POST /api/rides/book (JWT)</text>
+
+    <line x1="310" y1="226" x2="512" y2="226" stroke="#000000" stroke-width="1.5" marker-end="url(#sq-sync)"/>
+    <text x="411" y="219" font-size="10.5" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">Proxy + X-Correlation-ID</text>
+
+    <!-- 2. Ride -> Map /route -->
+    <line x1="526" y1="254" x2="736" y2="254" stroke="#000000" stroke-width="1.5" marker-end="url(#sq-blue)"/>
+    <text x="631" y="247" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">2. POST /api/map/route (OSRM)</text>
+    <line x1="736" y1="274" x2="526" y2="274" stroke="#555555" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#sq-ret)"/>
+    <text x="631" y="269" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">distance_km, duration_minutes</text>
+
+    <!-- 3. Ride -> Redis Weather cache / WeatherAPI -->
+    <line x1="526" y1="302" x2="956" y2="302" stroke="#000000" stroke-width="1.5" marker-end="url(#sq-blue)"/>
+    <text x="741" y="295" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">3. GET rideeat:weather:v2:wide:{lat}:{lng} (miss → WeatherAPI, precip ≥ 0.3mm → Rain 1.25x)</text>
+    <line x1="956" y1="322" x2="526" y2="322" stroke="#555555" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#sq-ret)"/>
+    <text x="741" y="317" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">SurgePricingDecorator(base_fare × Peak 1.2x × Rain 1.25x)</text>
+
+    <!-- 4. Ride -> Promo validate -->
+    <line x1="526" y1="350" x2="736" y2="350" stroke="#000000" stroke-width="1.5" marker-end="url(#sq-blue)"/>
+    <text x="631" y="343" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">4. [opt promo] POST /api/promos/validate</text>
+    <line x1="736" y1="370" x2="526" y2="370" stroke="#555555" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#sq-ret)"/>
+    <text x="631" y="365" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">discount_amount, final_price</text>
+
+    <!-- 5. Ride saves DB & publishes ride.created -->
+    <line x1="526" y1="400" x2="1396" y2="400" stroke="#000000" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#sq-async)"/>
+    <text x="960" y="393" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">5. Save rides (status=searching, OTP, share_token) &amp; Publish Kafka "ride.created"</text>
+
+    <line x1="514" y1="430" x2="114" y2="430" stroke="#555555" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#sq-ret)"/>
+    <text x="314" y="423" font-size="10.5" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">201 Created {ride_id, verification_otp, final_price, surge_info}</text>
+
+    <!-- ==================== PHASE 2: AUTO-DISPATCH, LIVE WS & OTP ==================== -->
+    <rect x="50" y="466" width="1650" height="426" rx="6" fill="none" stroke="#555555" stroke-width="1.2" stroke-dasharray="6,3"/>
+    <rect x="50" y="466" width="460" height="22" rx="4" fill="#eaeaea"/>
+    <text x="60" y="481" font-size="11.5" font-weight="700" fill="#000000">PHASE 2: AUTO-DISPATCH (REDIS LOCK), REASSIGN &amp; THỰC THI CHUYẾN ĐI</text>
+
+    <!-- 6. AutoDispatcher queries Map + User + Rating -->
+    <line x1="526" y1="514" x2="736" y2="514" stroke="#000000" stroke-width="1.5" marker-end="url(#sq-blue)"/>
+    <text x="631" y="507" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">6. AutoDispatcher: /map/drivers/nearby + /users/drivers + /ratings/summary</text>
+    <line x1="736" y1="534" x2="526" y2="534" stroke="#555555" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#sq-ret)"/>
+    <text x="631" y="529" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">Scored candidates (matching vehicle_category: bike vs car)</text>
+
+    <!-- 7. Acquire Redis Lock -->
+    <line x1="526" y1="564" x2="956" y2="564" stroke="#000000" stroke-width="1.6" marker-end="url(#sq-sync)"/>
+    <text x="741" y="557" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">7. SET NX rideeat:dispatch:lock:{driver_id} (TTL 5s — chống gán trùng tài xế)</text>
+
+    <!-- 8. Assign driver & Notify via WS -->
+    <line x1="526" y1="596" x2="1176" y2="596" stroke="#000000" stroke-width="1.5" marker-end="url(#sq-sync)"/>
+    <text x="850" y="589" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">8. Gán tài xế (status=accepted) + WS Broadcast /ws/rides/{id} &amp; Kafka "ride.accepted"</text>
+
+    <!-- ALT Frame: Driver Reject vs Start -->
+    <rect x="468" y="614" width="760" height="92" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+    <rect x="468" y="614" width="218" height="19" fill="#eaeaea" stroke="#000000"/>
+    <text x="476" y="627" font-size="11" font-weight="700" fill="#000000">opt [Tài xế từ chối trước khi đón]</text>
+
+    <line x1="1176" y1="654" x2="526" y2="654" stroke="#000000" stroke-width="1.4" marker-end="url(#sq-sync)"/>
+    <text x="850" y="647" font-size="10.5" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">POST /api/rides/{id}/cancel (driver) → release_driver_for_reassign()</text>
+    <line x1="526" y1="684" x2="956" y2="684" stroke="#000000" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#sq-sync)"/>
+    <text x="772" y="677" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">DEL rideeat:dispatch:lock:{old_driver} + Chọn tài xế tối ưu kế tiếp &amp; Pub "ride.driver_rejected"</text>
+
+    <!-- 9. Live GPS + Chat -->
+    <line x1="1176" y1="736" x2="114" y2="736" stroke="#000000" stroke-width="1.4" stroke-dasharray="4,2" marker-end="url(#sq-blue)"/>
+    <text x="645" y="729" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">9. Live GPS 2 chiều (/location, /customer-location) &amp; Chat (/messages → ride_messages + /ws/rides)</text>
+
+    <!-- 10. Arrive & Start Ride (OTP/QR) -->
+    <line x1="1176" y1="774" x2="526" y2="774" stroke="#000000" stroke-width="1.5" marker-end="url(#sq-sync)"/>
+    <text x="850" y="767" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">10. POST /arrive (kiểm tra scheduled_at) → POST /start {otp_code hoặc share_token}</text>
+    <line x1="526" y1="798" x2="114" y2="798" stroke="#555555" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#sq-ret)"/>
+    <text x="320" y="792" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">FSM: accepted → in_progress (WS broadcast)</text>
+
+    <!-- 11. Complete Ride -->
+    <line x1="1176" y1="834" x2="526" y2="834" stroke="#000000" stroke-width="1.6" marker-end="url(#sq-sync)"/>
+    <text x="850" y="827" font-size="11" font-weight="700" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">11. POST /api/rides/{id}/complete → FSM: in_progress → completed</text>
+    <line x1="526" y1="868" x2="1396" y2="868" stroke="#000000" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#sq-async)"/>
+    <text x="960" y="860" font-size="11" font-weight="700" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">12. Publish Async Event "ride.completed" {ride_id, customer_id, final_price, payment_method}</text>
+
+    <!-- ==================== PHASE 3: ASYNC KAFKA SETTLEMENT & NOTIFICATION ==================== -->
+    <rect x="50" y="906" width="1650" height="304" rx="6" fill="none" stroke="#555555" stroke-width="1.3" stroke-dasharray="6,3"/>
+    <rect x="50" y="906" width="480" height="22" rx="4" fill="#eaeaea"/>
+    <text x="60" y="921" font-size="11.5" font-weight="700" fill="#000000">PHASE 3: THANH TOÁN BẤT ĐỒNG BỘ (PAYMENT) &amp; ĐẨY THÔNG BÁO (NOTIFY)</text>
+
+    <!-- 13. Kafka -> Payment -->
+    <line x1="1400" y1="956" x2="1612" y2="956" stroke="#000000" stroke-width="1.7" stroke-dasharray="5,3" marker-end="url(#sq-async)"/>
+    <text x="1506" y="948" font-size="10.5" font-weight="700" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">13. Consume ride.completed</text>
+
+    <!-- ALT Frame: Wallet sufficient vs Fallback Cash -->
+    <rect x="1330" y="974" width="356" height="100" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+    <rect x="1330" y="974" width="218" height="19" fill="#eaeaea" stroke="#000000"/>
+    <text x="1338" y="987" font-size="10.5" font-weight="700" fill="#000000">alt [RideCompletedPaymentHandler]</text>
+    <text x="1342" y="1010" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">• Nếu ví đủ tiền: WalletPaymentStrategy.atomic_debit()</text>
+    <line x1="1330" y1="1024" x2="1686" y2="1024" stroke="#555555" stroke-dasharray="4,3"/>
+    <text x="1342" y="1042" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">• [InsufficientBalanceException]:</text>
+    <text x="1348" y="1060" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">  Fallback → CashPaymentStrategy (tránh mất đơn)</text>
+
+    <!-- 14. Payment publishes payment.success -->
+    <line x1="1614" y1="1102" x2="1404" y2="1102" stroke="#000000" stroke-width="1.6" stroke-dasharray="5,3" marker-end="url(#sq-async)"/>
+    <text x="1509" y="1094" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">14. Publish "payment.success"</text>
+
+    <!-- 15. Kafka -> Notification -->
+    <line x1="1400" y1="1136" x2="1612" y2="1136" stroke="#000000" stroke-width="1.6" stroke-dasharray="5,3" marker-end="url(#sq-async)"/>
+    <text x="1506" y="1128" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">15. Notify Consume (Idempotent)</text>
+
+    <!-- 16. Notification -> Customer UI -->
+    <line x1="1614" y1="1178" x2="114" y2="1178" stroke="#000000" stroke-width="1.7" marker-end="url(#sq-sync)"/>
+    <text x="864" y="1170" font-size="11" font-weight="700" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">16. CompositeNotificationDispatcher → WebSocket (/ws/notifications) + FCM + Email (Lưu notification_schema)</text>
+
+  </svg>
+</div>
+</body>
+</html>

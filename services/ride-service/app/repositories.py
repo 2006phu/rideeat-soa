@@ -2,9 +2,10 @@
 
 from typing import Dict, List, Optional, Set
 from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Ride, RideMessage, RideStatus
+from app.models import Ride, RideMessage, RideStatus, VehiclePricingConfig
 from services.common.domain.base_repository import SqlAlchemyRepository
 from services.common.exceptions import BusinessRuleViolationException, InvalidStateTransitionException
 
@@ -180,3 +181,123 @@ class RideRepository(SqlAlchemyRepository[Ride]):
         await self._session.commit()
         await self._session.refresh(message)
         return message
+
+
+class VehiclePricingRepository(SqlAlchemyRepository[VehiclePricingConfig]):
+    """Repository persisting dynamic vehicle base pricing configurations in PostgreSQL."""
+
+    DEFAULT_CONFIGS = [
+        ("motorbike", "Xe máy (Bike)", 12000.0, 4500.0, 300.0, 12000.0, 2.5),
+        ("car_4", "Ô tô 4 chỗ", 25000.0, 11000.0, 500.0, 25000.0, 2.5),
+        ("car_7", "Ô tô 7 chỗ", 30000.0, 14000.0, 600.0, 30000.0, 2.5),
+        ("luxury", "Luxury VIP", 65000.0, 21000.0, 1800.0, 65000.0, 2.5),
+    ]
+    _ORDER_INDEX = {"motorbike": 0, "car_4": 1, "car_7": 2, "luxury": 3}
+
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__(session=session, model_cls=VehiclePricingConfig)
+
+    async def get_by_vehicle_type(self, vehicle_type: str) -> Optional[VehiclePricingConfig]:
+        canonical = (vehicle_type or "").strip().lower()
+        stmt = select(VehiclePricingConfig).where(VehiclePricingConfig.vehicle_type == canonical)
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def list_all_ordered(self) -> List[VehiclePricingConfig]:
+        stmt = select(VehiclePricingConfig)
+        result = await self._session.execute(stmt)
+        rows = list(result.scalars().all())
+        rows.sort(key=lambda r: self._ORDER_INDEX.get(r.vehicle_type, 99))
+        return rows
+
+    async def seed_defaults(self) -> List[VehiclePricingConfig]:
+        """Idempotently seed default pricing rows if absent."""
+        existing = await self.list_all_ordered()
+        existing_types = {r.vehicle_type for r in existing}
+        created_any = False
+        for v_type, display_name, base_fare, per_km, per_min, min_fare, max_surge in self.DEFAULT_CONFIGS:
+            if v_type not in existing_types:
+                self._session.add(
+                    VehiclePricingConfig(
+                        id=f"pricing-{v_type}",
+                        vehicle_type=v_type,
+                        display_name=display_name,
+                        base_fare=base_fare,
+                        per_km_rate=per_km,
+                        per_minute_rate=per_min,
+                        min_fare=min_fare,
+                        max_surge_multiplier=max_surge,
+                    )
+                )
+                created_any = True
+        if created_any:
+            try:
+                await self._session.commit()
+            except IntegrityError:
+                if hasattr(self._session, "rollback"):
+                    await self._session.rollback()
+        return await self.list_all_ordered()
+
+    async def upsert_pricing(
+        self,
+        vehicle_type: str,
+        base_fare: float,
+        per_km_rate: float,
+        per_minute_rate: float,
+        min_fare: Optional[float] = None,
+        max_surge_multiplier: Optional[float] = None,
+        display_name: Optional[str] = None,
+        updated_by: Optional[str] = None,
+    ) -> VehiclePricingConfig:
+        """Create or update a vehicle pricing configuration in PostgreSQL."""
+        canonical = (vehicle_type or "").strip().lower()
+        defaults_map = {c[0]: c for c in self.DEFAULT_CONFIGS}
+        default_tuple = defaults_map.get(canonical)
+        default_name = default_tuple[1] if default_tuple else canonical
+        default_min_fare = default_tuple[5] if default_tuple else round(float(base_fare), 0)
+        default_max_surge = default_tuple[6] if default_tuple else 2.5
+
+        row = await self.get_by_vehicle_type(canonical)
+        if row is None:
+            row = VehiclePricingConfig(
+                id=f"pricing-{canonical}",
+                vehicle_type=canonical,
+                display_name=display_name or default_name,
+                base_fare=round(float(base_fare), 0),
+                per_km_rate=round(float(per_km_rate), 0),
+                per_minute_rate=round(float(per_minute_rate), 0),
+                min_fare=round(float(min_fare), 0) if min_fare is not None else default_min_fare,
+                max_surge_multiplier=round(float(max_surge_multiplier), 2)
+                if max_surge_multiplier is not None
+                else default_max_surge,
+                updated_by=updated_by,
+            )
+            return await self.save(row)
+
+        if display_name:
+            row.display_name = display_name
+        row.base_fare = round(float(base_fare), 0)
+        row.per_km_rate = round(float(per_km_rate), 0)
+        row.per_minute_rate = round(float(per_minute_rate), 0)
+        if min_fare is not None:
+            row.min_fare = round(float(min_fare), 0)
+        if max_surge_multiplier is not None:
+            row.max_surge_multiplier = round(float(max_surge_multiplier), 2)
+        if updated_by:
+            row.updated_by = updated_by
+        return await self.save(row)
+
+    async def reset_defaults(self, updated_by: Optional[str] = None) -> List[VehiclePricingConfig]:
+        """Restore all 4 canonical vehicle pricing rows to Vietnam market defaults."""
+        for v_type, display_name, base_fare, per_km, per_min, min_fare, max_surge in self.DEFAULT_CONFIGS:
+            await self.upsert_pricing(
+                vehicle_type=v_type,
+                display_name=display_name,
+                base_fare=base_fare,
+                per_km_rate=per_km,
+                per_minute_rate=per_min,
+                min_fare=min_fare,
+                max_surge_multiplier=max_surge,
+                updated_by=updated_by,
+            )
+        return await self.list_all_ordered()

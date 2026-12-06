@@ -23,7 +23,9 @@ SUBSCRIBED_NOTIFICATION_TOPICS: List[str] = [
     "order.driver_assigned",
     "order.completed",
     "order.cancelled",
+    "payment.held",
     "payment.success",
+    "payment.settled",
     "payment.refunded",
     "driver.approved",
     "driver.rejected",
@@ -74,9 +76,17 @@ class KafkaTopicNotificationHandler(IEventHandler):
             "Đơn đồ ăn đã hủy",
             "Đơn hàng #{ref} đã bị hủy.",
         ),
+        "payment.held": (
+            "Đang tạm giữ thanh toán",
+            "Khoản thanh toán cho #{ref} đang được tạm giữ an toàn đến khi hoàn tất.",
+        ),
         "payment.success": (
             "Thanh toán thành công",
             "Giao dịch thanh toán cho #{ref} đã được xử lý thành công.",
+        ),
+        "payment.settled": (
+            "Đã giải ngân thanh toán",
+            "Giao dịch cho #{ref} đã được giải ngân hoàn tất cho đối tác.",
         ),
         "payment.refunded": (
             "Hoàn tiền thành công",

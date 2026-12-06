@@ -7,7 +7,7 @@ from services.common.exceptions import InsufficientBalanceException
 from services.common.messaging.interfaces import DomainEvent, IEventHandler, IEventPublisher
 from app.models import PaymentMethod, ReferenceType, TransactionStatus
 from app.repositories import PaymentTransactionRepository, WalletRepository
-from app.schemas import ProcessPaymentRequest
+from app.schemas import ProcessPaymentRequest, ReleasePaymentRequest
 from app.service import PaymentApplicationService
 
 logger = logging.getLogger(__name__)
@@ -56,17 +56,32 @@ class RideCompletedPaymentHandler(BasePaymentEventHandler):
 
         async with self._session_factory() as session:
             tx_repo = PaymentTransactionRepository(session)
-            existing = await tx_repo.get_by_reference(ride_id, ReferenceType.RIDE.value)
-            if existing is not None and existing.status == TransactionStatus.SUCCESS.value:
-                logger.info(f"[RideCompletedPaymentHandler] Payment already settled for ride={ride_id}")
-                return
-
+            existing = (
+                await tx_repo.get_payment_by_reference(ride_id, ReferenceType.RIDE.value)
+                if hasattr(tx_repo, "get_payment_by_reference")
+                else await tx_repo.get_by_reference(ride_id, ReferenceType.RIDE.value)
+            )
             wallet_repo = WalletRepository(session)
             service = PaymentApplicationService(
                 tx_repository=tx_repo,
                 wallet_repository=wallet_repo,
                 event_publisher=self._event_publisher,
             )
+            if existing is not None:
+                if existing.status == TransactionStatus.HELD.value:
+                    await service.release_and_settle_payment(
+                        ReleasePaymentRequest(
+                            reference_id=ride_id,
+                            reference_type=ReferenceType.RIDE.value,
+                            driver_id=payload.get("driver_id"),
+                            total_amount=amount,
+                        )
+                    )
+                    return
+                if existing.status in (TransactionStatus.SETTLED.value, TransactionStatus.SUCCESS.value):
+                    logger.info(f"[RideCompletedPaymentHandler] Payment already settled for ride={ride_id}")
+                    return
+
             try:
                 await service.process_payment(
                     ProcessPaymentRequest(
@@ -75,6 +90,8 @@ class RideCompletedPaymentHandler(BasePaymentEventHandler):
                         reference_type=ReferenceType.RIDE.value,
                         payment_method=payment_method,
                         amount=amount,
+                        hold_funds=False,
+                        driver_id=payload.get("driver_id"),
                         description=f"Auto-settlement for completed ride #{ride_id}",
                     )
                 )
@@ -89,6 +106,8 @@ class RideCompletedPaymentHandler(BasePaymentEventHandler):
                         reference_type=ReferenceType.RIDE.value,
                         payment_method=PaymentMethod.CASH.value,
                         amount=amount,
+                        hold_funds=False,
+                        driver_id=payload.get("driver_id"),
                         description=f"Fallback cash settlement for completed ride #{ride_id}",
                     )
                 )
@@ -119,12 +138,14 @@ class OrderCompletedPaymentHandler(BasePaymentEventHandler):
 
         async with self._session_factory() as session:
             tx_repo = PaymentTransactionRepository(session)
-            existing = await tx_repo.get_by_reference(order_id, ReferenceType.FOOD_ORDER.value)
+            lookup_fn = (
+                tx_repo.get_payment_by_reference
+                if hasattr(tx_repo, "get_payment_by_reference")
+                else tx_repo.get_by_reference
+            )
+            existing = await lookup_fn(order_id, ReferenceType.FOOD_ORDER.value)
             if existing is None:
-                existing = await tx_repo.get_by_reference(order_id, "food")
-            if existing is not None and existing.status == TransactionStatus.SUCCESS.value:
-                logger.info(f"[OrderCompletedPaymentHandler] Payment already settled for order={order_id}")
-                return
+                existing = await lookup_fn(order_id, "food")
 
             wallet_repo = WalletRepository(session)
             service = PaymentApplicationService(
@@ -132,6 +153,26 @@ class OrderCompletedPaymentHandler(BasePaymentEventHandler):
                 wallet_repository=wallet_repo,
                 event_publisher=self._event_publisher,
             )
+            if existing is not None:
+                if existing.status == TransactionStatus.HELD.value:
+                    await service.release_and_settle_payment(
+                        ReleasePaymentRequest(
+                            reference_id=order_id,
+                            reference_type=ReferenceType.FOOD_ORDER.value,
+                            driver_id=payload.get("driver_id"),
+                            restaurant_id=payload.get("restaurant_id"),
+                            restaurant_name=payload.get("restaurant_name"),
+                            restaurant_owner_id=payload.get("restaurant_owner_id"),
+                            subtotal=payload.get("subtotal"),
+                            delivery_fee=payload.get("delivery_fee"),
+                            total_amount=amount,
+                        )
+                    )
+                    return
+                if existing.status in (TransactionStatus.SETTLED.value, TransactionStatus.SUCCESS.value):
+                    logger.info(f"[OrderCompletedPaymentHandler] Payment already settled for order={order_id}")
+                    return
+
             try:
                 await service.process_payment(
                     ProcessPaymentRequest(
@@ -140,6 +181,11 @@ class OrderCompletedPaymentHandler(BasePaymentEventHandler):
                         reference_type=ReferenceType.FOOD_ORDER.value,
                         payment_method=payment_method,
                         amount=amount,
+                        hold_funds=False,
+                        restaurant_id=payload.get("restaurant_id"),
+                        restaurant_name=payload.get("restaurant_name"),
+                        restaurant_owner_id=payload.get("restaurant_owner_id"),
+                        driver_id=payload.get("driver_id"),
                         description=f"Auto-settlement for completed food order #{order_id}",
                     )
                 )
@@ -154,6 +200,7 @@ class OrderCompletedPaymentHandler(BasePaymentEventHandler):
                         reference_type=ReferenceType.FOOD_ORDER.value,
                         payment_method=PaymentMethod.CASH.value,
                         amount=amount,
+                        hold_funds=False,
                         description=f"Fallback cash settlement for completed food order #{order_id}",
                     )
                 )

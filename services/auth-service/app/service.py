@@ -105,6 +105,11 @@ class AuthApplicationService(BaseApplicationService[UserAccountRepository]):
 
     async def register(self, payload: RegisterRequest) -> AuthTokenResponse:
         """Register a new user account, hash password, persist, and issue JWT."""
+        requested_role = (payload.role or "").strip().lower()
+        if requested_role == UserRole.ADMIN.value:
+            raise ForbiddenAccessException(
+                "Public registration cannot create administrator accounts."
+            )
         saved_user = await self._create_user_account(payload)
 
         token = self._auth_verifier.create_signed_token(

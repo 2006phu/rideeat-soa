@@ -35,6 +35,30 @@ logger = logging.getLogger(__name__)
 ORDER_AUTO_CANCEL_MINUTES = 5
 
 
+async def _call_food_payment_internal(
+    payment_client: Optional[InterServiceHttpClient],
+    path: str,
+    json_body: Dict[str, Any],
+    user_id: str,
+) -> Optional[Dict[str, Any]]:
+    """Invoke payment-service internal Saga endpoint with authenticated service key."""
+    if payment_client is None:
+        return None
+    internal_secret = os.getenv("INTERNAL_SERVICE_SECRET", "rideeat-internal-service-secret-2026")
+    resp = await payment_client.request(
+        method="POST",
+        path=path,
+        json_body=json_body,
+        headers={
+            "X-Internal-Service-Key": internal_secret,
+            "X-User-ID": user_id,
+            "X-User-Role": "admin",
+        },
+        raise_on_error=False,
+    )
+    return resp if isinstance(resp, dict) else None
+
+
 async def _trigger_food_payment_rollback(
     payment_client: Optional[InterServiceHttpClient],
     order: FoodOrder,
@@ -47,12 +71,8 @@ async def _trigger_food_payment_rollback(
         "wallet_balance": None,
         "refund_transaction_id": None,
     }
-    if payment_client is None:
-        return fallback
-
-    internal_secret = os.getenv("INTERNAL_SERVICE_SECRET", "rideeat-internal-service-secret-2026")
-    resp = await payment_client.request(
-        method="POST",
+    resp = await _call_food_payment_internal(
+        payment_client=payment_client,
         path="/api/payments/rollback",
         json_body={
             "reference_id": order.id,
@@ -60,20 +80,53 @@ async def _trigger_food_payment_rollback(
             "user_id": order.customer_id,
             "reason": f"Hoàn tiền hủy đơn #{order.id[:8].upper()}: {reason}",
         },
-        headers={
-            "X-Internal-Service-Key": internal_secret,
-            "X-User-ID": order.customer_id,
-            "X-User-Role": "admin",
-        },
-        raise_on_error=False,
+        user_id=order.customer_id,
     )
-    if not resp or not isinstance(resp, dict):
+    if not resp:
         return fallback
     return {
         "refund_status": str(resp.get("status") or "pending_async"),
         "refunded_amount": float(resp.get("refunded_amount") or 0.0),
         "wallet_balance": resp.get("wallet_balance"),
         "refund_transaction_id": resp.get("refund_transaction_id"),
+    }
+
+
+async def _trigger_food_payment_release(
+    payment_client: Optional[InterServiceHttpClient],
+    order: FoodOrder,
+    restaurant_owner_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Release held escrow funds and split payouts (90% subtotal merchant, 90% delivery driver, 10% platform)."""
+    fallback = {
+        "payout_status": "pending_async",
+        "merchant_payout": 0.0,
+        "driver_payout": 0.0,
+        "platform_fee": 0.0,
+    }
+    resp = await _call_food_payment_internal(
+        payment_client=payment_client,
+        path="/api/payments/release",
+        json_body={
+            "reference_id": order.id,
+            "reference_type": "food_order",
+            "driver_id": order.driver_id,
+            "restaurant_id": order.restaurant_id,
+            "restaurant_name": order.restaurant_name,
+            "restaurant_owner_id": restaurant_owner_id,
+            "subtotal": order.subtotal,
+            "delivery_fee": order.delivery_fee,
+            "total_amount": order.total_amount,
+        },
+        user_id=order.customer_id,
+    )
+    if not resp:
+        return fallback
+    return {
+        "payout_status": str(resp.get("status") or "pending_async"),
+        "merchant_payout": float(resp.get("merchant_amount") or 0.0),
+        "driver_payout": float(resp.get("driver_amount") or 0.0),
+        "platform_fee": float(resp.get("platform_fee") or 0.0),
     }
 
 
@@ -111,6 +164,7 @@ async def expire_stale_food_orders(
             "order_id": saved.id,
             "customer_id": saved.customer_id,
             "restaurant_id": saved.restaurant_id,
+            "restaurant_name": saved.restaurant_name,
             "reason": saved.cancel_reason,
             "status": saved.status,
             "total_amount": saved.total_amount,
@@ -194,6 +248,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         ai_recommender: FoodAIRecommender,
         auto_dispatcher: Optional[DriverAutoDispatcher] = None,
         payment_client: Optional[InterServiceHttpClient] = None,
+        delivery_pricing_repo: Optional[Any] = None,
     ) -> None:
         super().__init__(repository=order_repository, event_publisher=event_publisher)
         self._restaurant_repo = restaurant_repository
@@ -205,12 +260,33 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         self._ai_recommender = ai_recommender
         self._auto_dispatcher = auto_dispatcher
         self._payment_client = payment_client
+        self._delivery_pricing_repo = delivery_pricing_repo
 
     @staticmethod
     def _menu_cache_key(restaurant_id: str) -> str:
         return f"food:menu:{restaurant_id}"
 
+    async def _compute_delivery_fee(self, distance_km: float, subtotal: float) -> float:
+        """Calculate food delivery fee using DB-persisted configuration (with VN default fallback)."""
+        if self._delivery_pricing_repo is not None and hasattr(
+            self._delivery_pricing_repo, "get_or_seed_default"
+        ):
+            try:
+                cfg = await self._delivery_pricing_repo.get_or_seed_default()
+                return cfg.calculate_delivery_fee(distance_km=distance_km, subtotal=subtotal)
+            except Exception as exc:
+                logger.warning("Failed reading DB delivery pricing, using VN default: %s", exc)
+        extra_km = max(0.0, float(distance_km) - 2.0)
+        raw = 15000.0 + (extra_km * 4500.0)
+        return round(min(60000.0, max(15000.0, raw)), 0)
+
     # --- Restaurant & Redis-Cached Menu Operations ---
+
+    async def list_owned_restaurant_ids(self, owner_id: str) -> List[str]:
+        """Return restaurant IDs owned by the given merchant user."""
+        if not self._restaurant_repo or not owner_id:
+            return []
+        return await self._restaurant_repo.list_ids_by_owner(owner_id)
 
     async def list_restaurants(
         self,
@@ -479,6 +555,8 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
 
         restaurant = await self._restaurant_repo.get_by_id(restaurant_id) if restaurant_id else None
         if restaurant is None:
+            if restaurant_id:
+                raise EntityNotFoundException("Restaurant", str(restaurant_id))
             all_rests = await self._restaurant_repo.list_restaurants()
             restaurant = all_rests[0] if all_rests else None
         if restaurant is None:
@@ -493,7 +571,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
             req.delivery_lat,
             req.delivery_lng,
         )
-        delivery_fee = round(max(15000.0, 12000.0 + (dist_km * 4000.0)), 0)
+        delivery_fee = await self._compute_delivery_fee(distance_km=dist_km, subtotal=subtotal)
         discount_amount = await self._resolve_promo_discount(
             req.promo_code,
             subtotal=subtotal,
@@ -506,6 +584,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         order = FoodOrder(
             customer_id=customer_id,
             restaurant_id=restaurant.id,
+            restaurant_name=restaurant.name,
             items_json=json.dumps(order_items, ensure_ascii=False),
             subtotal=subtotal,
             delivery_fee=delivery_fee,
@@ -674,7 +753,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
             if owned_ids:
                 return await self._repository.list_by_restaurants(owned_ids, skip=skip, limit=limit)
             return []
-        if restaurant_id:
+        if restaurant_id and role == "admin":
             return await self._repository.list_by_restaurant(restaurant_id, skip=skip, limit=limit)
         if role == "driver":
             return await self._repository.list_by_driver(user_id, skip=skip, limit=limit)
@@ -725,14 +804,14 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
 
         return build_partner_earnings_stats(
             records,
-            earning_getter=lambda o: float(getattr(o, "subtotal", 0.0) or 0.0),
+            earning_getter=lambda o: round(float(getattr(o, "subtotal", 0.0) or 0.0) * 0.90, 0),
             gross_getter=lambda o: float(getattr(o, "total_amount", 0.0) or 0.0),
             completed_status=FoodOrderStatus.COMPLETED.value,
             cancelled_status=FoodOrderStatus.CANCELLED.value,
         )
 
     async def get_driver_stats(self, driver_id: str) -> Dict[str, Any]:
-        """Return real UTC+7 today & all-time food delivery earnings (delivery_fee) and counts for a driver."""
+        """Return real UTC+7 today & all-time food delivery earnings (90% of delivery_fee) and counts for a driver."""
         records = (
             await self._repository.list_all_by_driver(driver_id)
             if hasattr(self._repository, "list_all_by_driver")
@@ -740,7 +819,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         )
         return build_partner_earnings_stats(
             records,
-            earning_getter=lambda o: float(getattr(o, "delivery_fee", 0.0) or 0.0),
+            earning_getter=lambda o: round(float(getattr(o, "delivery_fee", 0.0) or 0.0) * 0.90, 0),
             gross_getter=lambda o: float(getattr(o, "total_amount", 0.0) or 0.0),
             completed_status=FoodOrderStatus.COMPLETED.value,
             cancelled_status=FoodOrderStatus.CANCELLED.value,
@@ -841,21 +920,44 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         return saved
 
     async def complete_order(self, order_id: str) -> FoodOrder:
-        """Mark food delivery as completed and emit 'order.completed'."""
+        """Mark food delivery as completed, release held escrow payout (90/90/10), and emit 'order.completed'."""
         order = await self._repository.get_by_id_or_raise(order_id)
         prev_status = order.status
         order.complete_delivery()
         saved = await self._repository.save(order)
         record_order_state_transition("food", prev_status, saved.status)
 
+        restaurant_owner_id: Optional[str] = None
+        if self._restaurant_repo is not None:
+            rest = await self._restaurant_repo.get_by_id(saved.restaurant_id)
+            if rest is not None:
+                restaurant_owner_id = rest.owner_id
+                if not saved.restaurant_name:
+                    saved.restaurant_name = rest.name
+
+        payout_info = await _trigger_food_payment_release(
+            self._payment_client,
+            saved,
+            restaurant_owner_id=restaurant_owner_id,
+        )
+        saved.payout_status = payout_info["payout_status"]
+        saved.merchant_payout = payout_info["merchant_payout"]
+        saved.driver_payout = payout_info["driver_payout"]
+        saved.platform_fee = payout_info["platform_fee"]
+
         event_payload = {
             "order_id": saved.id,
             "customer_id": saved.customer_id,
             "restaurant_id": saved.restaurant_id,
+            "restaurant_name": saved.restaurant_name,
+            "restaurant_owner_id": restaurant_owner_id,
             "driver_id": saved.driver_id,
+            "subtotal": saved.subtotal,
+            "delivery_fee": saved.delivery_fee,
             "total_amount": saved.total_amount,
             "payment_method": saved.payment_method,
             "status": saved.status,
+            **payout_info,
         }
         await self.publish_domain_event(
             topic="order.completed",
@@ -936,6 +1038,7 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
             "order_id": saved.id,
             "customer_id": saved.customer_id,
             "restaurant_id": saved.restaurant_id,
+            "restaurant_name": saved.restaurant_name,
             "reason": saved.cancel_reason,
             "status": saved.status,
             "total_amount": saved.total_amount,

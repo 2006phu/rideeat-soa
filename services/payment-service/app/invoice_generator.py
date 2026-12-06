@@ -1,6 +1,7 @@
 """OOP Invoice & Receipt Generator for settled Payment Transactions."""
 
 from datetime import datetime, timezone
+from html import escape
 from typing import Any, Dict
 
 from app.models import PaymentTransaction
@@ -54,11 +55,18 @@ class InvoiceGenerator:
             if tx.created_at
             else datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
         )
+        safe_company = escape(str(self._company_name), quote=True)
+        safe_invoice_number = escape(str(invoice_number), quote=True)
+        safe_created = escape(str(created_str), quote=True)
+        safe_user = escape(str(tx.user_id), quote=True)
+        safe_ref = f"{escape(str(tx.reference_type).upper(), quote=True)} #{escape(str(tx.reference_id), quote=True)}"
+        safe_method = escape(str(tx.payment_method).upper(), quote=True)
+        safe_status = escape(str(tx.status).upper(), quote=True)
         return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>Invoice {invoice_number}</title>
+<title>Invoice {safe_invoice_number}</title>
 <style>
   body {{ font-family: 'Segoe UI', Arial, sans-serif; color: #1e293b; padding: 24px; }}
   .invoice-box {{ max-width: 640px; margin: auto; border: 1px solid #cbd5e1; border-radius: 8px; padding: 24px; }}
@@ -73,19 +81,19 @@ class InvoiceGenerator:
   <div class="invoice-box">
     <div class="header">
       <div>
-        <div class="title">{self._company_name}</div>
+        <div class="title">{safe_company}</div>
         <div>Official Electronic Tax Invoice</div>
       </div>
       <div>
-        <strong>{invoice_number}</strong><br/>
-        <small>{created_str}</small>
+        <strong>{safe_invoice_number}</strong><br/>
+        <small>{safe_created}</small>
       </div>
     </div>
     <table>
-      <tr><th>Customer ID</th><td>{tx.user_id}</td></tr>
-      <tr><th>Reference</th><td>{tx.reference_type.upper()} #{tx.reference_id}</td></tr>
-      <tr><th>Payment Method</th><td>{tx.payment_method.upper()}</td></tr>
-      <tr><th>Status</th><td>{tx.status.upper()}</td></tr>
+      <tr><th>Customer ID</th><td>{safe_user}</td></tr>
+      <tr><th>Reference</th><td>{safe_ref}</td></tr>
+      <tr><th>Payment Method</th><td>{safe_method}</td></tr>
+      <tr><th>Status</th><td>{safe_status}</td></tr>
       <tr><th>Subtotal (Excl. VAT)</th><td>{subtotal:,.0f} VND</td></tr>
       <tr><th>VAT (8%)</th><td>{vat_amount:,.0f} VND</td></tr>
       <tr class="total-row"><td>Total Paid</td><td>{tx.amount:,.0f} VND</td></tr>

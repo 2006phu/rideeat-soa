@@ -20,7 +20,8 @@ from sqlalchemy import text
 
 from app.ai_recommender import FoodAIRecommender
 from app.cart_manager import RedisCartManager
-from app.models import FoodOrder, MenuItem, Restaurant  # noqa: F401 - register ORM models
+from app.models import FoodDeliveryPricingConfig, FoodOrder, MenuItem, Restaurant  # noqa: F401 - register ORM models
+from app.repositories import FoodDeliveryPricingRepository
 from app.routes import router as food_router
 from app.service import (
     ORDER_AUTO_CANCEL_MINUTES,
@@ -58,15 +59,18 @@ async def lifespan(app: FastAPI):
         for col_sql in (
             "ALTER TABLE food_orders ADD COLUMN IF NOT EXISTS assignment_score DOUBLE PRECISION",
             "ALTER TABLE food_orders ADD COLUMN IF NOT EXISTS assignment_reason VARCHAR(255)",
+            "ALTER TABLE food_orders ADD COLUMN IF NOT EXISTS restaurant_name VARCHAR(180)",
+            "UPDATE food_orders SET restaurant_name = (SELECT name FROM restaurants WHERE restaurants.id = food_orders.restaurant_id) WHERE restaurant_name IS NULL OR restaurant_name = ''",
         ):
             try:
                 await conn.execute(text(col_sql))
             except Exception:
                 pass
 
-    # Seed realistic Vietnamese restaurants and dishes on startup
+    # Seed realistic Vietnamese restaurants, dishes, and default delivery pricing on startup
     async for session in db_manager.get_session():
         await seed_initial_vietnamese_restaurants(session)
+        await FoodDeliveryPricingRepository(session=session).get_or_seed_default()
         break
 
     redis_manager = RedisManager(redis_url=settings.REDIS_URL)

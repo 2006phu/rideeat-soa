@@ -142,7 +142,9 @@ class FoodOrderResponse(BaseModel):
     id: str
     customer_id: str
     restaurant_id: str
+    restaurant_name: Optional[str] = None
     driver_id: Optional[str] = None
+    pickup_pin: Optional[str] = None
     items: List[Dict[str, Any]]
     subtotal: float
     delivery_fee: float
@@ -161,5 +163,43 @@ class FoodOrderResponse(BaseModel):
     refunded_amount: float = 0.0
     wallet_balance: Optional[float] = None
     refund_transaction_id: Optional[str] = None
+    payout_status: Optional[str] = None
+    merchant_payout: float = 0.0
+    driver_payout: float = 0.0
+    platform_fee: float = 0.0
     created_at: datetime
     updated_at: datetime
+
+
+class FoodDeliveryPricingResponse(BaseModel):
+    """Serialized food delivery pricing config with Vietnam market bounds."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    config_key: str = "default"
+    display_name: str
+    base_delivery_fee: float
+    base_distance_km: float
+    per_km_rate: float
+    min_delivery_fee: float
+    max_delivery_fee: float
+    small_order_threshold: float
+    small_order_fee: float
+    peak_weather_surcharge: float
+    bounds: Optional[Dict[str, Any]] = None
+    market_reference: Optional[str] = None
+    updated_by: Optional[str] = None
+    updated_at: Optional[datetime] = None
+
+
+class UpdateFoodDeliveryPricingRequest(BaseModel):
+    """Admin request payload to update food delivery fee configuration."""
+
+    base_delivery_fee: Optional[float] = Field(default=None, ge=0, le=500_000)
+    base_distance_km: Optional[float] = Field(default=None, ge=0, le=20)
+    per_km_rate: Optional[float] = Field(default=None, ge=0, le=100_000)
+    min_delivery_fee: Optional[float] = Field(default=None, ge=0, le=500_000)
+    max_delivery_fee: Optional[float] = Field(default=None, ge=0, le=500_000)
+    small_order_threshold: Optional[float] = Field(default=None, ge=0, le=1_000_000)
+    small_order_fee: Optional[float] = Field(default=None, ge=0, le=100_000)
+    peak_weather_surcharge: Optional[float] = Field(default=None, ge=0, le=100_000)

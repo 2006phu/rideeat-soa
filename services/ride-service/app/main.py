@@ -16,7 +16,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from sqlalchemy import text
 from app.ai_assistant import RideAIAssistant
-from app.models import Ride, RideMessage  # noqa: F401 - register ORM metadata
+from app.models import Ride, RideMessage, VehiclePricingConfig  # noqa: F401 - register ORM metadata
+from app.pricing_strategy import RidePricingFactory
+from app.repositories import VehiclePricingRepository
 from app.routes import router as ride_router
 from app.weather_service import WeatherAdvisoryService
 from app.websocket_manager import RideTrackingWebSocketManager
@@ -55,6 +57,9 @@ async def lifespan(app: FastAPI):
             "ALTER TABLE rides ADD COLUMN IF NOT EXISTS handover_reason VARCHAR(255)",
             "ALTER TABLE rides ADD COLUMN IF NOT EXISTS assignment_score DOUBLE PRECISION",
             "ALTER TABLE rides ADD COLUMN IF NOT EXISTS assignment_reason VARCHAR(255)",
+            "ALTER TABLE vehicle_pricing_configs ADD COLUMN IF NOT EXISTS min_fare DOUBLE PRECISION NOT NULL DEFAULT 12000.0",
+            "ALTER TABLE vehicle_pricing_configs ADD COLUMN IF NOT EXISTS max_surge_multiplier DOUBLE PRECISION NOT NULL DEFAULT 2.5",
+            "UPDATE vehicle_pricing_configs SET min_fare = GREATEST(min_fare, base_fare) WHERE min_fare < base_fare",
         ):
             try:
                 await conn.execute(text(col_sql))
@@ -93,13 +98,29 @@ async def lifespan(app: FastAPI):
     redis_manager = RedisManager(settings.REDIS_URL)
     await redis_manager.connect()
     try:
-        from app.pricing_strategy import RidePricingFactory
-
-        saved_pricing = await redis_manager.get_json("ride:pricing:config")
-        if saved_pricing:
-            RidePricingFactory.load_overrides(saved_pricing)
+        async for session in db_manager.get_session():
+            pricing_repo = VehiclePricingRepository(session=session)
+            rows = await pricing_repo.seed_defaults()
+            overrides = {
+                r.vehicle_type: {
+                    "base_fare": r.base_fare,
+                    "per_km_rate": r.per_km_rate,
+                    "per_minute_rate": r.per_minute_rate,
+                    "min_fare": getattr(r, "min_fare", r.base_fare),
+                    "max_surge_multiplier": getattr(r, "max_surge_multiplier", 2.5),
+                }
+                for r in rows
+            }
+            RidePricingFactory.load_overrides(overrides)
+            await redis_manager.set_json("ride:pricing:config", overrides, ttl_seconds=0)
+            break
     except Exception:
-        pass
+        try:
+            saved_pricing = await redis_manager.get_json("ride:pricing:config")
+            if saved_pricing:
+                RidePricingFactory.load_overrides(saved_pricing)
+        except Exception:
+            pass
     weather_service = WeatherAdvisoryService(
         api_key=settings.WEATHER_API_KEY,
         cache_provider=redis_manager,

@@ -25,6 +25,31 @@ from services.common.exceptions import (
 from services.common.security.firebase_auth import CurrentUser, FirebaseAuthVerifier, RequireRole
 
 
+class _SyncSessionAsyncAdapter:
+    """Adapter wrapping a synchronous SQLAlchemy Session for repository async unit tests."""
+
+    def __init__(self, sync_session) -> None:
+        self._s = sync_session
+
+    def add(self, obj) -> None:
+        self._s.add(obj)
+
+    async def execute(self, stmt, *args, **kwargs):
+        return self._s.execute(stmt, *args, **kwargs)
+
+    async def commit(self) -> None:
+        self._s.commit()
+
+    async def rollback(self) -> None:
+        self._s.rollback()
+
+    async def flush(self) -> None:
+        self._s.flush()
+
+    async def refresh(self, obj) -> None:
+        self._s.refresh(obj)
+
+
 def _load_service(service_name: str, module_names: List[str], table_names: List[str]):
     """Load multiple modules from one service cleanly without SQLAlchemy MetaData table collisions."""
     service_dir = os.path.join(ROOT_DIR, "services", service_name)
@@ -247,6 +272,16 @@ class TestAdminManagement(unittest.IsolatedAsyncioTestCase):
                 )
             )
 
+        with self.assertRaises(ForbiddenAccessException):
+            await service.register(
+                auth_schemas.RegisterRequest(
+                    email="attacker-admin@rideeat.vn",
+                    full_name="Fake Admin",
+                    password="Password123!",
+                    role="admin",
+                )
+            )
+
     async def test_admin_rbac_enforced_on_endpoints(self) -> None:
         guard = RequireRole(UserRole.ADMIN)
         customer = CurrentUser(uid="cust-1", email="c@rideeat.vn", role=UserRole.CUSTOMER)
@@ -257,11 +292,25 @@ class TestAdminManagement(unittest.IsolatedAsyncioTestCase):
         customer_token = verifier.create_signed_token("cust-1", "c@rideeat.vn", "customer", "Cust")
         headers = {"Authorization": f"Bearer {customer_token}"}
 
-        (ride_routes,) = _load_service("ride-service", ["routes"], ["rides", "ride_messages"])
+        (ride_routes,) = _load_service(
+            "ride-service",
+            ["routes"],
+            ["rides", "ride_messages", "vehicle_pricing_configs"],
+        )
         ride_app = FastAPI()
         register_exception_handlers(ride_app)
         ride_app.include_router(ride_routes.router)
-        self.assertEqual(TestClient(ride_app).get("/api/rides/admin/stats", headers=headers).status_code, 403)
+        ride_app.dependency_overrides[ride_routes.get_db_session] = lambda: None
+        ride_client = TestClient(ride_app)
+        self.assertEqual(ride_client.get("/api/rides/admin/stats", headers=headers).status_code, 403)
+        self.assertEqual(
+            ride_client.put(
+                "/api/rides/pricing/motorbike",
+                json={"base_fare": 20000.0, "per_km_rate": 5000.0, "per_minute_rate": 400.0},
+                headers=headers,
+            ).status_code,
+            403,
+        )
 
         (promo_routes,) = _load_service("promo-service", ["routes"], ["vouchers", "loyalty_accounts"])
         promo_app = FastAPI()
@@ -305,7 +354,7 @@ class TestAdminManagement(unittest.IsolatedAsyncioTestCase):
         (food_routes,) = _load_service(
             "food-service",
             ["routes"],
-            ["restaurants", "menu_items", "food_orders"],
+            ["restaurants", "menu_items", "food_orders", "food_delivery_pricing_configs"],
         )
         food_app = FastAPI()
         register_exception_handlers(food_app)
@@ -333,7 +382,7 @@ class TestAdminManagement(unittest.IsolatedAsyncioTestCase):
         (_, food_svc_mod) = _load_service(
             "food-service",
             ["models", "service"],
-            ["restaurants", "menu_items", "food_orders"],
+            ["restaurants", "menu_items", "food_orders", "food_delivery_pricing_configs"],
         )
         now_utc = datetime.now(timezone.utc)
 
@@ -369,7 +418,7 @@ class TestAdminManagement(unittest.IsolatedAsyncioTestCase):
         (_, food_svc_mod) = _load_service(
             "food-service",
             ["models", "service"],
-            ["restaurants", "menu_items", "food_orders"],
+            ["restaurants", "menu_items", "food_orders", "food_delivery_pricing_configs"],
         )
         now_utc = datetime.now(timezone.utc)
         yesterday_utc = now_utc - timedelta(days=2)
@@ -407,23 +456,23 @@ class TestAdminManagement(unittest.IsolatedAsyncioTestCase):
             auto_dispatcher=None,
         )
         m_stats = await food_service.get_merchant_stats("demo-restaurant-001", "restaurant")
-        self.assertEqual(m_stats["today"]["revenue_vnd"], 65000.0)
+        self.assertEqual(m_stats["today"]["revenue_vnd"], 58500.0)
         self.assertEqual(m_stats["today"]["gross_total_vnd"], 80000.0)
         self.assertEqual(m_stats["today"]["completed_count"], 1)
-        self.assertEqual(m_stats["all_time"]["revenue_vnd"], 105000.0)
+        self.assertEqual(m_stats["all_time"]["revenue_vnd"], 94500.0)
         self.assertEqual(m_stats["all_time"]["completed_count"], 2)
         self.assertEqual(m_stats["all_time"]["completion_rate_pct"], 66.7)
 
         d_food_stats = await food_service.get_driver_stats("demo-driver-001")
-        self.assertEqual(d_food_stats["today"]["income_vnd"], 18000.0)
+        self.assertEqual(d_food_stats["today"]["income_vnd"], 16200.0)
         self.assertEqual(d_food_stats["today"]["completed_count"], 1)
-        self.assertEqual(d_food_stats["all_time"]["income_vnd"], 38000.0)
+        self.assertEqual(d_food_stats["all_time"]["income_vnd"], 34200.0)
         self.assertEqual(d_food_stats["all_time"]["completed_count"], 2)
 
         (_, ride_svc_mod) = _load_service(
             "ride-service",
             ["models", "service"],
-            ["rides", "ride_messages"],
+            ["rides", "ride_messages", "vehicle_pricing_configs"],
         )
 
         class _StubRideRepo:
@@ -447,6 +496,349 @@ class TestAdminManagement(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(d_ride_stats["today"]["completed_count"], 1)
         self.assertEqual(d_ride_stats["all_time"]["income_vnd"], 120000.0)
         self.assertEqual(d_ride_stats["all_time"]["completed_count"], 2)
+
+    async def test_food_multi_tenant_isolation_and_restaurant_name(self) -> None:
+        """Abuse Case: Restaurant B cannot view, confirm, prepare, or cancel Restaurant A's orders."""
+        food_models, food_schemas, food_routes = _load_service(
+            "food-service",
+            ["models", "schemas", "routes"],
+            ["restaurants", "menu_items", "food_orders", "food_delivery_pricing_configs"],
+        )
+
+        order_a = food_models.FoodOrder(
+            id="ord-rest-a-01",
+            customer_id="cust-01",
+            restaurant_id="rest-pho-thin-01",
+            restaurant_name="Phở Thìn & Bún Bò Huế Gia Truyền",
+            items_json="[]",
+            subtotal=65000.0,
+            delivery_fee=15000.0,
+            discount_amount=0.0,
+            total_amount=80000.0,
+            delivery_address="Quận 1",
+            delivery_lat=10.77,
+            delivery_lng=106.69,
+            status="pending",
+            payment_method="wallet",
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+
+        class _StubRestRepo:
+            async def list_ids_by_owner(self, owner_id: str) -> List[str]:
+                if owner_id == "demo-restaurant-001":
+                    return ["rest-pho-thin-01"]
+                if owner_id == "demo-restaurant-002":
+                    return ["rest-com-tam-02"]
+                return []
+
+        class _StubFoodService:
+            def __init__(self) -> None:
+                self._restaurant_repo = _StubRestRepo()
+
+            async def get_order(self, order_id: str, retry_auto_dispatch: bool = False):
+                return order_a
+
+            async def list_orders_for_user(self, user_id: str, role: str, restaurant_id=None, skip=0, limit=50):
+                if role == "restaurant" and restaurant_id == "rest-pho-thin-01":
+                    return []
+                return [order_a]
+
+        app = FastAPI()
+        register_exception_handlers(app)
+        app.include_router(food_routes.router)
+        app.dependency_overrides[food_routes.get_food_service] = lambda: _StubFoodService()
+        verifier = FirebaseAuthVerifier()
+        token_a = verifier.create_signed_token(uid="demo-restaurant-001", email="rest1@rideeat.vn", role="restaurant")
+        token_b = verifier.create_signed_token(uid="demo-restaurant-002", email="rest2@rideeat.vn", role="restaurant")
+        client = TestClient(app)
+
+        # Restaurant A can read its own order and gets both restaurant_id & restaurant_name
+        res_a = client.get(f"/api/food/orders/{order_a.id}", headers={"Authorization": f"Bearer {token_a}"})
+        self.assertEqual(res_a.status_code, 200)
+        body_a = res_a.json()
+        self.assertEqual(body_a["restaurant_id"], "rest-pho-thin-01")
+        self.assertEqual(body_a["restaurant_name"], "Phở Thìn & Bún Bò Huế Gia Truyền")
+
+        # Restaurant B is blocked (403) across GET, list?restaurant_id, confirm, prepare, and cancel
+        headers_b = {"Authorization": f"Bearer {token_b}"}
+        self.assertEqual(client.get(f"/api/food/orders/{order_a.id}", headers=headers_b).status_code, 403)
+        self.assertEqual(client.get("/api/food/orders?restaurant_id=rest-pho-thin-01", headers=headers_b).status_code, 403)
+        self.assertEqual(client.post(f"/api/food/orders/{order_a.id}/confirm", headers=headers_b).status_code, 403)
+        self.assertEqual(client.post(f"/api/food/orders/{order_a.id}/prepare", headers=headers_b).status_code, 403)
+        self.assertEqual(client.post(f"/api/food/orders/{order_a.id}/cancel", json={"reason": "Hack"}, headers=headers_b).status_code, 403)
+
+    async def test_db_vehicle_pricing_persistence(self) -> None:
+        """Verifies VehiclePricingRepository persists base fares in DB and RidePricingFactory uses them."""
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+
+        ride_models, ride_pricing, ride_repos = _load_service(
+            "ride-service",
+            ["models", "pricing_strategy", "repositories"],
+            ["rides", "ride_messages", "vehicle_pricing_configs"],
+        )
+        orig_overrides = dict(ride_pricing.RidePricingFactory._OVERRIDES)
+        engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+        ride_models.VehiclePricingConfig.__table__.create(engine)
+
+        class _AsyncSessionAdapter:
+            def __init__(self, sync_session: Session) -> None:
+                self._s = sync_session
+
+            def add(self, obj) -> None:
+                self._s.add(obj)
+
+            async def execute(self, stmt, *args, **kwargs):
+                return self._s.execute(stmt, *args, **kwargs)
+
+            async def commit(self) -> None:
+                self._s.commit()
+
+            async def flush(self) -> None:
+                self._s.flush()
+
+            async def refresh(self, obj) -> None:
+                self._s.refresh(obj)
+
+        sync_session = Session(engine)
+        try:
+            repo = ride_repos.VehiclePricingRepository(_AsyncSessionAdapter(sync_session))
+            seeded = await repo.seed_defaults()
+            self.assertEqual([r.vehicle_type for r in seeded], ["motorbike", "car_4", "car_7", "luxury"])
+
+            updated = await repo.upsert_pricing(
+                vehicle_type="motorbike",
+                base_fare=18000.0,
+                per_km_rate=5000.0,
+                per_minute_rate=400.0,
+                updated_by="demo-admin-001",
+            )
+            self.assertEqual(updated.base_fare, 18000.0)
+            self.assertEqual(updated.updated_by, "demo-admin-001")
+
+            reloaded = await repo.get_by_vehicle_type("motorbike")
+            self.assertIsNotNone(reloaded)
+            ride_pricing.RidePricingFactory.load_overrides(
+                {
+                    "motorbike": {
+                        "base_fare": reloaded.base_fare,
+                        "per_km_rate": reloaded.per_km_rate,
+                        "per_minute_rate": reloaded.per_minute_rate,
+                    }
+                }
+            )
+            strat = ride_pricing.RidePricingFactory.create_strategy("motorbike", surge_multiplier=1.0)
+            # 18,000 + 2*5,000 + 5*400 = 30,000 VND
+            self.assertEqual(strat.calculate_fare(2.0, 5.0), 30000.0)
+        finally:
+            sync_session.close()
+            ride_pricing.RidePricingFactory._OVERRIDES = orig_overrides
+            engine.dispose()
+
+    async def test_vehicle_pricing_bounds_validation_and_reset(self) -> None:
+        """Verifies VN market Min-Max bounds block excessive vehicle base rates and support reset."""
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+        from sqlalchemy.pool import StaticPool
+
+        ride_models, ride_pricing, ride_repos, ride_routes = _load_service(
+            "ride-service",
+            ["models", "pricing_strategy", "repositories", "routes"],
+            ["rides", "ride_messages", "vehicle_pricing_configs"],
+        )
+        orig_overrides = dict(ride_pricing.RidePricingFactory._OVERRIDES)
+        engine = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        ride_models.VehiclePricingConfig.__table__.create(engine)
+        sync_session = Session(engine)
+        try:
+            # 1. Domain validation rejects predatory or below-floor pricing
+            with self.assertRaises(BusinessRuleViolationException):
+                ride_pricing.RidePricingFactory.validate_pricing_bounds(
+                    "motorbike", base_fare=999999.0, per_km_rate=4500.0, per_minute_rate=300.0
+                )
+            with self.assertRaises(BusinessRuleViolationException):
+                ride_pricing.RidePricingFactory.validate_pricing_bounds(
+                    "motorbike", base_fare=12000.0, per_km_rate=500.0, per_minute_rate=300.0
+                )
+            with self.assertRaises(BusinessRuleViolationException):
+                ride_pricing.RidePricingFactory.validate_pricing_bounds(
+                    "car_4", base_fare=25000.0, per_km_rate=11000.0, per_minute_rate=500.0, max_surge_multiplier=4.5
+                )
+
+            # 2. HTTP route returns 422 on out-of-bounds update even when authenticated as Admin
+            app = FastAPI()
+            register_exception_handlers(app)
+            app.include_router(ride_routes.router)
+            app.dependency_overrides[ride_routes.get_db_session] = lambda: _SyncSessionAsyncAdapter(sync_session)
+            verifier = FirebaseAuthVerifier()
+            admin_token = verifier.create_signed_token("adm-1", "a@rideeat.vn", "admin")
+            client = TestClient(app)
+
+            get_res = client.get("/api/rides/pricing")
+            self.assertEqual(get_res.status_code, 200)
+            self.assertEqual(len(get_res.json()), 4)
+
+            bad_res = client.put(
+                "/api/rides/pricing/motorbike",
+                json={"base_fare": 500000.0, "per_km_rate": 4500.0, "per_minute_rate": 300.0},
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+            self.assertEqual(bad_res.status_code, 422)
+
+            # 3. Valid update + HTTP POST /api/rides/pricing/reset restores defaults
+            repo = ride_repos.VehiclePricingRepository(_SyncSessionAsyncAdapter(sync_session))
+            await repo.upsert_pricing(
+                vehicle_type="car_4",
+                base_fare=30000.0,
+                per_km_rate=12000.0,
+                per_minute_rate=700.0,
+                min_fare=32000.0,
+                max_surge_multiplier=2.2,
+                updated_by="adm-1",
+            )
+            reset_res = client.post(
+                "/api/rides/pricing/reset",
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+            self.assertEqual(reset_res.status_code, 200)
+            car4 = next(r for r in reset_res.json() if r["vehicle_type"] == "car_4")
+            self.assertEqual(car4["base_fare"], 25000.0)
+            self.assertEqual(car4["max_surge_multiplier"], 2.5)
+        finally:
+            sync_session.close()
+            ride_pricing.RidePricingFactory._OVERRIDES = orig_overrides
+            engine.dispose()
+
+    async def test_food_delivery_pricing_db_bounds_and_numeric_pin(self) -> None:
+        """Verifies DB food delivery pricing, VN market Min-Max bounds, Admin RBAC, and digits-only pickup PIN."""
+        import re
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+
+        food_models, food_repos, food_schemas, food_routes = _load_service(
+            "food-service",
+            ["models", "repositories", "schemas", "routes"],
+            ["restaurants", "menu_items", "food_orders", "food_delivery_pricing_configs"],
+        )
+
+        # 1. Numeric-only 4-digit pickup PIN invariant across arbitrary UUIDs & schema serialization
+        for oid in ("fbba6336-ada9-4db6-ac79-b53f9b891b77", "ord-123", ""):
+            pin = food_models.derive_numeric_pickup_pin(oid)
+            self.assertRegex(pin, r"^\d{4}$")
+        self.assertEqual(
+            food_models.derive_numeric_pickup_pin("fbba6336-ada9-4db6-ac79-b53f9b891b77"),
+            food_models.derive_numeric_pickup_pin("fbba6336-ada9-4db6-ac79-b53f9b891b77"),
+        )
+        sample_order = food_models.FoodOrder(
+            id="fbba6336-ada9-4db6-ac79-b53f9b891b77",
+            customer_id="cust-1",
+            restaurant_id="rest-1",
+            restaurant_name="Phở Thìn",
+            items_json="[]",
+            subtotal=50000.0,
+            delivery_fee=15000.0,
+            discount_amount=0.0,
+            total_amount=65000.0,
+            delivery_address="Quận 1",
+            delivery_lat=10.77,
+            delivery_lng=106.7,
+            status="confirmed",
+            payment_method="wallet",
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+        serialized_order = food_schemas.FoodOrderResponse.model_validate(sample_order)
+        self.assertRegex(serialized_order.pickup_pin, r"^\d{4}$")
+        self.assertEqual(
+            serialized_order.pickup_pin,
+            food_models.derive_numeric_pickup_pin("fbba6336-ada9-4db6-ac79-b53f9b891b77"),
+        )
+
+        # 2. DB persistence + Min-Max bounds + fee formula
+        from sqlalchemy.pool import StaticPool
+
+        engine = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        food_models.FoodDeliveryPricingConfig.__table__.create(engine)
+        sync_session = Session(engine)
+        try:
+            repo = food_repos.FoodDeliveryPricingRepository(_SyncSessionAsyncAdapter(sync_session))
+            cfg = await repo.get_or_seed_default()
+            self.assertEqual(cfg.base_delivery_fee, 15000.0)
+            self.assertEqual(cfg.calculate_delivery_fee(distance_km=2.0, subtotal=80000.0), 15000.0)
+
+            with self.assertRaises(BusinessRuleViolationException):
+                await repo.update_config({"base_delivery_fee": 90000.0}, updated_by="adm-1")
+            with self.assertRaises(BusinessRuleViolationException):
+                await repo.update_config(
+                    {"min_delivery_fee": 24000.0, "base_delivery_fee": 15000.0}, updated_by="adm-1"
+                )
+
+            updated = await repo.update_config(
+                {
+                    "base_delivery_fee": 18000.0,
+                    "base_distance_km": 2.0,
+                    "per_km_rate": 5000.0,
+                    "min_delivery_fee": 16000.0,
+                    "max_delivery_fee": 45000.0,
+                    "small_order_threshold": 50000.0,
+                    "small_order_fee": 3000.0,
+                    "peak_weather_surcharge": 2000.0,
+                },
+                updated_by="adm-1",
+            )
+            # 4km small order (35k): 18k + 2*5k + 2k (peak) + 3k (small) = 33,000 VND
+            self.assertEqual(updated.calculate_delivery_fee(distance_km=4.0, subtotal=35000.0), 33000.0)
+            # 20km capped at max_delivery_fee = 45,000 VND
+            self.assertEqual(updated.calculate_delivery_fee(distance_km=20.0, subtotal=120000.0), 45000.0)
+
+            # 3. Admin RBAC on PUT /api/food/pricing/delivery
+            app = FastAPI()
+            register_exception_handlers(app)
+            app.include_router(food_routes.router)
+            app.dependency_overrides[food_routes.get_db_session] = lambda: _SyncSessionAsyncAdapter(sync_session)
+            verifier = FirebaseAuthVerifier()
+            cust_token = verifier.create_signed_token("cust-1", "c@rideeat.vn", "customer")
+            admin_token = verifier.create_signed_token("adm-1", "a@rideeat.vn", "admin")
+            client = TestClient(app)
+
+            get_food_res = client.get("/api/food/pricing/delivery")
+            self.assertEqual(get_food_res.status_code, 200)
+            self.assertEqual(get_food_res.json()["max_delivery_fee"], 45000.0)
+
+            self.assertEqual(
+                client.put(
+                    "/api/food/pricing/delivery",
+                    json={"base_delivery_fee": 16000.0},
+                    headers={"Authorization": f"Bearer {cust_token}"},
+                ).status_code,
+                403,
+            )
+            ok_res = client.put(
+                "/api/food/pricing/delivery",
+                json={"base_delivery_fee": 17000.0},
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+            self.assertEqual(ok_res.status_code, 200)
+            self.assertEqual(ok_res.json()["base_delivery_fee"], 17000.0)
+
+            reset_food_res = client.post(
+                "/api/food/pricing/delivery/reset",
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+            self.assertEqual(reset_food_res.status_code, 200)
+            self.assertEqual(reset_food_res.json()["base_delivery_fee"], 15000.0)
+        finally:
+            sync_session.close()
+            engine.dispose()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RideEat SOA · Sơ đồ Máy Trạng thái (UML 2.5 State Machine — Ride, FoodOrder, Driver KYC)</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Inter', system-ui, sans-serif; background: #ffffff; color: #000000; padding: 16px; display: flex; justify-content: center; }
+    .wrap { width: 100%; max-width: 1740px; overflow-x: auto; }
+    svg { width: 100%; min-width: 1700px; display: block; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <svg viewBox="0 0 1700 1176" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="RideEat State Machine Diagrams">
+    <defs>
+      <marker id="st-arr" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+      <marker id="st-red" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+      <marker id="st-amber" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+      <marker id="st-green" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+    </defs>
+
+    <rect width="1700" height="1176" fill="#ffffff"/>
+    <text x="36" y="34" font-size="20" font-weight="700" fill="#000000">SƠ ĐỒ MÁY TRẠNG THÁI (STATE MACHINE) — RIDEEAT SOA</text>
+    <line x1="36" y1="50" x2="1664" y2="50" stroke="#555555" stroke-width="1.2"/>
+
+    <!-- ==================== 1. RIDE STATE MACHINE ==================== -->
+    <rect x="36" y="84" width="1628" height="386" rx="10" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+    <text x="56" y="110" font-size="14" font-weight="700" fill="#000000">1. RIDE LIFECYCLE STATE MACHINE — RideStatus (services/ride-service/app/models.py)</text>
+
+    <!-- Initial Node -->
+    <circle cx="88" cy="240" r="11" fill="#000000"/>
+    <line x1="99" y1="240" x2="164" y2="240" stroke="#000000" stroke-width="1.6" marker-end="url(#st-arr)"/>
+    <text x="131" y="230" font-size="10.5" font-family="'IBM Plex Mono', monospace" text-anchor="middle">book()</text>
+
+    <!-- searching -->
+    <g transform="translate(166,196)">
+      <rect width="212" height="88" rx="12" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <line x1="0" y1="30" x2="212" y2="30" stroke="#555555"/>
+      <text x="106" y="20" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000000">searching</text>
+      <text x="12" y="49" font-size="10.5" fill="#000000">entry / sinh OTP + share_token</text>
+      <text x="12" y="65" font-size="10.5" fill="#000000">do / AutoDispatcher + Redis Lock</text>
+      <text x="12" y="80" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">emit: ride.created</text>
+    </g>
+
+    <!-- searching -> accepted -->
+    <line x1="378" y1="230" x2="546" y2="230" stroke="#000000" stroke-width="1.6" marker-end="url(#st-arr)"/>
+    <text x="462" y="220" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">accept(driver_id)</text>
+    <text x="462" y="246" font-size="10" fill="#000000" text-anchor="middle">[đúng loại xe · không 403]</text>
+
+    <!-- accepted -> searching (driver reject & reassign) -->
+    <path d="M 548,262 H 484 Q 476,262 476,270 V 284 Q 476,292 468,292 H 386 Q 378,292 378,284 V 274" fill="none" stroke="#000000" stroke-width="1.5" marker-end="url(#st-amber)"/>
+    <text x="462" y="308" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">release_driver_for_reassign()</text>
+    <text x="462" y="321" font-size="9.5" fill="#000000" text-anchor="middle">[tài xế từ chối → giải phóng lock &amp; tìm kế tiếp]</text>
+
+    <!-- accepted (Composite notes: arrived_at & handover_requested) -->
+    <g transform="translate(548,180)">
+      <rect width="336" height="122" rx="12" fill="#ffffff" stroke="#000000" stroke-width="1.7"/>
+      <line x1="0" y1="30" x2="336" y2="30" stroke="#555555"/>
+      <text x="168" y="20" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000000">accepted</text>
+      <text x="12" y="48" font-size="10.5" fill="#000000">• <tspan font-family="'IBM Plex Mono', monospace">mark_arrived()</tspan> [now ≥ scheduled_at] → set arrived_at</text>
+      <text x="12" y="66" font-size="10.5" fill="#000000">• <tspan font-family="'IBM Plex Mono', monospace">request_driver_handover()</tspan> [scheduled_at != NULL]</text>
+      <text x="12" y="84" font-size="10.5" fill="#000000">• <tspan font-family="'IBM Plex Mono', monospace">cancel_driver_handover()</tspan> hoặc tài xế mới accept()</text>
+      <text x="12" y="102" font-size="10.5" fill="#000000">• Live GPS 2 chiều + Chat (<tspan font-family="'IBM Plex Mono', monospace">ride_messages</tspan>)</text>
+      <text x="12" y="116" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">emit: ride.accepted / ride.handover_requested</text>
+    </g>
+
+    <!-- accepted -> in_progress -->
+    <line x1="884" y1="240" x2="1056" y2="240" stroke="#000000" stroke-width="1.6" marker-end="url(#st-arr)"/>
+    <text x="970" y="226" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">start_ride(otp / qr)</text>
+    <text x="970" y="256" font-size="9.5" fill="#000000" text-anchor="middle">[!handover &amp;&amp; now ≥ scheduled_at]</text>
+
+    <!-- in_progress -->
+    <g transform="translate(1058,196)">
+      <rect width="212" height="88" rx="12" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <line x1="0" y1="30" x2="212" y2="30" stroke="#555555"/>
+      <text x="106" y="20" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000000">in_progress</text>
+      <text x="12" y="50" font-size="10.5" fill="#000000">do / GPS streaming (/ws/rides)</text>
+      <text x="12" y="66" font-size="10.5" fill="#000000">guard / không cho phép hủy</text>
+      <text x="12" y="80" font-size="10" fill="#000000">chờ complete_ride()</text>
+    </g>
+
+    <!-- in_progress -> completed -->
+    <line x1="1270" y1="240" x2="1386" y2="240" stroke="#000000" stroke-width="1.7" marker-end="url(#st-green)"/>
+    <text x="1328" y="228" font-size="10.5" font-weight="700" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">complete_ride()</text>
+
+    <!-- completed -->
+    <g transform="translate(1388,196)">
+      <rect width="194" height="88" rx="12" fill="#ffffff" stroke="#000000" stroke-width="1.7"/>
+      <line x1="0" y1="30" x2="194" y2="30" stroke="#555555"/>
+      <text x="97" y="20" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000000">completed</text>
+      <text x="12" y="50" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">emit: ride.completed</text>
+      <text x="12" y="68" font-size="10" fill="#000000">→ Payment Auto-Settle</text>
+      <text x="12" y="82" font-size="10" fill="#000000">→ Notify WS/FCM</text>
+    </g>
+    <!-- Final bullseye -->
+    <line x1="1582" y1="240" x2="1616" y2="240" stroke="#000000" stroke-width="1.5" marker-end="url(#st-green)"/>
+    <circle cx="1630" cy="240" r="12" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+    <circle cx="1630" cy="240" r="7" fill="#000000"/>
+
+    <!-- searching / accepted -> cancelled -->
+    <path d="M 272,284 V 398 H 604" fill="none" stroke="#000000" stroke-width="1.4" marker-end="url(#st-red)"/>
+    <path d="M 716,302 V 354" fill="none" stroke="#000000" stroke-width="1.4" marker-end="url(#st-red)"/>
+    <text x="436" y="390" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">cancel_ride(reason) [searching | accepted]</text>
+
+    <g transform="translate(606,356)">
+      <rect width="260" height="84" rx="12" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <line x1="0" y1="28" x2="260" y2="28" stroke="#555555"/>
+      <text x="130" y="19" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000000">cancelled</text>
+      <text x="12" y="46" font-size="10" fill="#000000">entry / DEL rideeat:dispatch:lock</text>
+      <text x="12" y="62" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">emit: ride.cancelled</text>
+      <text x="12" y="76" font-size="10" fill="#000000">terminal state</text>
+    </g>
+    <line x1="866" y1="398" x2="914" y2="398" stroke="#000000" stroke-width="1.4" marker-end="url(#st-red)"/>
+    <circle cx="928" cy="398" r="11" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+    <circle cx="928" cy="398" r="6.5" fill="#000000"/>
+
+    <!-- ==================== 2. FOOD ORDER STATE MACHINE ==================== -->
+    <rect x="36" y="492" width="1628" height="394" rx="10" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+    <text x="56" y="518" font-size="14" font-weight="700" fill="#000000">2. FOOD ORDER LIFECYCLE STATE MACHINE — FoodOrderStatus (services/food-service/app/models.py)</text>
+
+    <circle cx="88" cy="640" r="11" fill="#000000"/>
+    <line x1="99" y1="640" x2="154" y2="640" stroke="#000000" stroke-width="1.6" marker-end="url(#st-arr)"/>
+
+    <!-- pending -->
+    <g transform="translate(156,590)">
+      <rect width="206" height="100" rx="12" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <line x1="0" y1="28" x2="206" y2="28" stroke="#555555"/>
+      <text x="103" y="19" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000000">pending</text>
+      <text x="10" y="46" font-size="10" fill="#000000">• Auto-Dispatch shipper</text>
+      <text x="10" y="61" font-size="10" fill="#000000">• Shipper có thể nhận song song</text>
+      <text x="10" y="76" font-size="10" fill="#000000">• Timeout 5p nếu chưa ai nhận</text>
+      <text x="10" y="91" font-size="9.5" fill="#000000" font-family="'IBM Plex Mono', monospace">emit: order.created</text>
+    </g>
+
+    <!-- pending -> confirmed -->
+    <line x1="362" y1="640" x2="460" y2="640" stroke="#000000" stroke-width="1.6" marker-end="url(#st-arr)"/>
+    <text x="411" y="628" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">confirm()</text>
+
+    <!-- confirmed -->
+    <g transform="translate(462,596)">
+      <rect width="194" height="88" rx="12" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <line x1="0" y1="28" x2="194" y2="28" stroke="#555555"/>
+      <text x="97" y="19" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000000">confirmed</text>
+      <text x="10" y="47" font-size="10" fill="#000000">• Quán đã xác nhận</text>
+      <text x="10" y="62" font-size="10" fill="#000000">• Khách không thể tự hủy</text>
+      <text x="10" y="77" font-size="9.5" fill="#000000" font-family="'IBM Plex Mono', monospace">emit: order.confirmed</text>
+    </g>
+
+    <!-- pending -> preparing shortcut arc on top -->
+    <path d="M 260,590 V 554 H 856 V 594" fill="none" stroke="#555555" stroke-width="1.3" stroke-dasharray="4,3" marker-end="url(#st-arr)"/>
+    <text x="558" y="547" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">mark_preparing() [shortcut trực tiếp từ pending hoặc confirmed]</text>
+
+    <!-- confirmed -> preparing -->
+    <line x1="656" y1="640" x2="754" y2="640" stroke="#000000" stroke-width="1.6" marker-end="url(#st-arr)"/>
+    <text x="705" y="628" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">prepare()</text>
+
+    <!-- preparing -->
+    <g transform="translate(756,590)">
+      <rect width="206" height="100" rx="12" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <line x1="0" y1="28" x2="206" y2="28" stroke="#555555"/>
+      <text x="103" y="19" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000000">preparing</text>
+      <text x="10" y="46" font-size="10" fill="#000000">• Bếp đang chế biến món</text>
+      <text x="10" y="62" font-size="10" fill="#000000">• Reassign nếu shipper từ chối</text>
+      <text x="10" y="77" font-size="10" fill="#000000">• Cần driver_id trước pickup</text>
+      <text x="10" y="92" font-size="9.5" fill="#000000" font-family="'IBM Plex Mono', monospace">emit: order.preparing</text>
+    </g>
+
+    <!-- preparing -> delivering -->
+    <line x1="962" y1="640" x2="1074" y2="640" stroke="#000000" stroke-width="1.6" marker-end="url(#st-arr)"/>
+    <text x="1018" y="626" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">start_delivery()</text>
+    <text x="1018" y="655" font-size="9.5" fill="#000000" text-anchor="middle">[chỉ shipper xe máy]</text>
+
+    <!-- delivering -->
+    <g transform="translate(1076,596)">
+      <rect width="194" height="88" rx="12" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <line x1="0" y1="28" x2="194" y2="28" stroke="#555555"/>
+      <text x="97" y="19" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000000">delivering</text>
+      <text x="10" y="48" font-size="10" fill="#000000">• Đang giao đến khách</text>
+      <text x="10" y="64" font-size="10" fill="#000000">• Khóa không cho hủy đơn</text>
+      <text x="10" y="79" font-size="9.5" fill="#000000">WS /ws/orders/{id}</text>
+    </g>
+
+    <!-- delivering -> completed -->
+    <line x1="1270" y1="640" x2="1386" y2="640" stroke="#000000" stroke-width="1.7" marker-end="url(#st-green)"/>
+    <text x="1328" y="628" font-size="10" font-weight="700" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">complete_delivery()</text>
+
+    <!-- completed -->
+    <g transform="translate(1388,596)">
+      <rect width="194" height="88" rx="12" fill="#ffffff" stroke="#000000" stroke-width="1.7"/>
+      <line x1="0" y1="28" x2="194" y2="28" stroke="#555555"/>
+      <text x="97" y="19" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000000">completed</text>
+      <text x="10" y="48" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">emit: order.completed</text>
+      <text x="10" y="64" font-size="10" fill="#000000">→ Payment Auto-Settle</text>
+      <text x="10" y="79" font-size="10" fill="#000000">→ Notify Khách &amp; Quán</text>
+    </g>
+    <line x1="1582" y1="640" x2="1616" y2="640" stroke="#000000" stroke-width="1.5" marker-end="url(#st-green)"/>
+    <circle cx="1630" cy="640" r="12" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+    <circle cx="1630" cy="640" r="7" fill="#000000"/>
+
+    <!-- pending / confirmed / preparing -> cancelled -->
+    <path d="M 260,690 V 810 H 594" fill="none" stroke="#000000" stroke-width="1.4" marker-end="url(#st-red)"/>
+    <path d="M 559,684 V 766" fill="none" stroke="#000000" stroke-width="1.4" marker-end="url(#st-red)"/>
+    <path d="M 920,690 V 810 H 896" fill="none" stroke="#000000" stroke-width="1.4" marker-end="url(#st-red)"/>
+    <text x="424" y="802" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">Khách hủy [pending &amp; !driver] hoặc Auto-Cancel &gt;5m</text>
+    <text x="936" y="794" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Quán / Admin hủy [pending | confirmed | preparing]</text>
+
+    <g transform="translate(596,768)">
+      <rect width="298" height="84" rx="12" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <line x1="0" y1="28" x2="298" y2="28" stroke="#555555"/>
+      <text x="149" y="19" font-size="13.5" font-weight="700" text-anchor="middle" fill="#000000">cancelled</text>
+      <text x="12" y="46" font-size="10" fill="#000000">entry / DEL rideeat:dispatch:lock + ghi cancel_reason</text>
+      <text x="12" y="62" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">emit: order.cancelled</text>
+      <text x="12" y="76" font-size="10" fill="#000000">terminal state</text>
+    </g>
+
+    <!-- ==================== 3. DRIVER PROFILE KYC & PAYMENT TX ==================== -->
+    <!-- Left Half: Driver KYC FSM -->
+    <rect x="36" y="908" width="800" height="248" rx="10" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+    <text x="56" y="934" font-size="13.5" font-weight="700" fill="#000000">3. DRIVER KYC STATE MACHINE — DriverProfile (user-service/app/models.py)</text>
+
+    <circle cx="84" cy="1032" r="10" fill="#000000"/>
+    <line x1="94" y1="1032" x2="144" y2="1032" stroke="#000000" stroke-width="1.5" marker-end="url(#st-arr)"/>
+
+    <g transform="translate(146,994)">
+      <rect width="174" height="76" rx="10" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <line x1="0" y1="26" x2="174" y2="26" stroke="#555555"/>
+      <text x="87" y="18" font-size="13" font-weight="700" text-anchor="middle">pending</text>
+      <text x="10" y="44" font-size="10" fill="#000000">is_online = False</text>
+      <text x="10" y="60" font-size="10" fill="#000000">set_online(True) → 422</text>
+    </g>
+
+    <!-- pending -> approved -->
+    <path d="M 320,1014 H 474" fill="none" stroke="#000000" stroke-width="1.5" marker-end="url(#st-green)"/>
+    <text x="397" y="1006" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">Admin: approve()</text>
+
+    <g transform="translate(476,964)">
+      <rect width="290" height="78" rx="10" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <line x1="0" y1="26" x2="290" y2="26" stroke="#555555"/>
+      <text x="145" y="18" font-size="13" font-weight="700" text-anchor="middle" fill="#000000">approved</text>
+      <text x="10" y="44" font-size="10" fill="#000000">• Cho phép set_online(True/False) &amp; cấp QR KYC</text>
+      <text x="10" y="62" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">emit: driver.approved</text>
+    </g>
+
+    <!-- pending -> rejected -->
+    <path d="M 320,1050 H 396 V 1094 H 474" fill="none" stroke="#000000" stroke-width="1.5" marker-end="url(#st-red)"/>
+    <text x="397" y="1084" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">reject(reason)</text>
+
+    <g transform="translate(476,1058)">
+      <rect width="290" height="74" rx="10" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <line x1="0" y1="26" x2="290" y2="26" stroke="#555555"/>
+      <text x="145" y="18" font-size="13" font-weight="700" text-anchor="middle" fill="#000000">rejected</text>
+      <text x="10" y="44" font-size="10" fill="#000000">• Force is_online = False + lưu rejection_reason</text>
+      <text x="10" y="60" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">emit: driver.rejected</text>
+    </g>
+
+    <!-- Right Half: PaymentTransaction FSM -->
+    <rect x="864" y="908" width="800" height="248" rx="10" fill="#ffffff" stroke="#000000" stroke-width="1.3"/>
+    <text x="884" y="934" font-size="13.5" font-weight="700" fill="#000000">4. PAYMENT TRANSACTION FSM — TransactionStatus (payment-service/app/models.py)</text>
+
+    <circle cx="912" cy="1032" r="10" fill="#000000"/>
+    <line x1="922" y1="1032" x2="968" y2="1032" stroke="#000000" stroke-width="1.5" marker-end="url(#st-arr)"/>
+
+    <g transform="translate(970,998)">
+      <rect width="150" height="68" rx="10" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <line x1="0" y1="26" x2="150" y2="26" stroke="#555555"/>
+      <text x="75" y="18" font-size="13" font-weight="700" text-anchor="middle">pending</text>
+      <text x="10" y="48" font-size="10" fill="#000000">khởi tạo giao dịch</text>
+    </g>
+
+    <path d="M 1120,1016 H 1228" fill="none" stroke="#000000" stroke-width="1.5" marker-end="url(#st-green)"/>
+    <text x="1174" y="1008" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">mark_success()</text>
+
+    <g transform="translate(1230,968)">
+      <rect width="170" height="72" rx="10" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <line x1="0" y1="26" x2="170" y2="26" stroke="#555555"/>
+      <text x="85" y="18" font-size="13" font-weight="700" text-anchor="middle" fill="#000000">success</text>
+      <text x="10" y="46" font-size="10" fill="#000000">emit: payment.success</text>
+      <text x="10" y="61" font-size="10" fill="#000000">xuất hóa đơn VAT 8%</text>
+    </g>
+
+    <line x1="1400" y1="1004" x2="1484" y2="1004" stroke="#000000" stroke-width="1.5" marker-end="url(#st-amber)"/>
+    <text x="1442" y="994" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">mark_refunded()</text>
+
+    <g transform="translate(1486,968)">
+      <rect width="154" height="72" rx="10" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <line x1="0" y1="26" x2="154" y2="26" stroke="#555555"/>
+      <text x="77" y="18" font-size="13" font-weight="700" text-anchor="middle" fill="#000000">refunded</text>
+      <text x="10" y="46" font-size="10" fill="#000000">hoàn tiền về ví</text>
+      <text x="10" y="61" font-size="9.5" fill="#000000" font-family="'IBM Plex Mono', monospace">payment.refunded</text>
+    </g>
+
+    <path d="M 1120,1048 H 1174 V 1096 H 1228" fill="none" stroke="#000000" stroke-width="1.5" marker-end="url(#st-red)"/>
+    <text x="1174" y="1086" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">mark_failed()</text>
+
+    <g transform="translate(1230,1062)">
+      <rect width="170" height="68" rx="10" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <line x1="0" y1="26" x2="170" y2="26" stroke="#555555"/>
+      <text x="85" y="18" font-size="13" font-weight="700" text-anchor="middle" fill="#000000">failed</text>
+      <text x="10" y="46" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">emit: payment.failed</text>
+    </g>
+  </svg>
+</div>
+</body>
+</html>

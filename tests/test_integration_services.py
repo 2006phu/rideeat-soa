@@ -609,9 +609,13 @@ class TestIntegrationServices(unittest.IsolatedAsyncioTestCase):
                     BaseORMModel.metadata.remove(existing)
             return load_service(service_name, mod_names)
 
-        ride_models, ride_svc_mod = _safe_load("ride-service", ["models", "service"], ["rides", "ride_messages"])
+        ride_models, ride_svc_mod = _safe_load(
+            "ride-service", ["models", "service"], ["rides", "ride_messages", "vehicle_pricing_configs"]
+        )
         food_models, food_svc_mod = _safe_load(
-            "food-service", ["models", "service"], ["restaurants", "menu_items", "food_orders"]
+            "food-service",
+            ["models", "service"],
+            ["restaurants", "menu_items", "food_orders", "food_delivery_pricing_configs"],
         )
 
         class _StubWs:
@@ -729,6 +733,428 @@ class TestIntegrationServices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(food_bus.events[0].topic, "order.cancelled")
         self.assertEqual(food_bus.events[0].payload["refund_status"], "refunded")
         self.assertEqual(food_bus.events[0].payload["refunded_amount"], 75_000.0)
+
+    async def test_13_escrow_hold_to_refund_and_payout_split(self) -> None:
+        """Verifies full escrow lifecycle: HOLD -> REFUND (on cancel) and HOLD -> SETTLED 90/90/10 food & 80/20 ride."""
+        pay_schemas = load_service("payment-service", ["schemas"])[0]
+        wallets = {
+            "cust-escrow": payment_models.Wallet(
+                id="wal-c1", user_id="cust-escrow", balance=500_000.0, holding_balance=0.0, currency="VND"
+            ),
+            "rest-owner-1": payment_models.Wallet(
+                id="wal-r1", user_id="rest-owner-1", balance=0.0, holding_balance=0.0, currency="VND"
+            ),
+            "drv-1": payment_models.Wallet(
+                id="wal-d1", user_id="drv-1", balance=0.0, holding_balance=0.0, currency="VND"
+            ),
+            "platform-treasury": payment_models.Wallet(
+                id="wal-p1", user_id="platform-treasury", balance=0.0, holding_balance=0.0, currency="VND"
+            ),
+        }
+        tx_store = []
+        published_events = []
+
+        class _StubTxRepo:
+            async def get_payment_by_reference(self, ref_id: str, ref_type=None):
+                for item in reversed(tx_store):
+                    if item.reference_id == ref_id and item.transaction_type in ("hold", "payment"):
+                        if not ref_type or item.reference_type == ref_type:
+                            return item
+                return None
+
+            async def get_refund_by_reference(self, ref_id: str, ref_type=None):
+                for item in reversed(tx_store):
+                    if item.reference_id == ref_id and item.transaction_type == "refund":
+                        if not ref_type or item.reference_type == ref_type:
+                            return item
+                return None
+
+            async def atomic_mark_refunded(self, tx_id: str) -> bool:
+                for item in tx_store:
+                    if item.id == tx_id and item.transaction_type in ("hold", "payment") and item.status in ("held", "success"):
+                        item.status = "refunded"
+                        return True
+                return False
+
+            async def atomic_mark_settled(self, tx_id: str) -> bool:
+                for item in tx_store:
+                    if item.id == tx_id and item.transaction_type in ("hold", "payment") and item.status in ("held", "success"):
+                        item.status = "settled"
+                        return True
+                return False
+
+            async def save(self, entity):
+                if not getattr(entity, "id", None):
+                    entity.id = f"tx-esc-{len(tx_store) + 1}"
+                if entity not in tx_store:
+                    tx_store.append(entity)
+                return entity
+
+        class _StubWalletRepo:
+            async def get_or_create_wallet(self, user_id: str, initial_balance: float = 500_000.0):
+                if user_id not in wallets:
+                    wallets[user_id] = payment_models.Wallet(
+                        id=f"wal-{user_id}", user_id=user_id, balance=initial_balance, holding_balance=0.0, currency="VND"
+                    )
+                return wallets[user_id]
+
+            async def atomic_hold(self, user_id: str, amount: float):
+                w = await self.get_or_create_wallet(user_id)
+                w.hold(amount)
+                return w
+
+            async def atomic_refund_hold(self, user_id: str, amount: float):
+                w = await self.get_or_create_wallet(user_id)
+                w.refund_hold(amount)
+                return w
+
+            async def atomic_release_hold(self, user_id: str, amount: float):
+                w = await self.get_or_create_wallet(user_id)
+                w.release_hold(amount)
+                return w
+
+            async def atomic_deposit(self, user_id: str, amount: float, default_balance: float = 500_000.0):
+                w = await self.get_or_create_wallet(user_id, initial_balance=default_balance)
+                w.deposit(amount)
+                return w
+
+        class _StubPublisher:
+            async def publish(self, event):
+                published_events.append(event)
+
+        svc = payment_service.PaymentApplicationService(
+            tx_repository=_StubTxRepo(),
+            wallet_repository=_StubWalletRepo(),
+            event_publisher=_StubPublisher(),
+        )
+
+        # 1. Food order: hold 120,000 (subtotal=100k, delivery_fee=20k) -> balance=380k, holding=120k
+        hold_food_tx = await svc.process_payment(
+            pay_schemas.ProcessPaymentRequest(
+                user_id="cust-escrow",
+                reference_id="ord-esc-1",
+                reference_type="food_order",
+                payment_method="wallet",
+                amount=120_000.0,
+                hold_funds=True,
+                restaurant_id="rest-pho-thin-01",
+                restaurant_name="Phở Thìn",
+                restaurant_owner_id="rest-owner-1",
+                driver_id="drv-1",
+            )
+        )
+        self.assertEqual(hold_food_tx.status, "held")
+        self.assertEqual(wallets["cust-escrow"].balance, 380_000.0)
+        self.assertEqual(wallets["cust-escrow"].holding_balance, 120_000.0)
+        self.assertEqual(wallets["rest-owner-1"].balance, 0.0)
+        self.assertEqual(wallets["drv-1"].balance, 0.0)
+        self.assertEqual(published_events[-1].topic, "payment.held")
+
+        # 2. Complete Food Order -> release holding (0) & split 90% subtotal (90k), 90% delivery (18k), 10% platform (12k)
+        settle_food = await svc.release_and_settle_payment(
+            pay_schemas.ReleasePaymentRequest(
+                reference_id="ord-esc-1",
+                reference_type="food_order",
+                driver_id="drv-1",
+                restaurant_id="rest-pho-thin-01",
+                restaurant_name="Phở Thìn",
+                restaurant_owner_id="rest-owner-1",
+                subtotal=100_000.0,
+                delivery_fee=20_000.0,
+                total_amount=120_000.0,
+            )
+        )
+        self.assertTrue(settle_food["settled"])
+        self.assertEqual(settle_food["merchant_amount"], 90_000.0)
+        self.assertEqual(settle_food["driver_amount"], 18_000.0)
+        self.assertEqual(settle_food["platform_fee"], 12_000.0)
+        self.assertEqual(wallets["cust-escrow"].holding_balance, 0.0)
+        self.assertEqual(wallets["rest-owner-1"].balance, 90_000.0)
+        self.assertEqual(wallets["drv-1"].balance, 18_000.0)
+        self.assertEqual(wallets["platform-treasury"].balance, 12_000.0)
+
+        # Idempotent double-release returns already_settled without double-crediting
+        settle_dup = await svc.release_and_settle_payment(
+            pay_schemas.ReleasePaymentRequest(reference_id="ord-esc-1", reference_type="food_order")
+        )
+        self.assertFalse(settle_dup["settled"])
+        self.assertTrue(settle_dup["already_settled"])
+        self.assertEqual(wallets["rest-owner-1"].balance, 90_000.0)
+
+        # 3. Ride held -> cancelled -> refunded back from holding_balance to available balance
+        hold_ride_tx = await svc.process_payment(
+            pay_schemas.ProcessPaymentRequest(
+                user_id="cust-escrow",
+                reference_id="ride-esc-cancel",
+                reference_type="ride",
+                payment_method="wallet",
+                amount=50_000.0,
+                hold_funds=True,
+                driver_id="drv-1",
+            )
+        )
+        self.assertEqual(hold_ride_tx.status, "held")
+        self.assertEqual(wallets["cust-escrow"].balance, 330_000.0)
+        self.assertEqual(wallets["cust-escrow"].holding_balance, 50_000.0)
+
+        refund_ride = await svc.rollback_payment_by_reference(
+            reference_id="ride-esc-cancel",
+            reference_type="ride",
+            reason="Khách hủy trước khi tài xế đón",
+        )
+        self.assertTrue(refund_ride["refunded"])
+        self.assertEqual(wallets["cust-escrow"].balance, 380_000.0)
+        self.assertEqual(wallets["cust-escrow"].holding_balance, 0.0)
+
+        # 4. Ride held -> completed -> 80% driver (80k), 20% platform (20k)
+        await svc.process_payment(
+            pay_schemas.ProcessPaymentRequest(
+                user_id="cust-escrow",
+                reference_id="ride-esc-done",
+                reference_type="ride",
+                payment_method="wallet",
+                amount=100_000.0,
+                hold_funds=True,
+                driver_id="drv-1",
+            )
+        )
+        settle_ride = await svc.release_and_settle_payment(
+            pay_schemas.ReleasePaymentRequest(
+                reference_id="ride-esc-done",
+                reference_type="ride",
+                driver_id="drv-1",
+                total_amount=100_000.0,
+            )
+        )
+        self.assertEqual(settle_ride["driver_amount"], 80_000.0)
+        self.assertEqual(settle_ride["platform_fee"], 20_000.0)
+        self.assertEqual(wallets["drv-1"].balance, 98_000.0)
+        self.assertEqual(wallets["platform-treasury"].balance, 32_000.0)
+
+    def test_14_payment_rollback_and_release_require_admin_rbac(self) -> None:
+        """Abuse Case: Customers cannot directly call /rollback or /release to self-refund active held funds."""
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from services.common.db.base import BaseORMModel
+        from services.common.exceptions import register_exception_handlers
+        from services.common.security.firebase_auth import FirebaseAuthVerifier
+
+        for tbl in ("wallets", "payment_transactions"):
+            existing = BaseORMModel.metadata.tables.get(tbl)
+            if existing is not None:
+                BaseORMModel.metadata.remove(existing)
+        pay_routes = load_service("payment-service", ["models", "routes"])[1]
+
+        class _DummyPaySvc:
+            async def rollback_payment_by_reference(self, **kwargs):
+                return {
+                    "refunded": True,
+                    "already_refunded": False,
+                    "status": "refunded",
+                    "reference_id": kwargs["reference_id"],
+                    "reference_type": kwargs["reference_type"],
+                    "refunded_amount": 50_000.0,
+                    "message": "OK",
+                }
+
+            async def release_and_settle_payment(self, payload):
+                return {
+                    "settled": True,
+                    "already_settled": False,
+                    "status": "settled",
+                    "reference_id": payload.reference_id,
+                    "reference_type": payload.reference_type,
+                    "total_amount": 50_000.0,
+                    "merchant_amount": 0.0,
+                    "driver_amount": 40_000.0,
+                    "platform_fee": 10_000.0,
+                    "message": "OK",
+                }
+
+        app = FastAPI()
+        register_exception_handlers(app)
+        app.include_router(pay_routes.router)
+        app.dependency_overrides[pay_routes.get_payment_service] = lambda: _DummyPaySvc()
+
+        verifier = FirebaseAuthVerifier()
+        cust_token = verifier.create_signed_token(uid="cust-1", email="c@rideeat.vn", role="customer")
+        admin_token = verifier.create_signed_token(uid="adm-1", email="a@rideeat.vn", role="admin")
+        client = TestClient(app)
+
+        # External customer is forbidden (403)
+        self.assertEqual(
+            client.post(
+                "/api/payments/rollback",
+                json={"reference_id": "ride-1", "reference_type": "ride"},
+                headers={"Authorization": f"Bearer {cust_token}"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            client.post(
+                "/api/payments/release",
+                json={"reference_id": "ride-1", "reference_type": "ride"},
+                headers={"Authorization": f"Bearer {cust_token}"},
+            ).status_code,
+            403,
+        )
+
+        # Admin / internal authenticated key succeeds (200)
+        self.assertEqual(
+            client.post(
+                "/api/payments/rollback",
+                json={"reference_id": "ride-1", "reference_type": "ride"},
+                headers={"Authorization": f"Bearer {admin_token}"},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            client.post(
+                "/api/payments/release",
+                json={"reference_id": "ride-1", "reference_type": "ride"},
+                headers={"Authorization": f"Bearer {admin_token}"},
+            ).status_code,
+            200,
+        )
+
+    async def test_15_escrow_voucher_conservation_and_gateway_guard(self) -> None:
+        """Verifies promo discounts never mint unbacked money and gateway HOLD cancel never inflates Wallet.balance."""
+        pay_schemas = load_service("payment-service", ["schemas"])[0]
+        wallets = {
+            "cust-promo": payment_models.Wallet(
+                id="wal-cp", user_id="cust-promo", balance=500_000.0, holding_balance=0.0, currency="VND"
+            ),
+            "rest-owner-p": payment_models.Wallet(
+                id="wal-rp", user_id="rest-owner-p", balance=0.0, holding_balance=0.0, currency="VND"
+            ),
+            "drv-p": payment_models.Wallet(
+                id="wal-dp", user_id="drv-p", balance=0.0, holding_balance=0.0, currency="VND"
+            ),
+            "platform-treasury": payment_models.Wallet(
+                id="wal-pt", user_id="platform-treasury", balance=0.0, holding_balance=0.0, currency="VND"
+            ),
+        }
+        tx_store = []
+
+        class _StubTxRepo:
+            async def get_payment_by_reference(self, ref_id: str, ref_type=None):
+                for item in reversed(tx_store):
+                    if item.reference_id == ref_id and item.transaction_type in ("hold", "payment"):
+                        if not ref_type or item.reference_type == ref_type:
+                            return item
+                return None
+
+            async def get_refund_by_reference(self, ref_id: str, ref_type=None):
+                return None
+
+            async def atomic_mark_refunded(self, tx_id: str) -> bool:
+                for item in tx_store:
+                    if item.id == tx_id and item.status in ("held", "success"):
+                        item.status = "refunded"
+                        return True
+                return False
+
+            async def atomic_mark_settled(self, tx_id: str) -> bool:
+                for item in tx_store:
+                    if item.id == tx_id and item.status in ("held", "success"):
+                        item.status = "settled"
+                        return True
+                return False
+
+            async def save(self, entity):
+                if not getattr(entity, "id", None):
+                    entity.id = f"tx-g-{len(tx_store) + 1}"
+                if entity not in tx_store:
+                    tx_store.append(entity)
+                return entity
+
+        class _StubWalletRepo:
+            async def get_or_create_wallet(self, user_id: str, initial_balance: float = 500_000.0):
+                if user_id not in wallets:
+                    wallets[user_id] = payment_models.Wallet(
+                        id=f"wal-{user_id}", user_id=user_id, balance=initial_balance, holding_balance=0.0, currency="VND"
+                    )
+                return wallets[user_id]
+
+            async def atomic_hold(self, user_id: str, amount: float):
+                w = await self.get_or_create_wallet(user_id)
+                w.hold(amount)
+                return w
+
+            async def atomic_refund_hold(self, user_id: str, amount: float):
+                w = await self.get_or_create_wallet(user_id)
+                w.refund_hold(amount)
+                return w
+
+            async def atomic_release_hold(self, user_id: str, amount: float):
+                w = await self.get_or_create_wallet(user_id)
+                w.release_hold(amount)
+                return w
+
+            async def atomic_deposit(self, user_id: str, amount: float, default_balance: float = 500_000.0):
+                w = await self.get_or_create_wallet(user_id, initial_balance=default_balance)
+                w.deposit(amount)
+                return w
+
+        svc = payment_service.PaymentApplicationService(
+            tx_repository=_StubTxRepo(),
+            wallet_repository=_StubWalletRepo(),
+            event_publisher=None,
+        )
+
+        # 1. Voucher discount makes paid total (70k) < 90% food (90k) + 90% ship (18k) with empty treasury:
+        # disbursement MUST remain conserved (<= 70k total paid), never creating unbacked funds
+        await svc.process_payment(
+            pay_schemas.ProcessPaymentRequest(
+                user_id="cust-promo",
+                reference_id="ord-promo-1",
+                reference_type="food_order",
+                method="WALLET",
+                amount=70_000.0,
+                hold_funds=True,
+                restaurant_id="rest-1",
+                restaurant_owner_id="rest-owner-p",
+                driver_id="drv-p",
+            )
+        )
+        settled = await svc.release_and_settle_payment(
+            pay_schemas.ReleasePaymentRequest(
+                reference_id="ord-promo-1",
+                reference_type="food_order",
+                total_amount=70_000.0,
+                subtotal=100_000.0,
+                delivery_fee=20_000.0,
+                restaurant_id="rest-1",
+                restaurant_owner_id="rest-owner-p",
+                driver_id="drv-p",
+            )
+        )
+        self.assertTrue(settled["settled"])
+        self.assertEqual(
+            settled["merchant_amount"] + settled["driver_amount"] + settled["platform_fee"],
+            70_000.0,
+        )
+        self.assertEqual(wallets["cust-promo"].holding_balance, 0.0)
+
+        # 2. External gateway (MoMo) HOLD cancelled -> Wallet.balance MUST NOT increase (anti-minting guard)
+        await svc.process_payment(
+            pay_schemas.ProcessPaymentRequest(
+                user_id="cust-promo",
+                reference_id="ride-momo-exploit",
+                reference_type="ride",
+                method="MOMO",
+                amount=2_000_000.0,
+                hold_funds=True,
+            )
+        )
+        bal_before = wallets["cust-promo"].balance
+        rb = await svc.rollback_payment_by_reference(
+            reference_id="ride-momo-exploit",
+            reference_type="ride",
+            reason="Cancel momo test",
+        )
+        self.assertTrue(rb["refunded"])
+        self.assertEqual(wallets["cust-promo"].balance, bal_before)
 
 
 if __name__ == "__main__":

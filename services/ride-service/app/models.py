@@ -292,3 +292,18 @@ class RideMessage(BaseORMModel, TimestampMixin):
     sender_role: Mapped[str] = mapped_column(String(24), nullable=False, default="CUSTOMER")
     sender_name: Mapped[str] = mapped_column(String(120), nullable=False, default="Người dùng")
     content: Mapped[str] = mapped_column(String(1000), nullable=False)
+
+
+class VehiclePricingConfig(BaseORMModel, TimestampMixin):
+    """Database-backed base pricing configuration per vehicle type editable from Web Admin."""
+
+    __tablename__ = "vehicle_pricing_configs"
+
+    vehicle_type: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
+    display_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    base_fare: Mapped[float] = mapped_column(Float, nullable=False)
+    per_km_rate: Mapped[float] = mapped_column(Float, nullable=False)
+    per_minute_rate: Mapped[float] = mapped_column(Float, nullable=False)
+    min_fare: Mapped[float] = mapped_column(Float, nullable=False, default=12000.0)
+    max_surge_multiplier: Mapped[float] = mapped_column(Float, nullable=False, default=2.5)
+    updated_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)

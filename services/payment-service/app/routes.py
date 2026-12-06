@@ -2,6 +2,7 @@
 
 import os
 from typing import Any, Dict, List
+from urllib.parse import quote_plus
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,8 @@ from app.schemas import (
     PaymentTransactionResponse,
     ProcessPaymentRequest,
     RefundPaymentRequest,
+    ReleasePaymentRequest,
+    ReleasePaymentResponse,
     RollbackPaymentRequest,
     RollbackPaymentResponse,
     WalletResponse,
@@ -106,18 +109,28 @@ async def process_payment(
 @router.post("/refund-by-reference", response_model=RollbackPaymentResponse)
 async def rollback_payment_by_reference(
     payload: RollbackPaymentRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
     service: PaymentApplicationService = Depends(get_payment_service),
 ) -> RollbackPaymentResponse:
-    """Idempotently rollback a settled payment by ride_id/order_id and refund the customer's wallet."""
-    expected_uid = None if current_user.role == UserRole.ADMIN else current_user.uid
+    """Internal/Admin-only endpoint to idempotently rollback a held/settled payment after cancellation."""
     result = await service.rollback_payment_by_reference(
         reference_id=payload.reference_id,
         reference_type=payload.reference_type,
         reason=payload.reason,
-        expected_user_id=expected_uid,
+        expected_user_id=None,
     )
     return RollbackPaymentResponse.model_validate(result)
+
+
+@router.post("/release", response_model=ReleasePaymentResponse)
+async def release_payment_to_partners(
+    payload: ReleasePaymentRequest,
+    _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
+    service: PaymentApplicationService = Depends(get_payment_service),
+) -> ReleasePaymentResponse:
+    """Internal/Admin-only endpoint releasing held escrow funds and splitting partner payouts."""
+    result = await service.release_and_settle_payment(payload)
+    return ReleasePaymentResponse.model_validate(result)
 
 
 @router.post("/{tx_id}/refund", response_model=PaymentTransactionResponse)
@@ -128,9 +141,9 @@ async def refund_payment(
     service: PaymentApplicationService = Depends(get_payment_service),
 ) -> PaymentTransactionResponse:
     """Refund a settled payment transaction back to the customer's wallet."""
-    tx = await service.repository.get_by_id_or_raise(tx_id)
-    if current_user.role != UserRole.ADMIN and tx.user_id != current_user.uid:
-        raise ForbiddenAccessException("Cannot refund another user's transaction.")
+    # Prevent external users from bypassing hold/refund security via legacy /{tx_id}/refund while order is held
+    if current_user.role != UserRole.ADMIN:
+        raise ForbiddenAccessException("Yêu cầu hoàn tiền chỉ được thực hiện thông qua thao tác hủy chuyến/đơn hợp lệ.")
     refunded = await service.refund_payment(tx_id, payload)
     return PaymentTransactionResponse.model_validate(refunded)
 
@@ -198,8 +211,8 @@ async def vnpay_return_redirect(
     frontend_url = os.getenv("FRONTEND_URL", "https://rideeat.lephuu.id.vn").strip().rstrip("/")
     tx = res.get("tx")
     status_str = "success" if res.get("ok") else "failed"
-    txn_ref = params.get("vnp_TxnRef", "")
+    txn_ref = quote_plus(str(params.get("vnp_TxnRef", "")))
     amount = int(round(tx.amount)) if tx is not None else int(int(params.get("vnp_Amount", "0") or 0) // 100)
-    code = params.get("vnp_ResponseCode", res.get("RspCode", "99"))
+    code = quote_plus(str(params.get("vnp_ResponseCode", res.get("RspCode", "99"))))
     redirect_url = f"{frontend_url}/?vnpay_status={status_str}&txn_ref={txn_ref}&amount={amount}&code={code}"
     return RedirectResponse(url=redirect_url, status_code=302)

@@ -132,20 +132,31 @@ class RideAISupportRequest(BaseModel):
 
 
 class VehiclePricingConfigResponse(BaseModel):
-    """Base pricing configuration for a single vehicle type."""
+    """Base pricing configuration for a single vehicle type with VN market bounds."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     vehicle_type: str
+    display_name: Optional[str] = None
     base_fare: float
     per_km_rate: float
     per_minute_rate: float
+    min_fare: float = 12000.0
+    max_surge_multiplier: float = 2.5
+    bounds: Optional[Dict[str, Any]] = None
+    market_reference: Optional[str] = None
+    updated_by: Optional[str] = None
+    updated_at: Optional[datetime] = None
 
 
 class UpdateVehiclePricingRequest(BaseModel):
-    """Admin request payload to update base fare / per-km / per-minute rates."""
+    """Admin request payload to update base fare / per-km / per-minute / min-fare / max-surge rates."""
 
-    base_fare: Optional[float] = Field(default=None, ge=0)
-    per_km_rate: Optional[float] = Field(default=None, ge=0)
-    per_minute_rate: Optional[float] = Field(default=None, ge=0)
+    base_fare: Optional[float] = Field(default=None, ge=0, le=10_000_000)
+    per_km_rate: Optional[float] = Field(default=None, ge=0, le=10_000_000)
+    per_minute_rate: Optional[float] = Field(default=None, ge=0, le=10_000_000)
+    min_fare: Optional[float] = Field(default=None, ge=0, le=10_000_000)
+    max_surge_multiplier: Optional[float] = Field(default=None, ge=1.0, le=5.0)
 
 
 class RideResponse(BaseModel):
@@ -188,6 +199,9 @@ class RideResponse(BaseModel):
     refunded_amount: float = 0.0
     wallet_balance: Optional[float] = None
     refund_transaction_id: Optional[str] = None
+    payout_status: Optional[str] = None
+    driver_payout: float = 0.0
+    platform_fee: float = 0.0
     created_at: datetime
     updated_at: datetime
 

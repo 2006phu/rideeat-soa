@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RideEat SOA · Sequence Diagram 3 — Xác thực JWT, Google OAuth, RBAC &amp; Quên mật khẩu OTP</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Inter', system-ui, sans-serif; background: #ffffff; color: #000000; padding: 16px; display: flex; justify-content: center; }
+    .wrap { width: 100%; max-width: 1760px; overflow-x: auto; }
+    svg { width: 100%; min-width: 1700px; display: block; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <svg viewBox="0 0 1700 1158" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Sequence Diagram Auth, OAuth, RBAC and Password Reset">
+    <defs>
+      <marker id="sa-sync" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+      <marker id="sa-ret" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M 1,1 L 8,3.5 L 1,6" fill="none" stroke="#555555" stroke-width="1.4"/></marker>
+      <marker id="sa-blue" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+      <marker id="sa-red" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+      <marker id="sa-green" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+    </defs>
+
+    <rect width="1700" height="1158" fill="#ffffff"/>
+    <text x="36" y="34" font-size="20" font-weight="700" fill="#000000">SƠ ĐỒ TUẦN TỰ 3 — XÁC THỰC JWT, OAUTH, RBAC &amp; QUÊN MẬT KHẨU OTP</text>
+    <line x1="36" y1="50" x2="1664" y2="50" stroke="#555555" stroke-width="1.2"/>
+
+    <!-- 7 Lifelines: x = 115, 355, 605, 860, 1115, 1365, 1595 -->
+    <g stroke="#555555" stroke-width="1.3" stroke-dasharray="5,5">
+      <line x1="115" y1="142" x2="115" y2="1140"/>
+      <line x1="355" y1="142" x2="355" y2="1140"/>
+      <line x1="605" y1="142" x2="605" y2="1140"/>
+      <line x1="860" y1="142" x2="860" y2="1140"/>
+      <line x1="1115" y1="142" x2="1115" y2="1140"/>
+      <line x1="1365" y1="142" x2="1365" y2="1140"/>
+      <line x1="1595" y1="142" x2="1595" y2="1140"/>
+    </g>
+
+    <!-- Participant Boxes -->
+    <g font-family="'Inter', sans-serif" text-anchor="middle">
+      <rect x="42" y="84" width="146" height="58" rx="6" fill="#eaeaea" stroke="#000000" stroke-width="1.5"/>
+      <text x="115" y="109" font-size="13" font-weight="700" fill="#000000">Người dùng /</text>
+      <text x="115" y="126" font-size="11.5" fill="#000000">React SPA</text>
+
+      <rect x="275" y="84" width="160" height="58" rx="6" fill="#eaeaea" stroke="#000000" stroke-width="1.5"/>
+      <text x="355" y="109" font-size="13" font-weight="700" fill="#000000">Nginx Gateway</text>
+      <text x="355" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">auth_limit 10r/s</text>
+
+      <rect x="525" y="84" width="160" height="58" rx="6" fill="#eaeaea" stroke="#000000" stroke-width="1.6"/>
+      <text x="605" y="109" font-size="13" font-weight="700" fill="#000000">auth-service</text>
+      <text x="605" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">:8001 (PBKDF2/JWT)</text>
+
+      <rect x="780" y="84" width="160" height="58" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <text x="860" y="109" font-size="13" font-weight="700" fill="#000000">Firebase / SMTP</text>
+      <text x="860" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">Google OAuth · Mail</text>
+
+      <rect x="1035" y="84" width="160" height="58" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <text x="1115" y="109" font-size="13" font-weight="700" fill="#000000">Postgres &amp; Redis</text>
+      <text x="1115" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">auth_schema · OTP</text>
+
+      <rect x="1285" y="84" width="160" height="58" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <text x="1365" y="109" font-size="13" font-weight="700" fill="#000000">user-service</text>
+      <text x="1365" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">:8002 (Driver KYC)</text>
+
+      <rect x="1518" y="84" width="154" height="58" rx="6" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <text x="1595" y="109" font-size="13" font-weight="700" fill="#000000">Target Service</text>
+      <text x="1595" y="126" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">Ride/Food/Admin</text>
+    </g>
+
+    <!-- ==================== FLOW 1: LOGIN & GOOGLE OAUTH ==================== -->
+    <rect x="52" y="158" width="1600" height="316" rx="6" fill="none" stroke="#555555" stroke-width="1.3"/>
+    <rect x="52" y="158" width="496" height="22" rx="4" fill="#eaeaea"/>
+    <text x="62" y="173" font-size="11.5" font-weight="700" fill="#000000">LUỒNG A: ĐĂNG NHẬP EMAIL/MẬT KHẨU &amp; GOOGLE OAUTH BACKEND EXCHANGE</text>
+
+    <!-- Rate Limit Guard -->
+    <line x1="115" y1="204" x2="351" y2="204" stroke="#000000" stroke-width="1.5" marker-end="url(#sa-sync)"/>
+    <text x="233" y="197" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">1. POST /api/auth/login hoặc /firebase-login</text>
+    <text x="233" y="222" font-size="10" fill="#000000" font-weight="600" text-anchor="middle">[Vượt 10r/s burst 20 → 503/429]</text>
+    <line x1="355" y1="236" x2="601" y2="236" stroke="#000000" stroke-width="1.5" marker-end="url(#sa-sync)"/>
+    <text x="478" y="229" font-size="10.5" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">Proxy → auth-service:8001</text>
+
+    <!-- ALT Password vs Google OAuth -->
+    <rect x="546" y="252" width="628" height="122" rx="4" fill="#ffffff" stroke="#555555" stroke-width="1.1"/>
+    <rect x="546" y="252" width="180" height="18" fill="#eaeaea" stroke="#555555"/>
+    <text x="554" y="264" font-size="10.5" font-weight="700" fill="#000000">alt [Email/Pass vs OAuth]</text>
+
+    <line x1="605" y1="292" x2="1111" y2="292" stroke="#000000" stroke-width="1.4" marker-end="url(#sa-green)"/>
+    <text x="858" y="285" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">[Email/Password] Query user_accounts → verify PBKDF2-HMAC-SHA256 (100k iter) &amp; is_active</text>
+    <line x1="546" y1="308" x2="1174" y2="308" stroke="#555555" stroke-dasharray="4,3"/>
+
+    <line x1="605" y1="334" x2="856" y2="334" stroke="#000000" stroke-width="1.4" marker-end="url(#sa-sync)"/>
+    <text x="730" y="327" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">[Google OAuth] Verify Firebase ID Token (Admin SDK)</text>
+    <text x="860" y="358" font-size="10" fill="#000000" font-weight="600" text-anchor="middle">Chặn Google OAuth cho role != customer (_ensure_customer_only_for_firebase → 403)</text>
+
+    <!-- Driver KYC check if driver -->
+    <line x1="605" y1="404" x2="1361" y2="404" stroke="#000000" stroke-width="1.4" marker-end="url(#sa-blue)"/>
+    <text x="983" y="397" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">2. [opt role=driver] GET /api/users/drivers/{user_id} (kiểm tra hồ sơ KYC &amp; vehicle_type)</text>
+
+    <!-- Issue JWT -->
+    <line x1="605" y1="448" x2="119" y2="448" stroke="#000000" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#sa-ret)"/>
+    <text x="362" y="440" font-size="10.5" font-weight="700" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">3. 200 OK {access_token (HS256 JWT), refresh_token, user {uid, role}}</text>
+
+    <!-- ==================== FLOW 2: 3-STEP FORGOT PASSWORD OTP ==================== -->
+    <rect x="52" y="494" width="1600" height="284" rx="6" fill="none" stroke="#555555" stroke-width="1.3"/>
+    <rect x="52" y="494" width="440" height="22" rx="4" fill="#eaeaea"/>
+    <text x="62" y="509" font-size="11.5" font-weight="700" fill="#000000">LUỒNG B: QUÊN MẬT KHẨU 3 BƯỚC QUA REDIS OTP &amp; GMAIL SMTP</text>
+
+    <line x1="115" y1="544" x2="601" y2="544" stroke="#000000" stroke-width="1.5" marker-end="url(#sa-sync)"/>
+    <text x="358" y="537" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">4. POST /api/auth/forgot-password {email}</text>
+
+    <line x1="605" y1="574" x2="1111" y2="574" stroke="#000000" stroke-width="1.4" marker-end="url(#sa-green)"/>
+    <text x="858" y="567" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">5. Sinh 6-digit OTP → SHA-256 hash → SET pwd_reset:{email} (TTL 600s) + cooldown 30s</text>
+
+    <line x1="605" y1="604" x2="856" y2="604" stroke="#000000" stroke-width="1.5" marker-end="url(#sa-sync)"/>
+    <text x="730" y="597" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">6. Gửi Email OTP qua Gmail SMTP (:587 TLS)</text>
+
+    <line x1="115" y1="644" x2="601" y2="644" stroke="#000000" stroke-width="1.5" marker-end="url(#sa-sync)"/>
+    <text x="358" y="637" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">7. POST /api/auth/verify-reset-otp {email, otp_code} (hmac.compare_digest)</text>
+
+    <line x1="115" y1="684" x2="601" y2="684" stroke="#000000" stroke-width="1.5" marker-end="url(#sa-sync)"/>
+    <text x="358" y="677" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">8. POST /api/auth/reset-password {email, otp_code, new_password}</text>
+
+    <line x1="605" y1="714" x2="1111" y2="714" stroke="#000000" stroke-width="1.4" marker-end="url(#sa-green)"/>
+    <text x="858" y="707" font-size="10" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">9. Cập nhật password_hash mới (PBKDF2) + DEL pwd_reset:{email} + Pub "user.password_reset"</text>
+
+    <line x1="605" y1="752" x2="119" y2="752" stroke="#555555" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#sa-ret)"/>
+    <text x="362" y="745" font-size="10.5" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">200 OK {message: "Đặt lại mật khẩu thành công"}</text>
+
+    <!-- ==================== FLOW 3: RBAC & VEHICLE CAPABILITY GUARD ==================== -->
+    <rect x="52" y="798" width="1600" height="328" rx="6" fill="none" stroke="#555555" stroke-width="1.3"/>
+    <rect x="52" y="798" width="540" height="22" rx="4" fill="#eaeaea"/>
+    <text x="62" y="813" font-size="11.5" font-weight="700" fill="#000000">LUỒNG C: PHÂN QUYỀN RBAC 4 VAI TRÒ &amp; KIỂM SOÁT NĂNG LỰC PHƯƠNG TIỆN (401/403)</text>
+
+    <line x1="115" y1="850" x2="351" y2="850" stroke="#000000" stroke-width="1.5" marker-end="url(#sa-sync)"/>
+    <text x="233" y="843" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">10. Request API kèm Authorization: Bearer &lt;JWT&gt;</text>
+
+    <line x1="355" y1="876" x2="1591" y2="876" stroke="#000000" stroke-width="1.5" marker-end="url(#sa-blue)"/>
+    <text x="973" y="869" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">11. Nginx (api_limit 50r/s) → FastAPI Dependency: get_current_user() + RequireRole(CUSTOMER/DRIVER/RESTAURANT/ADMIN)</text>
+
+    <!-- ALT Authorization Checks -->
+    <rect x="1156" y="896" width="474" height="174" rx="4" fill="#ffffff" stroke="#000000" stroke-width="1.2"/>
+    <rect x="1156" y="896" width="234" height="19" fill="#eaeaea" stroke="#000000"/>
+    <text x="1164" y="909" font-size="10.5" font-weight="700" fill="#000000">alt [Kiểm tra chữ ký, Role &amp; Loại xe]</text>
+
+    <text x="1170" y="936" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">1. Token thiếu / hết hạn / sai chữ ký → 401 Unauthorized</text>
+    <line x1="1156" y1="948" x2="1630" y2="948" stroke="#555555" stroke-dasharray="4,3"/>
+    <text x="1170" y="968" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">2. Sai Role (VD: Customer gọi /admin/stats) → 403 Forbidden</text>
+    <line x1="1156" y1="980" x2="1630" y2="980" stroke="#555555" stroke-dasharray="4,3"/>
+    <text x="1170" y="1000" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">3. Driver nhận cuốc/đơn sai loại xe (GET /users/drivers):</text>
+    <text x="1176" y="1016" font-size="10" fill="#000000" font-family="'IBM Plex Mono', monospace">   Xe máy nhận Car4/Car7 hoặc Ô tô nhận Food → 403 Forbidden</text>
+    <line x1="1156" y1="1028" x2="1630" y2="1028" stroke="#555555" stroke-dasharray="4,3"/>
+    <text x="1170" y="1050" font-size="10" font-weight="700" fill="#000000" font-family="'IBM Plex Mono', monospace">4. Hợp lệ → Thực thi Business Logic &amp; trả 200/201 OK</text>
+
+    <line x1="1591" y1="1102" x2="119" y2="1102" stroke="#555555" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#sa-ret)"/>
+    <text x="855" y="1094" font-size="10.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">12. Response JSON chuẩn ApiResponse / ApiErrorEnvelope (kèm X-Correlation-ID)</text>
+
+  </svg>
+</div>
+</body>
+</html>

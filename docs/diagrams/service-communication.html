@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RideEat SOA · Sơ đồ Giao tiếp Chi tiết 9 Microservices (Sync REST &amp; Async Kafka)</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Inter', system-ui, sans-serif; background: #ffffff; color: #000000; padding: 16px; display: flex; justify-content: center; }
+    .wrap { width: 100%; max-width: 1800px; overflow-x: auto; }
+    svg { width: 100%; min-width: 1760px; display: block; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <svg viewBox="0 0 1760 1018" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="RideEat 9 Microservices Communication Diagram">
+    <defs>
+      <marker id="cm-blue" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+      <marker id="cm-purple" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+      <marker id="cm-green" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+      <marker id="cm-slate" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+      <marker id="cm-amber" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#000000"/></marker>
+    </defs>
+
+    <rect width="1760" height="1018" fill="#ffffff"/>
+
+    <!-- Header -->
+    <text x="36" y="34" font-size="20" font-weight="700" fill="#000000">SƠ ĐỒ GIAO TIẾP 9 MICROSERVICES — RIDEEAT SOA</text>
+    <line x1="36" y1="50" x2="1724" y2="50" stroke="#555555" stroke-width="1.2"/>
+
+    <!-- TOP GATEWAY BAR -->
+    <rect x="36" y="82" width="1688" height="62" rx="8" fill="#eaeaea" stroke="#000000" stroke-width="1.6"/>
+    <text x="880" y="106" font-size="14" font-weight="700" fill="#000000" text-anchor="middle">NGINX API GATEWAY (:8080) — Single Entry Point · Rate Limit (10r/s Auth, 50r/s API) · WebSocket Proxy (/ws/rides, /ws/orders, /ws/notifications)</text>
+    <text x="880" y="128" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">/api/auth (:8001) · /api/users (:8002) · /api/rides (:8003) · /api/food (:8004) · /api/map (:8005) · /api/payments (:8006) · /api/ratings (:8007) · /api/promos (:8008) · /api/notifications (:8009)</text>
+
+    <!-- Gateway down-ticks to all 3 columns -->
+    <line x1="250" y1="144" x2="250" y2="176" stroke="#000000" stroke-width="1.4" marker-end="url(#cm-blue)"/>
+    <line x1="880" y1="144" x2="880" y2="176" stroke="#000000" stroke-width="1.4" marker-end="url(#cm-blue)"/>
+    <line x1="1510" y1="144" x2="1510" y2="176" stroke="#000000" stroke-width="1.4" marker-end="url(#cm-blue)"/>
+
+    <!-- ==================== SYNC REST INTER-SERVICE CALLS (CLEAN CORRIDORS) ==================== -->
+    <!-- Auth :8001 -> User :8002 (GET /api/users/drivers/{id}) -->
+    <line x1="414" y1="226" x2="646" y2="226" stroke="#000000" stroke-width="1.6" marker-end="url(#cm-blue)"/>
+    <rect x="444" y="210" width="174" height="16" rx="3" fill="#ffffff" stroke="#555555"/>
+    <text x="531" y="221" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">GET /api/users/drivers/{id}</text>
+
+    <!-- Ride :8003 -> User :8002 (GET /api/users/drivers) -->
+    <path d="M 380,356 V 326 H 780 V 298" fill="none" stroke="#000000" stroke-width="1.5" marker-end="url(#cm-blue)"/>
+    <rect x="466" y="315" width="236" height="18" rx="3" fill="#ffffff" stroke="#555555"/>
+    <text x="584" y="327" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">AutoDispatcher: GET /api/users/drivers</text>
+
+    <!-- Ride :8003 -> Map :8005 (POST /api/map/route, GET /api/map/drivers/nearby) -->
+    <line x1="414" y1="406" x2="646" y2="406" stroke="#000000" stroke-width="1.7" marker-end="url(#cm-blue)"/>
+    <rect x="418" y="389" width="224" height="18" rx="3" fill="#ffffff" stroke="#555555"/>
+    <text x="530" y="401" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">POST /map/route · GET /drivers/nearby</text>
+
+    <!-- Ride :8003 -> Promo :8008 (POST /api/promos/validate) -->
+    <path d="M 414,442 H 526 V 584 H 646" fill="none" stroke="#000000" stroke-width="1.5" marker-end="url(#cm-blue)"/>
+    <rect x="434" y="510" width="150" height="16" rx="3" fill="#ffffff" stroke="#555555"/>
+    <text x="509" y="521" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">POST /api/promos/validate</text>
+
+    <!-- Ride :8003 -> Rating :8007 (GET /api/ratings/summary/driver/{id}) via horizontal corridor y=462 -->
+    <path d="M 414,462 H 1164 V 426 H 1276" fill="none" stroke="#000000" stroke-width="1.5" marker-end="url(#cm-blue)"/>
+    <rect x="944" y="452" width="214" height="16" rx="3" fill="#ffffff" stroke="#555555"/>
+    <text x="1051" y="463" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">AutoDispatcher: /ratings/summary</text>
+
+    <!-- Food :8004 -> Map, Promo, User, Rating -->
+    <line x1="414" y1="608" x2="646" y2="608" stroke="#000000" stroke-width="1.6" marker-end="url(#cm-blue)"/>
+    <rect x="444" y="592" width="174" height="16" rx="3" fill="#ffffff" stroke="#555555"/>
+    <text x="531" y="603" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">POST /api/promos/validate</text>
+
+    <path d="M 414,578 H 586 V 438 H 646" fill="none" stroke="#000000" stroke-width="1.4" marker-end="url(#cm-blue)"/>
+    <text x="594" y="486" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Map/User</text>
+
+    <path d="M 414,634 H 1168 V 448 H 1276" fill="none" stroke="#000000" stroke-width="1.4" marker-end="url(#cm-blue)"/>
+    <rect x="1032" y="624" width="222" height="16" rx="3" fill="#ffffff" stroke="#555555"/>
+    <text x="1143" y="635" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">Food AutoDispatcher → Rating Summary</text>
+
+    <!-- ==================== ASYNC KAFKA BUS (CENTRAL HORIZONTAL BUS AT y=740..840) ==================== -->
+    <rect x="36" y="742" width="1688" height="106" rx="10" fill="#ffffff" stroke="#000000" stroke-width="1.8"/>
+    <text x="880" y="768" font-size="14" font-weight="700" fill="#000000" text-anchor="middle">APACHE KAFKA 3.6 (KRaft EVENT BUS · :9092) — ASYNC DOMAIN EVENTS</text>
+    <text x="880" y="790" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">Auth: user.registered, user.status_changed, user.password_reset  |  User: driver.approved, driver.rejected</text>
+    <text x="880" y="810" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">Ride: ride.created, ride.accepted, ride.completed, ride.cancelled, ride.handover_requested, ride.driver_rejected, ride.chat_message</text>
+    <text x="880" y="830" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">Food: order.created, order.confirmed, order.preparing, order.driver_assigned, order.completed, order.cancelled, order.driver_rejected  |  Pay/Promo/Rate: payment.*, promo.*, rating.created</text>
+
+    <!-- Producers -> Kafka (Purple Dashed Down Arrows) -->
+    <path d="M 110,298 V 742" fill="none" stroke="#000000" stroke-width="1.3" stroke-dasharray="5,3" marker-end="url(#cm-purple)"/>
+    <text x="118" y="330" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Pub user.*</text>
+
+    <path d="M 250,484 V 536" fill="none" stroke="#000000" stroke-width="1.3" stroke-dasharray="5,3"/>
+    <path d="M 150,484 V 742" fill="none" stroke="#000000" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#cm-purple)"/>
+    <text x="158" y="514" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Pub ride.*</text>
+
+    <line x1="250" y1="674" x2="250" y2="742" stroke="#000000" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#cm-purple)"/>
+    <text x="260" y="712" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Pub order.*</text>
+
+    <path d="M 940,298 V 742" fill="none" stroke="#000000" stroke-width="1.3" stroke-dasharray="5,3" marker-end="url(#cm-purple)"/>
+    <text x="946" y="344" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Pub driver.*</text>
+
+    <line x1="820" y1="674" x2="820" y2="742" stroke="#000000" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#cm-purple)"/>
+    <text x="828" y="712" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Pub promo.*</text>
+
+    <path d="M 1640,484 V 742" fill="none" stroke="#000000" stroke-width="1.3" stroke-dasharray="5,3" marker-end="url(#cm-purple)"/>
+    <text x="1646" y="520" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Pub rating.*</text>
+
+    <!-- Kafka -> Payment :8006 (BIDIRECTIONAL: Consume ride/order.completed & Publish payment.*) -->
+    <path d="M 1210,742 V 236 H 1276" fill="none" stroke="#000000" stroke-width="1.8" stroke-dasharray="6,3" marker-end="url(#cm-purple)"/>
+    <rect x="1142" y="262" width="140" height="36" rx="4" fill="#ffffff" stroke="#555555"/>
+    <text x="1213" y="278" font-size="9.5" font-weight="700" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">CONSUME (2)</text>
+    <text x="1213" y="290" font-size="9" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">ride/order.completed</text>
+
+    <path d="M 1684,236 H 1704 V 742" fill="none" stroke="#000000" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#cm-purple)"/>
+    <text x="1642" y="324" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Pub payment.*</text>
+
+    <!-- Kafka -> Notification :8009 (Consume 9 Topics) -->
+    <line x1="1480" y1="742" x2="1480" y2="674" stroke="#000000" stroke-width="2" stroke-dasharray="6,3" marker-end="url(#cm-purple)"/>
+    <rect x="1384" y="692" width="192" height="32" rx="4" fill="#ffffff" stroke="#555555"/>
+    <text x="1480" y="705" font-size="9.5" font-weight="700" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">CONSUME 9 TOPICS</text>
+    <text x="1480" y="719" font-size="9" fill="#000000" font-family="'IBM Plex Mono', monospace" text-anchor="middle">Idempotent event_id guard</text>
+
+    <!-- ==================== 9 MICROSERVICE CARDS (3x3 GRID) ==================== -->
+    <!-- COL 1: Core Identity & Execution -->
+    <!-- 1. auth-service -->
+    <g transform="translate(154,176)">
+      <rect width="260" height="122" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <rect width="260" height="28" rx="8" fill="#eaeaea"/>
+      <line x1="0" y1="28" x2="260" y2="28" stroke="#000000" stroke-width="1.2"/>
+      <text x="12" y="19" font-size="13" font-weight="700" fill="#000000">1. auth-service (:8001)</text>
+      <text x="12" y="47" font-size="11" fill="#000000">• JWT, Refresh Token, RBAC 4 roles</text>
+      <text x="12" y="65" font-size="11" fill="#000000">• Google OAuth + Forgot OTP SMTP</text>
+      <text x="12" y="83" font-size="11" fill="#000000">• Admin user CRUD &amp; status toggle</text>
+      <text x="12" y="108" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">DB: auth_schema · Redis: pwd_reset:*</text>
+    </g>
+
+    <!-- 3. ride-service -->
+    <g transform="translate(154,356)">
+      <rect width="260" height="128" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.7"/>
+      <rect width="260" height="28" rx="8" fill="#eaeaea"/>
+      <line x1="0" y1="28" x2="260" y2="28" stroke="#000000" stroke-width="1.2"/>
+      <text x="12" y="19" font-size="13" font-weight="700" fill="#000000">3. ride-service (:8003)</text>
+      <text x="12" y="47" font-size="11" fill="#000000">• Pricing Strategy + Surge (Peak/Rain)</text>
+      <text x="12" y="65" font-size="11" fill="#000000">• Auto-Dispatch + Reassign + Handover</text>
+      <text x="12" y="83" font-size="11" fill="#000000">• /ws/rides GPS 2-way, Chat, AI, Stats</text>
+      <text x="12" y="101" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Ext: WeatherAPI · Gemini AI</text>
+      <text x="12" y="117" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">DB: ride_schema (2 tbl) · Redis Lock</text>
+    </g>
+
+    <!-- 4. food-service -->
+    <g transform="translate(154,544)">
+      <rect width="260" height="130" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.7"/>
+      <rect width="260" height="28" rx="8" fill="#eaeaea"/>
+      <line x1="0" y1="28" x2="260" y2="28" stroke="#000000" stroke-width="1.2"/>
+      <text x="12" y="19" font-size="13" font-weight="700" fill="#000000">4. food-service (:8004)</text>
+      <text x="12" y="47" font-size="11" fill="#000000">• Haversine radius, Menu sold-out guard</text>
+      <text x="12" y="65" font-size="11" fill="#000000">• 3-Role FSM + 5m Auto-Cancel + Reassign</text>
+      <text x="12" y="83" font-size="11" fill="#000000">• /ws/orders Live, AI Recommend, Stats</text>
+      <text x="12" y="101" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Ext: Google Gemini AI</text>
+      <text x="12" y="117" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">DB: food_schema (3 tbl) · Redis Cart</text>
+    </g>
+
+    <!-- COL 2: Profiles, Geo & Marketing -->
+    <!-- 2. user-service -->
+    <g transform="translate(646,176)">
+      <rect width="280" height="122" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <rect width="280" height="28" rx="8" fill="#eaeaea"/>
+      <line x1="0" y1="28" x2="280" y2="28" stroke="#000000" stroke-width="1.2"/>
+      <text x="12" y="19" font-size="13" font-weight="700" fill="#000000">2. user-service (:8002)</text>
+      <text x="12" y="47" font-size="11" fill="#000000">• Customer Profile &amp; SavedAddress</text>
+      <text x="12" y="65" font-size="11" fill="#000000">• Driver KYC (pending→approved/rejected)</text>
+      <text x="12" y="83" font-size="11" fill="#000000">• Driver online toggle &amp; QR verification</text>
+      <text x="12" y="108" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">DB: user_schema (3 tbls)</text>
+    </g>
+
+    <!-- 5. map-service -->
+    <g transform="translate(646,356)">
+      <rect width="280" height="128" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.6"/>
+      <rect width="280" height="28" rx="8" fill="#eaeaea"/>
+      <line x1="0" y1="28" x2="280" y2="28" stroke="#000000" stroke-width="1.2"/>
+      <text x="12" y="19" font-size="13" font-weight="700" fill="#000000">5. map-service (:8005)</text>
+      <text x="12" y="47" font-size="11" fill="#000000">• OSRM Routing &amp; Haversine Fallback</text>
+      <text x="12" y="65" font-size="11" fill="#000000">• Nominatim Geocode / Reverse Geocode</text>
+      <text x="12" y="83" font-size="11" fill="#000000">• Driver GeoHash radius search</text>
+      <text x="12" y="101" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Ext: OSRM · Nominatim OSM</text>
+      <text x="12" y="117" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Store: Redis Geo (0 SQL tables)</text>
+    </g>
+
+    <!-- 8. promo-service -->
+    <g transform="translate(646,544)">
+      <rect width="280" height="130" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <rect width="280" height="28" rx="8" fill="#eaeaea"/>
+      <line x1="0" y1="28" x2="280" y2="28" stroke="#000000" stroke-width="1.2"/>
+      <text x="12" y="19" font-size="13" font-weight="700" fill="#000000">8. promo-service (:8008)</text>
+      <text x="12" y="47" font-size="11" fill="#000000">• Percentage / Fixed DiscountStrategy</text>
+      <text x="12" y="65" font-size="11" fill="#000000">• Admin Voucher CRUD + Active toggle</text>
+      <text x="12" y="83" font-size="11" fill="#000000">• Loyalty Tier (Bronze→Platinum)</text>
+      <text x="12" y="101" font-size="11" fill="#000000">• Flash Sale campaign</text>
+      <text x="12" y="117" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">DB: promo_schema · Redis: flash_sale</text>
+    </g>
+
+    <!-- COL 3: Settlement, Reputation & Realtime Push -->
+    <!-- 6. payment-service -->
+    <g transform="translate(1276,176)">
+      <rect width="408" height="122" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.7"/>
+      <rect width="408" height="28" rx="8" fill="#eaeaea"/>
+      <line x1="0" y1="28" x2="408" y2="28" stroke="#000000" stroke-width="1.2"/>
+      <text x="12" y="19" font-size="13" font-weight="700" fill="#000000">6. payment-service (:8006) — Async Consumer</text>
+      <text x="12" y="47" font-size="11" fill="#000000">• Wallet atomic debit/topup/withdraw + Ledger</text>
+      <text x="12" y="65" font-size="11" fill="#000000">• VNPay Sandbox Checkout + HMAC-SHA512 IPN + VAT 8%</text>
+      <text x="12" y="83" font-size="11" fill="#000000">• Auto-settle Kafka ride/order.completed (fallback cash)</text>
+      <text x="12" y="108" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">DB: payment_schema (2 tbls) · Ext: VNPay Sandbox</text>
+    </g>
+
+    <!-- 7. rating-service -->
+    <g transform="translate(1276,356)">
+      <rect width="340" height="128" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.5"/>
+      <rect width="340" height="28" rx="8" fill="#eaeaea"/>
+      <line x1="0" y1="28" x2="340" y2="28" stroke="#000000" stroke-width="1.2"/>
+      <text x="12" y="19" font-size="13" font-weight="700" fill="#000000">7. rating-service (:8007)</text>
+      <text x="12" y="47" font-size="11" fill="#000000">• 1..5 Star Reviews for Driver &amp; Restaurant</text>
+      <text x="12" y="65" font-size="11" fill="#000000">• Bayesian Weighted Reputation Score</text>
+      <text x="12" y="83" font-size="11" fill="#000000">• Supplies driver score to Auto-Dispatcher</text>
+      <text x="12" y="112" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">DB: rating_schema · Redis: rating:summary:*</text>
+    </g>
+
+    <!-- 9. notification-service -->
+    <g transform="translate(1276,544)">
+      <rect width="340" height="130" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.7"/>
+      <rect width="340" height="28" rx="8" fill="#eaeaea"/>
+      <line x1="0" y1="28" x2="340" y2="28" stroke="#000000" stroke-width="1.2"/>
+      <text x="12" y="19" font-size="13" font-weight="700" fill="#000000">9. notification-service (:8009) — Consumer</text>
+      <text x="12" y="47" font-size="11" fill="#000000">• Subscribes 9 Kafka topics (ride/order/pay/driver)</text>
+      <text x="12" y="65" font-size="11" fill="#000000">• CompositeDispatcher: WebSocket + FCM + SMTP</text>
+      <text x="12" y="83" font-size="11" fill="#000000">• /ws/notifications/{user_id} + Inbox API</text>
+      <text x="12" y="101" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">Ext: Firebase FCM · Gmail SMTP</text>
+      <text x="12" y="117" font-size="9.5" font-weight="600" fill="#000000" font-family="'IBM Plex Mono', monospace">DB: notification_schema (notifications)</text>
+    </g>
+
+    <!-- ==================== SHARED DATA & OBSERVABILITY LAYER (BOTTOM) ==================== -->
+    <g transform="translate(36,876)">
+      <rect width="540" height="122" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.4"/>
+      <text x="18" y="26" font-size="13.5" font-weight="700" fill="#000000">PostgreSQL 15 (:5432) — Logical Database-per-Service</text>
+      <text x="18" y="48" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">auth_schema · user_schema · ride_schema · food_schema</text>
+      <text x="18" y="68" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">payment_schema · rating_schema · promo_schema · notification_schema</text>
+      <text x="18" y="90" font-size="11" fill="#000000">Tổng 15 bảng SQL độc lập (không JOIN chéo schema) + map_schema dự phòng.</text>
+      <text x="18" y="108" font-size="11" fill="#000000">Tất cả dùng SQLAlchemy Async + asyncpg qua DatabaseManager chung.</text>
+    </g>
+
+    <g transform="translate(600,876)">
+      <rect width="556" height="122" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.4"/>
+      <text x="18" y="26" font-size="13.5" font-weight="700" fill="#000000">Redis 7 (:6379) — High-Speed Geo, Lock &amp; Cache</text>
+      <text x="18" y="48" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">• rideeat:geo:drivers:all / :{type} (map-service)</text>
+      <text x="18" y="68" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">• rideeat:dispatch:lock:{driver_id} (TTL 5s · ride/food)</text>
+      <text x="18" y="88" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">• food:cart:{uid} · pwd_reset:{email} · rideeat:weather:v2:wide:*</text>
+      <text x="18" y="108" font-size="11" fill="#000000" font-family="'IBM Plex Mono', monospace">• rating:summary:{type}:{id} · promo:flash_sale:active</text>
+    </g>
+
+    <g transform="translate(1180,876)">
+      <rect width="544" height="122" rx="8" fill="#ffffff" stroke="#000000" stroke-width="1.4"/>
+      <text x="18" y="26" font-size="13.5" font-weight="700" fill="#000000">Observability &amp; Shared Kernel (services/common)</text>
+      <text x="18" y="48" font-size="11" fill="#000000">• <tspan font-weight="700">InterServiceHttpClient</tspan>: Tự động lan truyền <tspan font-family="'IBM Plex Mono', monospace">X-Correlation-ID</tspan>.</text>
+      <text x="18" y="68" font-size="11" fill="#000000">• <tspan font-weight="700">ObservabilityManager</tspan>: Expose <tspan font-family="'IBM Plex Mono', monospace">/metrics</tspan> ở cả 9 service.</text>
+      <text x="18" y="88" font-size="11" fill="#000000">• <tspan font-weight="700">Prometheus (:9090)</tspan> scrape 10s → <tspan font-weight="700">Grafana (:3001)</tspan>.</text>
+      <text x="18" y="108" font-size="11" fill="#000000">• <tspan font-weight="700">DomainException</tspan>: Chuẩn hóa mã lỗi 401/403/404/409/422.</text>
+    </g>
+
+  </svg>
+</div>
+</body>
+</html>

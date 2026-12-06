@@ -3,9 +3,17 @@
 from datetime import datetime
 from typing import Dict, List, Optional, Set
 from sqlalchemy import exists, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import FoodOrder, MenuItem, Restaurant
+from app.models import (
+    FOOD_DELIVERY_DEFAULTS,
+    FoodDeliveryPricingConfig,
+    FoodOrder,
+    MenuItem,
+    Restaurant,
+    validate_food_delivery_pricing,
+)
 from services.common.domain.base_repository import SqlAlchemyRepository
 
 
@@ -196,3 +204,72 @@ class FoodOrderRepository(SqlAlchemyRepository[FoodOrder]):
         )
         result = await self._session.execute(stmt)
         return {str(drv): int(cnt) for drv, cnt in result.all() if drv}
+
+
+class FoodDeliveryPricingRepository(SqlAlchemyRepository[FoodDeliveryPricingConfig]):
+    """Repository persisting food delivery fee configuration in PostgreSQL."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__(session=session, model_cls=FoodDeliveryPricingConfig)
+
+    async def get_default_config(self) -> Optional[FoodDeliveryPricingConfig]:
+        stmt = select(FoodDeliveryPricingConfig).where(
+            FoodDeliveryPricingConfig.config_key == "default"
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_or_seed_default(self) -> FoodDeliveryPricingConfig:
+        row = await self.get_default_config()
+        if row is not None:
+            return row
+        row = FoodDeliveryPricingConfig(
+            id="food-delivery-default",
+            **FOOD_DELIVERY_DEFAULTS,
+        )
+        try:
+            return await self.save(row)
+        except IntegrityError:
+            if hasattr(self._session, "rollback"):
+                await self._session.rollback()
+            existing = await self.get_default_config()
+            if existing is not None:
+                return existing
+            raise
+
+    async def update_config(
+        self,
+        updates: Dict[str, float],
+        updated_by: Optional[str] = None,
+    ) -> FoodDeliveryPricingConfig:
+        row = await self.get_or_seed_default()
+        merged = {
+            "base_delivery_fee": float(updates.get("base_delivery_fee", row.base_delivery_fee) if updates.get("base_delivery_fee") is not None else row.base_delivery_fee),
+            "base_distance_km": float(updates.get("base_distance_km", row.base_distance_km) if updates.get("base_distance_km") is not None else row.base_distance_km),
+            "per_km_rate": float(updates.get("per_km_rate", row.per_km_rate) if updates.get("per_km_rate") is not None else row.per_km_rate),
+            "min_delivery_fee": float(updates.get("min_delivery_fee", row.min_delivery_fee) if updates.get("min_delivery_fee") is not None else row.min_delivery_fee),
+            "max_delivery_fee": float(updates.get("max_delivery_fee", row.max_delivery_fee) if updates.get("max_delivery_fee") is not None else row.max_delivery_fee),
+            "small_order_threshold": float(updates.get("small_order_threshold", row.small_order_threshold) if updates.get("small_order_threshold") is not None else row.small_order_threshold),
+            "small_order_fee": float(updates.get("small_order_fee", row.small_order_fee) if updates.get("small_order_fee") is not None else row.small_order_fee),
+            "peak_weather_surcharge": float(updates.get("peak_weather_surcharge", row.peak_weather_surcharge) if updates.get("peak_weather_surcharge") is not None else row.peak_weather_surcharge),
+        }
+        validate_food_delivery_pricing(merged)
+        row.base_delivery_fee = round(merged["base_delivery_fee"], 0)
+        row.base_distance_km = round(merged["base_distance_km"], 1)
+        row.per_km_rate = round(merged["per_km_rate"], 0)
+        row.min_delivery_fee = round(merged["min_delivery_fee"], 0)
+        row.max_delivery_fee = round(merged["max_delivery_fee"], 0)
+        row.small_order_threshold = round(merged["small_order_threshold"], 0)
+        row.small_order_fee = round(merged["small_order_fee"], 0)
+        row.peak_weather_surcharge = round(merged["peak_weather_surcharge"], 0)
+        if updated_by:
+            row.updated_by = updated_by
+        return await self.save(row)
+
+    async def reset_default(self, updated_by: Optional[str] = None) -> FoodDeliveryPricingConfig:
+        row = await self.get_or_seed_default()
+        for k, v in FOOD_DELIVERY_DEFAULTS.items():
+            setattr(row, k, v)
+        if updated_by:
+            row.updated_by = updated_by
+        return await self.save(row)
