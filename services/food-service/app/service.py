@@ -9,7 +9,14 @@ from fastapi import WebSocket
 
 from app.ai_recommender import FoodAIRecommender
 from app.cart_manager import RedisCartManager
-from app.models import FoodOrder, FoodOrderStatus, MenuItem, Restaurant
+from app.models import (
+    FOOD_DELIVERY_DEFAULTS,
+    FoodDeliveryPricingConfig,
+    FoodOrder,
+    FoodOrderStatus,
+    MenuItem,
+    Restaurant,
+)
 from app.repositories import FoodOrderRepository, MenuItemRepository, RestaurantRepository
 from app.schemas import (
     CartAddItemRequest,
@@ -267,15 +274,51 @@ class FoodApplicationService(BaseApplicationService[FoodOrderRepository]):
         return f"food:menu:{restaurant_id}"
 
     async def _compute_delivery_fee(self, distance_km: float, subtotal: float) -> float:
-        """Calculate food delivery fee using DB-persisted configuration (with VN default fallback)."""
+        """Calculate food delivery fee using DB config, falling back to Redis cache then VN defaults."""
         if self._delivery_pricing_repo is not None and hasattr(
             self._delivery_pricing_repo, "get_or_seed_default"
         ):
             try:
                 cfg = await self._delivery_pricing_repo.get_or_seed_default()
+                if self._cache is not None and hasattr(self._cache, "get_json"):
+                    try:
+                        if await self._cache.get_json("food:pricing:delivery") is None:
+                            await self._cache.set_json(
+                                "food:pricing:delivery",
+                                {
+                                    "base_delivery_fee": cfg.base_delivery_fee,
+                                    "base_distance_km": cfg.base_distance_km,
+                                    "per_km_rate": cfg.per_km_rate,
+                                    "min_delivery_fee": cfg.min_delivery_fee,
+                                    "max_delivery_fee": cfg.max_delivery_fee,
+                                    "small_order_threshold": cfg.small_order_threshold,
+                                    "small_order_fee": cfg.small_order_fee,
+                                    "peak_weather_surcharge": cfg.peak_weather_surcharge,
+                                },
+                                ttl_seconds=0,
+                            )
+                    except Exception:
+                        pass
                 return cfg.calculate_delivery_fee(distance_km=distance_km, subtotal=subtotal)
             except Exception as exc:
-                logger.warning("Failed reading DB delivery pricing, using VN default: %s", exc)
+                logger.warning("Failed reading DB delivery pricing, trying Redis cache: %s", exc)
+        if self._cache is not None and hasattr(self._cache, "get_json"):
+            try:
+                cached = await self._cache.get_json("food:pricing:delivery")
+                if isinstance(cached, dict) and "base_delivery_fee" in cached:
+                    ephemeral_cfg = FoodDeliveryPricingConfig(
+                        base_delivery_fee=float(cached.get("base_delivery_fee", FOOD_DELIVERY_DEFAULTS["base_delivery_fee"])),
+                        base_distance_km=float(cached.get("base_distance_km", FOOD_DELIVERY_DEFAULTS["base_distance_km"])),
+                        per_km_rate=float(cached.get("per_km_rate", FOOD_DELIVERY_DEFAULTS["per_km_rate"])),
+                        min_delivery_fee=float(cached.get("min_delivery_fee", FOOD_DELIVERY_DEFAULTS["min_delivery_fee"])),
+                        max_delivery_fee=float(cached.get("max_delivery_fee", FOOD_DELIVERY_DEFAULTS["max_delivery_fee"])),
+                        small_order_threshold=float(cached.get("small_order_threshold", FOOD_DELIVERY_DEFAULTS["small_order_threshold"])),
+                        small_order_fee=float(cached.get("small_order_fee", FOOD_DELIVERY_DEFAULTS["small_order_fee"])),
+                        peak_weather_surcharge=float(cached.get("peak_weather_surcharge", FOOD_DELIVERY_DEFAULTS["peak_weather_surcharge"])),
+                    )
+                    return ephemeral_cfg.calculate_delivery_fee(distance_km=distance_km, subtotal=subtotal)
+            except Exception as exc:
+                logger.warning("Failed reading Redis delivery pricing cache, using VN default: %s", exc)
         extra_km = max(0.0, float(distance_km) - 2.0)
         raw = 15000.0 + (extra_km * 4500.0)
         return round(min(60000.0, max(15000.0, raw)), 0)

@@ -75,6 +75,19 @@ def _serialize_delivery_pricing(row: Any) -> FoodDeliveryPricingResponse:
     return model
 
 
+def _delivery_cache_payload(row: Any) -> Dict[str, Any]:
+    return {
+        "base_delivery_fee": row.base_delivery_fee,
+        "base_distance_km": row.base_distance_km,
+        "per_km_rate": row.per_km_rate,
+        "min_delivery_fee": row.min_delivery_fee,
+        "max_delivery_fee": row.max_delivery_fee,
+        "small_order_threshold": row.small_order_threshold,
+        "small_order_fee": row.small_order_fee,
+        "peak_weather_surcharge": row.peak_weather_surcharge,
+    }
+
+
 @router.get("/api/food/pricing/delivery", response_model=FoodDeliveryPricingResponse)
 async def get_food_delivery_pricing(
     session: AsyncSession = Depends(get_db_session),
@@ -103,16 +116,7 @@ async def update_food_delivery_pricing(
         try:
             await redis_manager.set_json(
                 "food:pricing:delivery",
-                {
-                    "base_delivery_fee": row.base_delivery_fee,
-                    "base_distance_km": row.base_distance_km,
-                    "per_km_rate": row.per_km_rate,
-                    "min_delivery_fee": row.min_delivery_fee,
-                    "max_delivery_fee": row.max_delivery_fee,
-                    "small_order_threshold": row.small_order_threshold,
-                    "small_order_fee": row.small_order_fee,
-                    "peak_weather_surcharge": row.peak_weather_surcharge,
-                },
+                _delivery_cache_payload(row),
                 ttl_seconds=0,
             )
         except Exception:
@@ -132,7 +136,11 @@ async def reset_food_delivery_pricing(
     redis_manager = getattr(request.app.state, "redis_manager", None)
     if redis_manager is not None:
         try:
-            await redis_manager.delete("food:pricing:delivery")
+            await redis_manager.set_json(
+                "food:pricing:delivery",
+                _delivery_cache_payload(row),
+                ttl_seconds=0,
+            )
         except Exception:
             pass
     return _serialize_delivery_pricing(row)

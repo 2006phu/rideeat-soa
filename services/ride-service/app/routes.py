@@ -158,14 +158,8 @@ async def update_ride_pricing_config(
     _admin: CurrentUser = Depends(RequireRole(UserRole.ADMIN)),
 ) -> VehiclePricingConfigResponse:
     """Validate VN market Min-Max bounds, persist in PostgreSQL (Admin RBAC), and refresh Redis cache."""
-    canonical = RidePricingFactory.validate_pricing_bounds(
-        vehicle_type=vehicle_type,
-        base_fare=payload.base_fare,
-        per_km_rate=payload.per_km_rate,
-        per_minute_rate=payload.per_minute_rate,
-        min_fare=payload.min_fare,
-        max_surge_multiplier=payload.max_surge_multiplier,
-    )
+    canonical = RidePricingFactory.canonicalize_vehicle_type(vehicle_type)
+    spec = RidePricingFactory.PRICING_BOUNDS[canonical]
     strategy_cls = RidePricingFactory._STRATEGY_REGISTRY[canonical]
     default_strat = strategy_cls()
     pricing_repo = VehiclePricingRepository(session=session)
@@ -174,8 +168,21 @@ async def update_ride_pricing_config(
     base_val = payload.base_fare if payload.base_fare is not None else (existing_cfg.base_fare if existing_cfg else default_strat.base_fare)
     km_val = payload.per_km_rate if payload.per_km_rate is not None else (existing_cfg.per_km_rate if existing_cfg else default_strat.per_km_rate)
     min_val = payload.per_minute_rate if payload.per_minute_rate is not None else (existing_cfg.per_minute_rate if existing_cfg else default_strat.per_minute_rate)
-    min_fare_val = payload.min_fare if payload.min_fare is not None else (getattr(existing_cfg, "min_fare", base_val) if existing_cfg else base_val)
+    if payload.min_fare is not None:
+        min_fare_val = payload.min_fare
+    else:
+        existing_min = getattr(existing_cfg, "min_fare", base_val) if existing_cfg else base_val
+        min_fare_val = max(float(existing_min), float(base_val), float(spec["min_fare"][0]))
     max_surge_val = payload.max_surge_multiplier if payload.max_surge_multiplier is not None else (getattr(existing_cfg, "max_surge_multiplier", 2.5) if existing_cfg else 2.5)
+
+    RidePricingFactory.validate_pricing_bounds(
+        vehicle_type=canonical,
+        base_fare=base_val,
+        per_km_rate=km_val,
+        per_minute_rate=min_val,
+        min_fare=min_fare_val,
+        max_surge_multiplier=max_surge_val,
+    )
 
     # Persist to PostgreSQL FIRST so failed DB writes do not pollute in-memory pricing
     saved_row = await pricing_repo.upsert_pricing(

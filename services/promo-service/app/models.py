@@ -1,8 +1,9 @@
 """Domain Entities for Vouchers & Loyalty Program (OOP Encapsulation & Inheritance)."""
 
+import json
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, Dict, List, Optional
 from sqlalchemy import Boolean, DateTime, Float, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -152,3 +153,36 @@ class LoyaltyAccount(BaseORMModel, TimestampMixin):
             self.tier = LoyaltyTier.SILVER.value
         else:
             self.tier = LoyaltyTier.BRONZE.value
+
+
+class FlashSaleConfig(BaseORMModel, TimestampMixin):
+    """Database-persisted active Flash Sale campaign configuration."""
+
+    __tablename__ = "flash_sale_configs"
+    __table_args__ = {"extend_existing": True}
+
+    config_key: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False, default="default")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    campaign_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    voucher_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    bonus_discount_percent: Mapped[float] = mapped_column(Float, default=50.0, nullable=False)
+    featured_vouchers_json: Mapped[str] = mapped_column(
+        String(255), default='["GIAM20", "FREESHIP15K", "GRAB50"]', nullable=False
+    )
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    def to_campaign_dict(self, force_inactive: bool = False) -> Dict[str, Any]:
+        """Serialize FlashSaleConfig entity into API/Redis campaign dictionary."""
+        try:
+            featured: List[str] = json.loads(self.featured_vouchers_json or "[]")
+        except Exception:
+            featured = ["GIAM20", "FREESHIP15K", self.voucher_code]
+        exp = self.ends_at if self.ends_at.tzinfo is not None else self.ends_at.replace(tzinfo=timezone.utc)
+        return {
+            "active": False if force_inactive else bool(self.active),
+            "campaign_name": self.campaign_name,
+            "voucher_code": self.voucher_code,
+            "bonus_discount_percent": float(self.bonus_discount_percent),
+            "featured_vouchers": featured,
+            "ends_at": exp.isoformat(),
+        }

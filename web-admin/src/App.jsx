@@ -622,6 +622,7 @@ export default function App() {
   // Shared User & Wallet State
   const [walletBalance, setWalletBalance] = useState(500000);
   const [walletHoldingBalance, setWalletHoldingBalance] = useState(0);
+  const [pricingRefreshTick, setPricingRefreshTick] = useState(0);
   const isBookingRideRef = useRef(false);
   const isPlacingFoodOrderRef = useRef(false);
 
@@ -1665,7 +1666,7 @@ export default function App() {
       }
     }
 
-    const deliveryIncome = order.deliveryFee || 15000;
+    const deliveryIncome = Math.round((order.deliveryFee || 15000) * 0.9);
     setActiveFoodDelivery((prev) => (prev ? { ...prev, state: 'DELIVERED', pickedUp: true } : prev));
     if (isSimulationMode) {
       setDriverTodayIncome((prev) => prev + deliveryIncome);
@@ -2609,6 +2610,13 @@ Quy tắc giao tiếp:
           };
         })
       );
+      if ((evt.nextStatus === 'DELIVERED' || evt.nextStatus === 'CANCELLED') && !isSimulationModeRef.current) {
+        const uid = currentUserRef.current?.id;
+        if (uid) {
+          syncBackendWallet(uid);
+          setTimeout(() => syncBackendWallet(uid), 1200);
+        }
+      }
       setActiveFoodDelivery((curr) => {
         if (!curr || curr.orderId !== evt.orderId) return curr;
         if (evt.nextStatus === 'PREPARING') {
@@ -2821,6 +2829,13 @@ Quy tắc giao tiếp:
             setRatingTargetRide({ ...matchedRide, stage: 'COMPLETED', state: 'COMPLETED' });
             setShowRatingModal(true);
           }
+          if (evt.stage === 'COMPLETED' && !isSimulationModeRef.current) {
+            const uid = currentUserRef.current?.id;
+            if (uid) {
+              syncBackendWallet(uid);
+              setTimeout(() => syncBackendWallet(uid), 1200);
+            }
+          }
           playSoundChime('DRIVER');
         }
       } else if (activeRideRef.current?.ride_id === evt.rideId) {
@@ -2841,6 +2856,13 @@ Quy tắc giao tiếp:
           setActiveRide((curr) => (curr && curr.ride_id === evt.rideId ? { ...curr, state: 'COMPLETED' } : curr));
           if (currentUserRoleRef.current !== 'DRIVER' && currentUserRoleRef.current !== 'RESTAURANT') {
             setShowRatingModal(true);
+          }
+          if (!isSimulationModeRef.current) {
+            const uid = currentUserRef.current?.id;
+            if (uid) {
+              syncBackendWallet(uid);
+              setTimeout(() => syncBackendWallet(uid), 1200);
+            }
           }
           playSoundChime('DRIVER');
         }
@@ -2873,6 +2895,11 @@ Quy tắc giao tiếp:
       );
     });
 
+    // 8. Live Pricing Config Sync across tabs (Admin Base Fare / Delivery Fee updates)
+    const unsubPricingUpdated = soaEventBus.subscribe('PRICING_UPDATED', () => {
+      setPricingRefreshTick((t) => t + 1);
+    });
+
     return () => {
       unsubAll();
       unsubFoodOrder();
@@ -2885,6 +2912,7 @@ Quy tắc giao tiếp:
       unsubRideChat();
       unsubCustLoc();
       unsubDrvLoc();
+      unsubPricingUpdated();
     };
   }, [pickupId, selectedVehicleCode, locationsList]);
 
@@ -3414,7 +3442,14 @@ Quy tắc giao tiếp:
           setActiveFoodDelivery(null);
           return;
         }
-        setActiveFoodDelivery((curr) => {
+        if ((evt.nextStatus === 'DELIVERED' || evt.nextStatus === 'CANCELLED') && !isSimulationModeRef.current) {
+        const uid = currentUserRef.current?.id;
+        if (uid) {
+          syncBackendWallet(uid);
+          setTimeout(() => syncBackendWallet(uid), 1200);
+        }
+      }
+      setActiveFoodDelivery((curr) => {
           if (!curr || curr.orderId !== activeFoodDelivery.orderId) return curr;
           if (curr.state === mappedDriverState && curr.backendStatus === s) return curr;
           return {
@@ -4082,20 +4117,22 @@ Quy tắc giao tiếp:
     };
   }, [foodSearchQuery, foodMaxDistanceKm, pickupId, activeTab]);
 
+  useEffect(() => {
+    if (activeTab !== 'FOOD' && activeTab !== 'CART') return;
+    apiRegistry.food
+      .getDeliveryPricing()
+      .then((cfg) => {
+        if (cfg && cfg.base_delivery_fee != null) {
+          setFoodDeliveryPricing((prev) => ({ ...prev, ...cfg }));
+        }
+      })
+      .catch(() => {});
+  }, [activeTab, pricingRefreshTick]);
+
   // Real-time WebSocket Push for Menu Stock & Restaurant Open/Close (replaces 4s polling)
   useEffect(() => {
     const shouldListen = activeTab === 'FOOD' || activeTab === 'CART' || activeTab === 'MERCHANT';
     if (!shouldListen) return undefined;
-    if (activeTab === 'FOOD' || activeTab === 'CART') {
-      apiRegistry.food
-        .getDeliveryPricing()
-        .then((cfg) => {
-          if (cfg && cfg.base_delivery_fee != null) {
-            setFoodDeliveryPricing((prev) => ({ ...prev, ...cfg }));
-          }
-        })
-        .catch(() => {});
-    }
 
     let closedByCleanup = false;
     let ws = null;
@@ -4261,7 +4298,7 @@ Quy tắc giao tiếp:
           }
         });
     });
-  }, [pickupId, dropoffId, weather, isPeakHour, scheduledRide, scheduleDate, scheduleTime, selectedVoucherCode, selectedVehicleCode, vouchers, customLocations]);
+  }, [pickupId, dropoffId, weather, isPeakHour, scheduledRide, scheduleDate, scheduleTime, selectedVoucherCode, selectedVehicleCode, vouchers, customLocations, activeTab, pricingRefreshTick]);
 
   const handleSwapLocations = () => {
     const temp = pickupId;
@@ -4879,12 +4916,25 @@ Quy tắc giao tiếp:
         scheduled_at: scheduledAtIso
       });
       const isFromBackend = res?._mode === 'LIVE_BACKEND';
+      const verifiedFare =
+        isFromBackend && res?.final_price != null && Number.isFinite(Number(res.final_price))
+          ? Math.round(Number(res.final_price))
+          : currentVehicleEstimate.finalFare;
+
+      if (paymentMethod === 'WALLET' && walletBalance < verifiedFare) {
+        if (isFromBackend && res?.ride_id) {
+          await apiRegistry.ride.cancelRide(res.ride_id, 'Số dư ví không đủ theo giá cước mới nhất').catch(() => {});
+        }
+        throw new Error(
+          `Số dư ví không đủ theo giá cước mới nhất (${verifiedFare.toLocaleString('vi-VN')} đ). Vui lòng nạp thêm hoặc đổi phương thức thanh toán.`
+        );
+      }
 
       let payRes;
       try {
         payRes = await apiRegistry.payment.processTransaction({
           userId: currentUser?.id || 'demo-customer-001',
-          amount: currentVehicleEstimate.finalFare,
+          amount: verifiedFare,
           method: paymentMethod,
           referenceId: res.ride_id,
           referenceType: 'RIDE',
@@ -4901,10 +4951,10 @@ Quy tắc giao tiếp:
 
       if (paymentMethod === 'WALLET') {
         setWalletBalance((prev) => {
-          if (prev < currentVehicleEstimate.finalFare) return prev;
-          return Math.max(0, prev - currentVehicleEstimate.finalFare);
+          if (prev < verifiedFare) return prev;
+          return Math.max(0, prev - verifiedFare);
         });
-        setWalletHoldingBalance((prev) => prev + currentVehicleEstimate.finalFare);
+        setWalletHoldingBalance((prev) => prev + verifiedFare);
       }
 
       setTransactions((prev) => [{ ...payRes, type: 'DEBIT' }, ...prev]);
@@ -4942,8 +4992,8 @@ Quy tắc giao tiếp:
           dropoffName: dropoff.name,
           dropoffLat: dropoff.lat,
           dropoffLng: dropoff.lng,
-          fare: Math.round(currentVehicleEstimate.finalFare * 0.8),
-          customerFare: currentVehicleEstimate.finalFare,
+          fare: Math.round(verifiedFare * 0.8),
+          customerFare: verifiedFare,
           distanceKm: routeInfo.distance_km || 3.9,
           customerName: currentUser?.name || 'Khách hàng',
           customerPhone: '0901***888',
@@ -4974,7 +5024,7 @@ Quy tắc giao tiếp:
         durationMinutes: routeInfo.duration_minutes || 10,
         vehicleCode: currentVehicleEstimate.vehicleCode,
         vehicleName: currentVehicleEstimate.vehicleName,
-        fare: currentVehicleEstimate.finalFare,
+        fare: verifiedFare,
         paymentMethod,
         deliveryMode,
         scheduledAt: scheduledAtIso,
@@ -5298,20 +5348,26 @@ Quy tắc giao tiếp:
   const cartRestId = cart[0]?.restaurantId || selectedRestaurant?.id;
   const cartRest = restaurants.find((r) => r.id === cartRestId) || selectedRestaurant;
   const cartDeliveryPoint = locationsList.find((l) => l.id === pickupId) || locationsList[0];
-  const cartDistanceKm =
-    cart.length === 0
-      ? 0
-      : cartRest?.latitude != null &&
-          cartRest?.longitude != null &&
-          cartDeliveryPoint?.lat != null &&
-          cartDeliveryPoint?.lng != null
-        ? apiRegistry.map.constructor.haversineKm(
-            cartRest.latitude,
-            cartRest.longitude,
-            cartDeliveryPoint.lat,
-            cartDeliveryPoint.lng
-          )
-        : cartRest?.distanceKm ?? 1.0;
+  const cartDistanceKm = (() => {
+    if (cart.length === 0) return 0;
+    if (
+      cartRest?.latitude != null &&
+      cartRest?.longitude != null &&
+      cartDeliveryPoint?.lat != null &&
+      cartDeliveryPoint?.lng != null
+    ) {
+      const toRad = (deg) => (deg * Math.PI) / 180;
+      const dLat = toRad(cartDeliveryPoint.lat - cartRest.latitude);
+      const dLng = toRad(cartDeliveryPoint.lng - cartRest.longitude);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(cartRest.latitude)) *
+          Math.cos(toRad(cartDeliveryPoint.lat)) *
+          Math.sin(dLng / 2) ** 2;
+      return 6371.0 * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    }
+    return cartRest?.distanceKm ?? 1.0;
+  })();
   const deliveryFee = (() => {
     if (cart.length === 0) return 0;
     const baseFee = Number(foodDeliveryPricing?.base_delivery_fee ?? 15000);
@@ -5626,7 +5682,7 @@ Quy tắc giao tiếp:
     if (currentUser?.id) {
       syncBackendWallet(currentUser.id);
     }
-  }, [currentUser?.id]);
+  }, [currentUser?.id, activeTab === 'WALLET']);
 
   // Handle VNPay Sandbox browser redirect return URL (?vnpay_status=success|failed&txn_ref=...&amount=...)
   useEffect(() => {

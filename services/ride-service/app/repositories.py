@@ -254,7 +254,7 @@ class VehiclePricingRepository(SqlAlchemyRepository[VehiclePricingConfig]):
         defaults_map = {c[0]: c for c in self.DEFAULT_CONFIGS}
         default_tuple = defaults_map.get(canonical)
         default_name = default_tuple[1] if default_tuple else canonical
-        default_min_fare = default_tuple[5] if default_tuple else round(float(base_fare), 0)
+        default_min_fare = max(default_tuple[5] if default_tuple else round(float(base_fare), 0), round(float(base_fare), 0))
         default_max_surge = default_tuple[6] if default_tuple else 2.5
 
         row = await self.get_by_vehicle_type(canonical)
@@ -281,6 +281,8 @@ class VehiclePricingRepository(SqlAlchemyRepository[VehiclePricingConfig]):
         row.per_minute_rate = round(float(per_minute_rate), 0)
         if min_fare is not None:
             row.min_fare = round(float(min_fare), 0)
+        elif (row.min_fare or 0.0) < row.base_fare:
+            row.min_fare = row.base_fare
         if max_surge_multiplier is not None:
             row.max_surge_multiplier = round(float(max_surge_multiplier), 2)
         if updated_by:

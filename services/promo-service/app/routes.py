@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.common.exceptions import ForbiddenAccessException
 from services.common.security.firebase_auth import CurrentUser, RequireRole, UserRole, get_current_user
-from app.repositories import LoyaltyAccountRepository, VoucherRepository
+from app.repositories import FlashSaleConfigRepository, LoyaltyAccountRepository, VoucherRepository
 from app.schemas import (
     ApplyVoucherRequest,
     ApplyVoucherResponse,
@@ -35,6 +35,7 @@ def get_promo_service(
 ) -> PromoApplicationService:
     voucher_repo = VoucherRepository(session)
     loyalty_repo = LoyaltyAccountRepository(session)
+    flash_sale_repo = FlashSaleConfigRepository(session)
     redis_manager = getattr(request.app.state, "redis_manager", None)
     kafka_bus = getattr(request.app.state, "kafka_bus", None)
     return PromoApplicationService(
@@ -42,6 +43,7 @@ def get_promo_service(
         loyalty_repository=loyalty_repo,
         cache_provider=redis_manager,
         event_publisher=kafka_bus,
+        flash_sale_repository=flash_sale_repo,
     )
 
 

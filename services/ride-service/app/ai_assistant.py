@@ -26,9 +26,13 @@ class RideAIAssistant:
         dist = distance_km if distance_km is not None and distance_km > 0 else 5.0
         dur = duration_minutes if duration_minutes is not None and duration_minutes > 0 else 15.0
 
+        safe_surge = max(1.0, float(surge_multiplier or 1.0))
         fares = {
-            vtype: RidePricingFactory.create_strategy(vtype, surge_multiplier).calculate_fare(dist, dur)
-            for vtype in ("motorbike", "car_4", "car_7")
+            vtype: RidePricingFactory.create_strategy(
+                vtype,
+                min(safe_surge, RidePricingFactory.get_max_surge_for(vtype)),
+            ).calculate_fare(dist, dur)
+            for vtype in ("motorbike", "car_4", "car_7", "luxury")
         }
 
         if self._api_key:
@@ -71,7 +75,7 @@ class RideAIAssistant:
             "You are RideEat AI Assistant, a helpful Vietnamese/English ride-hailing support agent. "
             f"Context: distance={distance_km:.1f}km, duration={duration_minutes:.0f}min, surge={surge_multiplier}x. "
             f"Estimated fares: Motorbike={fares['motorbike']:,.0f} VND, Car 4-seat={fares['car_4']:,.0f} VND, "
-            f"Car 7-seat={fares['car_7']:,.0f} VND. "
+            f"Car 7-seat={fares['car_7']:,.0f} VND, Luxury VIP={fares['luxury']:,.0f} VND. "
             f"Customer question: {question}. Provide a concise, friendly, accurate response."
         )
         body = {"contents": [{"parts": [{"text": prompt}]}]}
@@ -116,5 +120,6 @@ class RideAIAssistant:
         return (
             f"Dự kiến cước phí cho quãng đường {distance_km:.1f} km (~{duration_minutes:.0f} phút, hệ số {surge_multiplier}x): "
             f"Xe máy: {fares['motorbike']:,.0f} VND | Ô tô 4 chỗ: {fares['car_4']:,.0f} VND | "
-            f"Ô tô 7 chỗ: {fares['car_7']:,.0f} VND. Áp mã khuyến mãi khi đặt để được giảm thêm!"
+            f"Ô tô 7 chỗ: {fares['car_7']:,.0f} VND | Luxury VIP: {fares['luxury']:,.0f} VND. "
+            "Áp mã khuyến mãi khi đặt để được giảm thêm!"
         )

@@ -21,7 +21,11 @@ from services.common.cache.redis_client import RedisManager
 from services.common.domain.auto_dispatcher import DriverAutoDispatcher
 from services.common.domain.base_service import BaseApplicationService
 from services.common.domain.stats import build_daily_weekly_stats, build_partner_earnings_stats
-from services.common.exceptions import EntityNotFoundException
+from services.common.exceptions import (
+    BusinessRuleViolationException,
+    EntityNotFoundException,
+    ExternalServiceException,
+)
 from services.common.http_client import InterServiceHttpClient
 from services.common.messaging.interfaces import IEventPublisher
 from services.common.observability.telemetry import record_order_state_transition
@@ -163,27 +167,37 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         customer_id: Optional[str] = None,
         consume_voucher: bool = False,
     ) -> float:
-        """Validate promo code via promo-service with deterministic local fallback."""
+        """Validate promo code via promo-service; reject 4xx invalid/disabled vouchers without falling back."""
         if not promo_code or not promo_code.strip():
             return 0.0
         code = promo_code.strip().upper()
-        promo_resp = await self._promo_client.request(
-            method="POST",
-            path="/api/promos/validate",
-            json_body={
-                "code": code,
-                "order_amount": order_amount,
-                "service_type": "ride",
-                "user_id": customer_id or "guest",
-                "consume_voucher": consume_voucher,
-            },
-            raise_on_error=False,
-        )
-        if promo_resp and isinstance(promo_resp, dict):
-            if "discount_amount" in promo_resp:
-                return min(order_amount, max(0.0, round(float(promo_resp["discount_amount"]), 0)))
+        if self._promo_client is not None:
+            try:
+                promo_resp = await self._promo_client.request(
+                    method="POST",
+                    path="/api/promos/validate",
+                    json_body={
+                        "code": code,
+                        "order_amount": order_amount,
+                        "service_type": "ride",
+                        "user_id": customer_id or "guest",
+                        "consume_voucher": consume_voucher,
+                    },
+                    raise_on_error=True,
+                )
+                if promo_resp and isinstance(promo_resp, dict) and "discount_amount" in promo_resp:
+                    return min(order_amount, max(0.0, round(float(promo_resp["discount_amount"]), 0)))
+            except ExternalServiceException as exc:
+                err_msg = str(exc)
+                if any(token in err_msg for token in ("Client error", "400", "404", "422")):
+                    if consume_voucher:
+                        raise BusinessRuleViolationException(
+                            f"Mã khuyến mãi '{code}' không hợp lệ, đã tắt hoặc chưa đủ điều kiện áp dụng."
+                        )
+                    return 0.0
+                self.logger.warning(f"Promo service unavailable during ride validation, using fallback: {err_msg}")
 
-        # Built-in fallback promo rules when promo-service is unreachable
+        # Built-in fallback promo rules ONLY when promo-service is unreachable (network / 5xx)
         if code in ("RIDEEAT20", "PROMO20", "GIAM20"):
             return min(30000.0, round(order_amount * 0.20, 0))
         if code in ("WELCOME50", "RIDEEAT50"):
@@ -856,7 +870,8 @@ class RideApplicationService(BaseApplicationService[RideRepository]):
         duration_minutes: Optional[float] = None,
         surge_multiplier: float = 1.0,
     ) -> Dict[str, Any]:
-        """Delegate customer support / fare inquiry to RideAIAssistant."""
+        """Delegate customer support / fare inquiry to RideAIAssistant using latest DB pricing."""
+        await self._sync_pricing_from_db()
         return await self._ai_assistant.answer_support_query(
             question=question,
             distance_km=distance_km,

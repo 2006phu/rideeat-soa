@@ -137,8 +137,17 @@ class LuxuryPricingStrategy(BaseVehiclePricingStrategy):
         )
 
     def calculate_fare(self, distance_km: float, duration_minutes: float) -> float:
-        raw_total = super().calculate_fare(distance_km, duration_minutes)
-        return round(raw_total * 1.15 + 15000.0, 0)
+        safe_dist = max(0.0, float(distance_km))
+        safe_dur = max(0.0, float(duration_minutes))
+        linear = (
+            self._base_fare
+            + (safe_dist * self._per_km_rate)
+            + (safe_dur * self._per_minute_rate)
+        )
+        vip_total = linear * 1.15 + 15000.0
+        if self._min_fare > 0:
+            vip_total = max(vip_total, self._min_fare)
+        return round(vip_total, 0)
 
 
 class SurgePricingDecorator(IRidePricingStrategy):
@@ -302,6 +311,16 @@ class RidePricingFactory:
                     f"{field_labels[key]} cho hạng '{canonical}' phải nằm trong khoảng {fmt_low}{unit} – {fmt_high}{unit}.",
                     details={"vehicle_type": canonical, "field": key, "value": val, "min": low, "max": high},
                 )
+        if base_fare is not None and min_fare is not None and float(min_fare) < float(base_fare):
+            raise BusinessRuleViolationException(
+                f"Giá cước tối thiểu cho hạng '{canonical}' không được thấp hơn Giá mở cửa ({int(float(base_fare)):,}đ).",
+                details={
+                    "vehicle_type": canonical,
+                    "field": "min_fare",
+                    "min_fare": float(min_fare),
+                    "base_fare": float(base_fare),
+                },
+            )
         return canonical
 
     @classmethod
@@ -337,14 +356,8 @@ class RidePricingFactory:
         max_surge_multiplier: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Validate Vietnam market bounds and update dynamic base pricing overrides."""
-        canonical = cls.validate_pricing_bounds(
-            vehicle_type=vehicle_type,
-            base_fare=base_fare,
-            per_km_rate=per_km_rate,
-            per_minute_rate=per_minute_rate,
-            min_fare=min_fare,
-            max_surge_multiplier=max_surge_multiplier,
-        )
+        canonical = cls.canonicalize_vehicle_type(vehicle_type)
+        spec = cls.PRICING_BOUNDS[canonical]
         default_strat = cls._STRATEGY_REGISTRY[canonical]()
         current = dict(
             cls._OVERRIDES.get(
@@ -353,21 +366,42 @@ class RidePricingFactory:
                     "base_fare": default_strat.base_fare,
                     "per_km_rate": default_strat.per_km_rate,
                     "per_minute_rate": default_strat.per_minute_rate,
-                    "min_fare": default_strat.base_fare,
+                    "min_fare": max(default_strat.base_fare, spec["min_fare"][0]),
                     "max_surge_multiplier": 2.5,
                 },
             )
         )
-        if base_fare is not None:
-            current["base_fare"] = round(float(base_fare), 0)
-        if per_km_rate is not None:
-            current["per_km_rate"] = round(float(per_km_rate), 0)
-        if per_minute_rate is not None:
-            current["per_minute_rate"] = round(float(per_minute_rate), 0)
+        resolved_base = round(float(base_fare), 0) if base_fare is not None else float(current["base_fare"])
+        resolved_km = round(float(per_km_rate), 0) if per_km_rate is not None else float(current["per_km_rate"])
+        resolved_min_rate = (
+            round(float(per_minute_rate), 0)
+            if per_minute_rate is not None
+            else float(current["per_minute_rate"])
+        )
         if min_fare is not None:
-            current["min_fare"] = round(float(min_fare), 0)
-        if max_surge_multiplier is not None:
-            current["max_surge_multiplier"] = round(float(max_surge_multiplier), 2)
+            resolved_min_fare = round(float(min_fare), 0)
+        else:
+            resolved_min_fare = max(float(current["min_fare"]), resolved_base, float(spec["min_fare"][0]))
+        resolved_max_surge = (
+            round(float(max_surge_multiplier), 2)
+            if max_surge_multiplier is not None
+            else float(current["max_surge_multiplier"])
+        )
+
+        cls.validate_pricing_bounds(
+            vehicle_type=canonical,
+            base_fare=resolved_base,
+            per_km_rate=resolved_km,
+            per_minute_rate=resolved_min_rate,
+            min_fare=resolved_min_fare,
+            max_surge_multiplier=resolved_max_surge,
+        )
+
+        current["base_fare"] = resolved_base
+        current["per_km_rate"] = resolved_km
+        current["per_minute_rate"] = resolved_min_rate
+        current["min_fare"] = resolved_min_fare
+        current["max_surge_multiplier"] = resolved_max_surge
 
         cls._OVERRIDES[canonical] = current
         return {"vehicle_type": canonical, **current}

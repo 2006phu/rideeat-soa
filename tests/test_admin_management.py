@@ -176,7 +176,7 @@ class TestAdminManagement(unittest.IsolatedAsyncioTestCase):
         promo_schemas, promo_service_mod = _load_service(
             "promo-service",
             ["schemas", "service"],
-            ["vouchers", "loyalty_accounts"],
+            ["vouchers", "loyalty_accounts", "flash_sale_configs"],
         )
 
         service = promo_service_mod.PromoApplicationService(
@@ -312,7 +312,7 @@ class TestAdminManagement(unittest.IsolatedAsyncioTestCase):
             403,
         )
 
-        (promo_routes,) = _load_service("promo-service", ["routes"], ["vouchers", "loyalty_accounts"])
+        (promo_routes,) = _load_service("promo-service", ["routes"], ["vouchers", "loyalty_accounts", "flash_sale_configs"])
         promo_app = FastAPI()
         register_exception_handlers(promo_app)
         promo_app.include_router(promo_routes.router)
@@ -839,6 +839,179 @@ class TestAdminManagement(unittest.IsolatedAsyncioTestCase):
         finally:
             sync_session.close()
             engine.dispose()
+
+    async def test_pricing_invariants_promo_guard_food_redis_and_flash_sale_db(self) -> None:
+        """Verifies cross-field min_fare >= base_fare, Luxury clamp, ride 4xx promo guard, food Redis fallback, and DB Flash Sale."""
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+        from sqlalchemy.pool import StaticPool
+        from services.common.exceptions import ExternalServiceException
+
+        # 1. Ride pricing cross-field invariant (min_fare >= base_fare) + Luxury min_fare clamp + partial luxury PUT
+        ride_models, ride_pricing, ride_repos, ride_routes, ride_service_mod = _load_service(
+            "ride-service",
+            ["models", "pricing_strategy", "repositories", "routes", "service"],
+            ["rides", "ride_messages", "vehicle_pricing_configs"],
+        )
+        orig_overrides = dict(ride_pricing.RidePricingFactory._OVERRIDES)
+        ride_engine = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        ride_models.VehiclePricingConfig.__table__.create(ride_engine)
+        ride_session = Session(ride_engine)
+        try:
+            with self.assertRaises(BusinessRuleViolationException):
+                ride_pricing.RidePricingFactory.validate_pricing_bounds(
+                    "motorbike", base_fare=20000.0, min_fare=12000.0
+                )
+
+            ride_pricing.RidePricingFactory.update_pricing_config(
+                "luxury",
+                base_fare=50000.0,
+                per_km_rate=18000.0,
+                per_minute_rate=500.0,
+                min_fare=130000.0,
+            )
+            lux_strat = ride_pricing.RidePricingFactory.create_strategy("luxury", surge_multiplier=1.0)
+            self.assertEqual(lux_strat.calculate_fare(1.0, 2.0), 130000.0)
+
+            app = FastAPI()
+            register_exception_handlers(app)
+            app.include_router(ride_routes.router)
+            app.dependency_overrides[ride_routes.get_db_session] = lambda: _SyncSessionAsyncAdapter(ride_session)
+            verifier = FirebaseAuthVerifier()
+            admin_token = verifier.create_signed_token("adm-1", "a@rideeat.vn", "admin")
+            client = TestClient(app)
+
+            bad_cross = client.put(
+                "/api/rides/pricing/motorbike",
+                json={"base_fare": 20000.0, "min_fare": 12000.0},
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+            self.assertEqual(bad_cross.status_code, 422)
+
+            lux_partial = client.put(
+                "/api/rides/pricing/luxury",
+                json={"base_fare": 45000.0},
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+            self.assertEqual(lux_partial.status_code, 200)
+            self.assertGreaterEqual(lux_partial.json()["min_fare"], 50000.0)
+
+            # 2. RideApplicationService._resolve_promo_discount must NOT fall back to hardcoded 20% on 4xx promo error
+            class _RejectingPromoClient:
+                async def request(self, **kwargs):
+                    raise ExternalServiceException("promo-service", "Client error 422: Voucher inactive")
+
+            ride_svc = ride_service_mod.RideApplicationService(
+                repository=ride_repos.RideRepository(_SyncSessionAsyncAdapter(ride_session)),
+                event_publisher=None,
+                map_client=None,
+                promo_client=_RejectingPromoClient(),
+                ws_manager=None,
+                ai_assistant=None,
+            )
+            est_disc = await ride_svc._resolve_promo_discount("GIAM20", 100000.0, "cust-1", consume_voucher=False)
+            self.assertEqual(est_disc, 0.0)
+            with self.assertRaises(BusinessRuleViolationException):
+                await ride_svc._resolve_promo_discount("GIAM20", 100000.0, "cust-1", consume_voucher=True)
+        finally:
+            ride_session.close()
+            ride_pricing.RidePricingFactory._OVERRIDES = orig_overrides
+            ride_engine.dispose()
+
+        # 3. FoodApplicationService._compute_delivery_fee reads Redis cache when DB repo is unavailable
+        (food_service_mod,) = _load_service(
+            "food-service",
+            ["service"],
+            ["restaurants", "menu_items", "food_orders", "food_delivery_pricing_configs"],
+        )
+
+        class _FakeRedisCache:
+            def __init__(self, data):
+                self._data = data
+
+            async def get_json(self, key):
+                return self._data.get(key)
+
+        food_svc = food_service_mod.FoodApplicationService(
+            order_repository=None,
+            restaurant_repository=None,
+            menu_repository=None,
+            cache_provider=_FakeRedisCache(
+                {
+                    "food:pricing:delivery": {
+                        "base_delivery_fee": 20000.0,
+                        "base_distance_km": 2.0,
+                        "per_km_rate": 6000.0,
+                        "min_delivery_fee": 20000.0,
+                        "max_delivery_fee": 70000.0,
+                        "small_order_threshold": 50000.0,
+                        "small_order_fee": 3000.0,
+                        "peak_weather_surcharge": 0.0,
+                    }
+                }
+            ),
+            cart_manager=None,
+            event_publisher=None,
+            promo_client=None,
+            ws_manager=None,
+            ai_recommender=None,
+            delivery_pricing_repo=None,
+        )
+        # 4km, 35k subtotal: 20,000 + (4-2)*6,000 + 3,000 small order = 35,000 VND
+        self.assertEqual(await food_svc._compute_delivery_fee(distance_km=4.0, subtotal=35000.0), 35000.0)
+
+        # 4. PromoApplicationService Flash Sale persists in SQLite/PostgreSQL across empty Redis cache
+        promo_models, promo_repos, promo_schemas, promo_service_mod = _load_service(
+            "promo-service",
+            ["models", "repositories", "schemas", "service"],
+            ["vouchers", "loyalty_accounts", "flash_sale_configs"],
+        )
+        promo_engine = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        promo_models.FlashSaleConfig.__table__.create(promo_engine)
+        promo_session = Session(promo_engine)
+        try:
+            class _EmptyRedis:
+                def __init__(self):
+                    self.store = {}
+
+                async def get_json(self, key):
+                    return self.store.get(key)
+
+                async def set_json(self, key, value, ttl_seconds=0):
+                    self.store[key] = value
+
+            redis_cache = _EmptyRedis()
+            flash_repo = promo_repos.FlashSaleConfigRepository(_SyncSessionAsyncAdapter(promo_session))
+            promo_svc = promo_service_mod.PromoApplicationService(
+                voucher_repository=_FakeVoucherRepo(),
+                loyalty_repository=_FakeLoyaltyRepo(),
+                cache_provider=redis_cache,
+                flash_sale_repository=flash_repo,
+            )
+            await promo_svc.activate_flash_sale(
+                promo_schemas.FlashSaleConfigRequest(
+                    campaign_name="Flash Weekend DB",
+                    voucher_code="TET2026",
+                    bonus_discount_percent=40.0,
+                    ttl_seconds=1200,
+                )
+            )
+            redis_cache.store.clear()  # Simulate Redis restart/eviction
+            restored = await promo_svc.get_active_flash_sale()
+            self.assertTrue(restored["active"])
+            self.assertEqual(restored["campaign_name"], "Flash Weekend DB")
+            self.assertEqual(restored["voucher_code"], "TET2026")
+        finally:
+            promo_session.close()
+            promo_engine.dispose()
 
 
 if __name__ == "__main__":

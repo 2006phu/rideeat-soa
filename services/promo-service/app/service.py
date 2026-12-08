@@ -32,10 +32,12 @@ class PromoApplicationService(BaseApplicationService[VoucherRepository]):
         loyalty_repository: LoyaltyAccountRepository,
         cache_provider: Optional[ICacheProvider] = None,
         event_publisher: Optional[IEventPublisher] = None,
+        flash_sale_repository: Optional[Any] = None,
     ) -> None:
         super().__init__(repository=voucher_repository, event_publisher=event_publisher)
         self._loyalty_repo = loyalty_repository
         self._cache = cache_provider
+        self._flash_sale_repo = flash_sale_repository
 
     async def list_vouchers(self) -> List[Voucher]:
         """Return all active promotional vouchers."""
@@ -162,20 +164,51 @@ class PromoApplicationService(BaseApplicationService[VoucherRepository]):
         )
 
     async def get_active_flash_sale(self) -> Dict[str, Any]:
-        """Get active flash-sale campaign stored in Redis with TTL."""
+        """Get active flash-sale campaign from Redis cache or PostgreSQL persistence."""
         if self._cache is not None:
             cached = await self._cache.get_json(self.FLASH_SALE_CACHE_KEY)
             if cached is not None:
                 return cached
 
+        now = datetime.now(timezone.utc)
+        if self._flash_sale_repo is not None and hasattr(self._flash_sale_repo, "get_active_config"):
+            db_cfg = await self._flash_sale_repo.get_active_config()
+            if db_cfg is not None:
+                exp = (
+                    db_cfg.ends_at
+                    if db_cfg.ends_at.tzinfo is not None
+                    else db_cfg.ends_at.replace(tzinfo=timezone.utc)
+                )
+                remaining_sec = int((exp - now).total_seconds())
+                if db_cfg.active and remaining_sec > 0:
+                    campaign_dict = db_cfg.to_campaign_dict()
+                    if self._cache is not None:
+                        await self._cache.set_json(
+                            self.FLASH_SALE_CACHE_KEY,
+                            campaign_dict,
+                            ttl_seconds=max(1, remaining_sec),
+                        )
+                    return campaign_dict
+                return db_cfg.to_campaign_dict(force_inactive=True)
+
+        ends_at_dt = now + timedelta(minutes=30)
         default_campaign = {
             "active": True,
             "campaign_name": "Siêu Sale Giờ Vàng RideEat",
             "voucher_code": "GRAB50",
             "bonus_discount_percent": 50.0,
             "featured_vouchers": ["GIAM20", "FREESHIP15K", "GRAB50"],
-            "ends_at": (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(),
+            "ends_at": ends_at_dt.isoformat(),
         }
+        if self._flash_sale_repo is not None and hasattr(self._flash_sale_repo, "upsert_config"):
+            await self._flash_sale_repo.upsert_config(
+                campaign_name=default_campaign["campaign_name"],
+                voucher_code=default_campaign["voucher_code"],
+                bonus_discount_percent=default_campaign["bonus_discount_percent"],
+                featured_vouchers=default_campaign["featured_vouchers"],
+                ends_at=ends_at_dt,
+                active=True,
+            )
         if self._cache is not None:
             await self._cache.set_json(
                 self.FLASH_SALE_CACHE_KEY, default_campaign, ttl_seconds=1800
@@ -183,17 +216,27 @@ class PromoApplicationService(BaseApplicationService[VoucherRepository]):
         return default_campaign
 
     async def activate_flash_sale(self, payload: FlashSaleConfigRequest) -> Dict[str, Any]:
-        """Configure and cache a Redis TTL-backed flash-sale campaign."""
+        """Persist flash-sale campaign in PostgreSQL and cache it in Redis with TTL."""
+        code = payload.voucher_code.upper().strip()
+        featured = ["GIAM20", "FREESHIP15K", code]
+        ends_at_dt = datetime.now(timezone.utc) + timedelta(seconds=payload.ttl_seconds)
         campaign = {
             "active": True,
             "campaign_name": payload.campaign_name,
-            "voucher_code": payload.voucher_code.upper().strip(),
+            "voucher_code": code,
             "bonus_discount_percent": payload.bonus_discount_percent,
-            "featured_vouchers": ["GIAM20", "FREESHIP15K", payload.voucher_code.upper().strip()],
-            "ends_at": (
-                datetime.now(timezone.utc) + timedelta(seconds=payload.ttl_seconds)
-            ).isoformat(),
+            "featured_vouchers": featured,
+            "ends_at": ends_at_dt.isoformat(),
         }
+        if self._flash_sale_repo is not None and hasattr(self._flash_sale_repo, "upsert_config"):
+            await self._flash_sale_repo.upsert_config(
+                campaign_name=payload.campaign_name,
+                voucher_code=code,
+                bonus_discount_percent=payload.bonus_discount_percent,
+                featured_vouchers=featured,
+                ends_at=ends_at_dt,
+                active=True,
+            )
         if self._cache is not None:
             await self._cache.set_json(
                 self.FLASH_SALE_CACHE_KEY, campaign, ttl_seconds=payload.ttl_seconds

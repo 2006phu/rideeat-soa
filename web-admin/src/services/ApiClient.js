@@ -196,7 +196,7 @@ export const soaEventBus = new ClientEventBus();
  * ============================================================================
  */
 export class AbstractVehicle {
-  constructor(code, name, icon, baseFare, perKmRate, perMinuteRate, capacity) {
+  constructor(code, name, icon, baseFare, perKmRate, perMinuteRate, capacity, minFare = null) {
     if (new.target === AbstractVehicle) {
       throw new Error('AbstractVehicle cannot be instantiated directly');
     }
@@ -207,10 +207,12 @@ export class AbstractVehicle {
     this.perKmRate = perKmRate;
     this.perMinuteRate = perMinuteRate;
     this.capacity = capacity;
+    this.minFare = minFare ?? baseFare;
   }
 
   calculateBaseFare(distanceKm, durationMinutes) {
-    return this.baseFare + distanceKm * this.perKmRate + durationMinutes * this.perMinuteRate;
+    const raw = this.baseFare + distanceKm * this.perKmRate + durationMinutes * this.perMinuteRate;
+    return Math.max(this.minFare || 0, raw);
   }
 }
 
@@ -237,8 +239,9 @@ export class LuxuryLimousineVehicle extends AbstractVehicle {
     super('LUXURY', 'RideEat Luxury VIP', '🚘', 65000, 21000, 1800, 4);
   }
   calculateBaseFare(distanceKm, durationMinutes) {
-    // Polymorphic override: VIP lounge & concierge service fee
-    return super.calculateBaseFare(distanceKm, durationMinutes) * 1.15 + 15000;
+    // Polymorphic override: VIP lounge & concierge service fee before minFare clamp
+    const linear = this.baseFare + distanceKm * this.perKmRate + durationMinutes * this.perMinuteRate;
+    return Math.max(this.minFare || 0, linear * 1.15 + 15000);
   }
 }
 
@@ -260,6 +263,37 @@ export const VEHICLE_CATALOG = [
   new Car7SeatVehicle(),
   new LuxuryLimousineVehicle()
 ];
+
+export function syncVehicleCatalogPricing(configs) {
+  const list = Array.isArray(configs) ? configs : Array.isArray(configs?.items) ? configs.items : [];
+  if (list.length === 0) return;
+  const codeMap = {
+    motorbike: 'BIKE',
+    bike: 'BIKE',
+    car_4: 'CAR_4',
+    car4: 'CAR_4',
+    car_7: 'CAR_7',
+    car7: 'CAR_7',
+    luxury: 'LUXURY'
+  };
+  list.forEach((cfg) => {
+    const frontCode = codeMap[String(cfg?.vehicle_type || '').toLowerCase()];
+    const vehicle = VEHICLE_CATALOG.find((v) => v.code === frontCode);
+    if (!vehicle) return;
+    if (cfg.base_fare != null && Number.isFinite(Number(cfg.base_fare))) {
+      vehicle.baseFare = Number(cfg.base_fare);
+    }
+    if (cfg.per_km_rate != null && Number.isFinite(Number(cfg.per_km_rate))) {
+      vehicle.perKmRate = Number(cfg.per_km_rate);
+    }
+    if (cfg.per_minute_rate != null && Number.isFinite(Number(cfg.per_minute_rate))) {
+      vehicle.perMinuteRate = Number(cfg.per_minute_rate);
+    }
+    if (cfg.min_fare != null && Number.isFinite(Number(cfg.min_fare))) {
+      vehicle.minFare = Number(cfg.min_fare);
+    }
+  });
+}
 
 /**
  * ============================================================================
@@ -394,6 +428,12 @@ export class BaseApiClient {
           mode: 'DEMO_SIMULATION',
           latencyMs: Math.max(12, Math.min(latencyMs, 48))
         });
+        if (fallbackData === null || fallbackData === undefined) {
+          return null;
+        }
+        if (Array.isArray(fallbackData)) {
+          return { items: fallbackData, _mode: 'DEMO_SIMULATION' };
+        }
         return { ...fallbackData, _mode: 'DEMO_SIMULATION' };
       }
       throw error;
@@ -1642,7 +1682,7 @@ export class RideApiService extends BaseApiClient {
   }
 
   async getPricingConfigs() {
-    return this.request('/pricing', { method: 'GET' }, () => [
+    const res = await this.request('/pricing', { method: 'GET' }, () => [
       {
         vehicle_type: 'motorbike',
         display_name: 'Xe máy (Bike)',
@@ -1712,10 +1752,12 @@ export class RideApiService extends BaseApiClient {
         }
       }
     ]);
+    syncVehicleCatalogPricing(res);
+    return res;
   }
 
   async updatePricingConfig(vehicleType, { base_fare, per_km_rate, per_minute_rate, min_fare, max_surge_multiplier }) {
-    return this.request(
+    const res = await this.request(
       `/pricing/${encodeURIComponent(vehicleType)}`,
       {
         method: 'PUT',
@@ -1731,10 +1773,14 @@ export class RideApiService extends BaseApiClient {
         })
       }
     );
+    syncVehicleCatalogPricing([res]);
+    return res;
   }
 
   async resetPricingConfigs() {
-    return this.request('/pricing/reset', { method: 'POST', strict: true });
+    const res = await this.request('/pricing/reset', { method: 'POST', strict: true });
+    syncVehicleCatalogPricing(res);
+    return res;
   }
 
   async sendRideMessage(rideId, { content, senderName = null, senderRole = 'CUSTOMER', senderId = 'user' }) {

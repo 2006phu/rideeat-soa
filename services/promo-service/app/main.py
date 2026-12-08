@@ -20,7 +20,7 @@ from services.common.db.base import DatabaseManager
 from services.common.exceptions import register_exception_handlers
 from services.common.messaging.kafka_bus import KafkaEventBus
 from services.common.observability.telemetry import ObservabilityManager
-from app.models import DiscountType, Voucher
+from app.models import DiscountType, FlashSaleConfig, Voucher  # noqa: F401 - register ORM models
 from app.repositories import LoyaltyAccountRepository, VoucherRepository
 from app.routes import router as promo_router
 

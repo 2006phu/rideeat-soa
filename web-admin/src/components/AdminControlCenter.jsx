@@ -16,7 +16,7 @@ import {
   Wallet,
   XCircle
 } from 'lucide-react';
-import { apiRegistry, HCMC_GAZETTEER } from '../services/ApiClient.js';
+import { apiRegistry, HCMC_GAZETTEER, soaEventBus } from '../services/ApiClient.js';
 
 const formatVnd = (amount) => `${Math.round(Number(amount || 0)).toLocaleString('vi-VN')} đ`;
 
@@ -115,6 +115,9 @@ const validateVehiclePricingForm = (cfg) => {
     if (val < low || val > high) {
       return `${labels[field]} (${spec.label}) phải từ ${low.toLocaleString('vi-VN')}${unit} đến ${high.toLocaleString('vi-VN')}${unit}.`;
     }
+  }
+  if (Number(cfg.min_fare) < Number(cfg.base_fare)) {
+    return `Giá cước tối thiểu (${spec.label}) không được thấp hơn Giá mở cửa (${Number(cfg.base_fare).toLocaleString('vi-VN')} đ).`;
   }
   return '';
 };
@@ -1491,6 +1494,7 @@ export default function AdminControlCenter({
                       const resetRes = await apiRegistry.ride.resetPricingConfigs();
                       const rideList = Array.isArray(resetRes) ? resetRes : Array.isArray(resetRes?.items) ? resetRes.items : DEFAULT_VEHICLE_PRICING_LIST;
                       setPricingConfigs(rideList);
+                      soaEventBus.publish('PRICING_UPDATED', { scope: 'ride', timestamp: Date.now() });
                       setPricingMsg({ type: 'success', text: 'Đã khôi phục giá cước 4 hạng xe về chuẩn thị trường Việt Nam (Grab / Be / Xanh SM).' });
                     } catch (err) {
                       setPricingMsg({ type: 'error', text: err?.message || 'Không khôi phục được giá cước mặc định.' });
@@ -1686,6 +1690,7 @@ export default function AdminControlCenter({
                             setPricingConfigs((prev) =>
                               prev.map((item) => (item.vehicle_type === cfg.vehicle_type ? updated : item))
                             );
+                            soaEventBus.publish('PRICING_UPDATED', { scope: 'ride', vehicleType: cfg.vehicle_type, timestamp: Date.now() });
                             setPricingMsg({
                               type: 'success',
                               text: `✅ Đã cập nhật giá cước ${spec.label || cfg.vehicle_type} và đồng bộ PostgreSQL + Redis.`
@@ -1744,6 +1749,7 @@ export default function AdminControlCenter({
                       try {
                         const reset = await apiRegistry.food.resetDeliveryPricing();
                         setFoodDeliveryPricing({ ...DEFAULT_FOOD_DELIVERY_PRICING, ...reset });
+                        soaEventBus.publish('PRICING_UPDATED', { scope: 'food', timestamp: Date.now() });
                         setPricingMsg({ type: 'success', text: 'Đã khôi phục biểu phí giao đồ ăn về mặc định chuẩn VN.' });
                       } catch (err) {
                         setPricingMsg({ type: 'error', text: err?.message || 'Không khôi phục được phí ship mặc định.' });
@@ -1812,6 +1818,7 @@ export default function AdminControlCenter({
                     try {
                       const updated = await apiRegistry.food.updateDeliveryPricing(foodDeliveryPricing);
                       setFoodDeliveryPricing({ ...DEFAULT_FOOD_DELIVERY_PRICING, ...updated });
+                      soaEventBus.publish('PRICING_UPDATED', { scope: 'food', timestamp: Date.now() });
                       setPricingMsg({ type: 'success', text: '✅ Đã lưu biểu phí giao đồ ăn vào PostgreSQL.' });
                     } catch (err) {
                       setPricingMsg({ type: 'error', text: err?.message || 'Không lưu được biểu phí giao đồ ăn.' });
