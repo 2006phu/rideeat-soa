@@ -47,3 +47,9 @@ yarn-error.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local research, rubric & submission archives
+graphify-out/
+docs/prepare.txt
+docs/rubric-finalproject.pdf
+*.zip

@@ -136,7 +136,7 @@ Chạy bộ kiểm thử tự động bao quát toàn bộ 9 microservices:
 python -m pytest tests -v
 # hoặc: python tests/test_oop_core.py -v
 ```
-*Kết quả: **49/49 tests PASS (100%)** trên cả 5 file kiểm thử.*
+*Kết quả: **60/60 tests PASS (100%)** trên cả 5 file kiểm thử.*
 
 ### 2. Kiểm Thử API Bằng Postman Newman CLI
 Bộ sưu tập API chuẩn Postman v2.1 tích hợp kiểm tra mã trạng thái HTTP, hợp đồng dữ liệu JSON và lưu trữ JWT token tự động:
@@ -149,14 +149,31 @@ npx newman run postman/rideeat-collection.json
 ## 🌐 Triển Khai Trực Tuyến & CI/CD Pipeline
 
 Hệ thống được cấu hình **GitHub Actions Workflow** tự động chạy kiểm thử và triển khai mỗi khi có commit lên nhánh `main`:
-- 🧪 **Job 1 (Backend OOP Tests):** Chạy linting (`flake8`) và toàn bộ 49 unit/integration tests trên Python 3.11.
+- 🧪 **Job 1 (Backend OOP Tests):** Chạy linting (`flake8`) và toàn bộ 60 unit/integration tests trên Python 3.11.
 - ⚛️ **Job 2 (Web Admin Build):** Đóng gói mã nguồn React 18 / Vite thành production bundle.
 - 🐳 **Job 3 (Docker & Postman Verification):** Xác thực cú pháp `docker-compose.yml` và schema `postman/rideeat-collection.json`.
 - 🚀 **Job 4 (GitHub Pages Deployment):** Tự động deploy bản frontend dự phòng lên [https://2006phu.github.io/rideeat-soa/](https://2006phu.github.io/rideeat-soa/) (kết nối API về `https://rideeat.lephuu.id.vn`).
 
 ---
 
+## 🗄️ Cơ Sở Dữ Liệu PostgreSQL 15 & Báo Cáo Cuối Kỳ (Group SOA.26-19)
+
+- **Nhóm thực hiện (SOA.26-19):** `Lê Phú (524H0121)` (50%) & `Vũ Giang Huy (524H0095)` (50%)
+- **Giảng viên hướng dẫn:** ThS. Dương Hữu Phúc — Khoa CNTT, Đại học Tôn Đức Thắng
+- **Báo cáo cuối kỳ chính thức (English, TDTU Format):**
+  - 📄 [docs/RideEat_SOA_Final_Report.pdf](./docs/RideEat_SOA_Final_Report.pdf)
+  - 📝 [docs/RideEat_SOA_Final_Report.docx](./docs/RideEat_SOA_Final_Report.docx)
+- **Bộ xuất CSDL PostgreSQL 15 (9 Schemas / 18 Tables):**
+  - 🧱 [database/rideeat_schema_only.sql](./database/rideeat_schema_only.sql) — Pure DDL schema
+  - 💾 [database/rideeat_full_dump.sql](./database/rideeat_full_dump.sql) — Full schema + demo dataset
+  ```bash
+  docker exec -i rideeat-postgres psql -U rideeat -d rideeat_db < database/rideeat_full_dump.sql
+  ```
+
+---
+
 ## 📖 Tài Liệu Kiến Trúc & Bộ Lược Đồ Chi Tiết
-Xem phân tích chuyên sâu về kiến trúc, OOP và giải thích đầy đủ 12 lược đồ (Use Case, ERD, Architecture, Service Communication, Sequence, State Machine, Class Diagram):  
+Xem phân tích chuyên sâu về kiến trúc, OOP, luồng giá/hủy chuyến và bộ 12 lược đồ UML/ERD (`.png` + nguồn PlantUML/Mermaid/DBML):  
 👉 [docs/OOP_SOA_ARCHITECTURE.md](./docs/OOP_SOA_ARCHITECTURE.md)  
-👉 [docs/GIAI_THICH_CHI_TIET_SO_DO.md](./docs/GIAI_THICH_CHI_TIET_SO_DO.md)
+👉 [docs/GIA_BASE_VA_LUONG_CANCEL.md](./docs/GIA_BASE_VA_LUONG_CANCEL.md)  
+👉 [docs/diagrams/source-plantuml-mermaid-dbml.md](./docs/diagrams/source-plantuml-mermaid-dbml.md)
